@@ -6,7 +6,7 @@ import { toBase64Url } from "./lib/base64";
 import { JEV_MODEL } from "./lib/jevClient";
 import type { Flag } from "./lib/jevQuestions";
 import type { AppointmentKind } from "./lib/mailTypes";
-import { isRecord } from "./lib/http";
+import { isJsonObject } from "./lib/http";
 import { MONTH_NAMES, weekdayName } from "./lib/time";
 import { createFamilyHousehold } from "./testing.helpers";
 import type { TestConvex } from "./testing.helpers";
@@ -153,11 +153,11 @@ function json(body: unknown, status = 200): Response {
 }
 
 function wireQuestions(value: unknown): Record<string, WireQuestion> {
-  if (!isRecord(value)) throw new Error("Jev request without questions");
+  if (!isJsonObject(value)) throw new Error("Jev request without questions");
   return Object.fromEntries(
     Object.entries(value).map(([name, q]) => {
-      if (!isRecord(q) || typeof q.type !== "string") throw new Error(`Bad question ${name}`);
-      return [name, { type: q.type, criteria: isRecord(q.criteria) ? q.criteria : undefined }];
+      if (!isJsonObject(q) || typeof q.type !== "string") throw new Error(`Bad question ${name}`);
+      return [name, { type: q.type, criteria: isJsonObject(q.criteria) ? q.criteria : undefined }];
     }),
   );
 }
@@ -170,7 +170,7 @@ export function jevReply(
   change: (reply: JevWireReply) => unknown = (reply) => reply,
 ): Response {
   const body: unknown = JSON.parse(String(init?.body));
-  if (!isRecord(body)) throw new Error("Jev request is not an object");
+  if (!isJsonObject(body)) throw new Error("Jev request is not an object");
   const questions = wireQuestions(body.questions);
   jevCalls.push({ state: body.state, questions });
   return json(

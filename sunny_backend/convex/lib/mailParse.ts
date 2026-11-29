@@ -1,5 +1,5 @@
 import { fromBase64Url } from "./base64";
-import { isRecord } from "./http";
+import { isJsonObject } from "./http";
 import type { IcsEvent, MailSender, ParsedEmail } from "./mailTypes";
 import { oneLine } from "./text";
 import { MINUTE_MS, canonicalTimezone, localDate, localTime, zonedInstant } from "./time";
@@ -24,15 +24,15 @@ interface MimePart {
 function readHeaders(raw: unknown): GmailHeader[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((h) =>
-    isRecord(h) && typeof h.name === "string" && typeof h.value === "string"
+    isJsonObject(h) && typeof h.name === "string" && typeof h.value === "string"
       ? [{ name: h.name, value: h.value }]
       : [],
   );
 }
 
 function readPart(raw: unknown): MimePart | null {
-  if (!isRecord(raw)) return null;
-  const body = isRecord(raw.body) ? raw.body : {};
+  if (!isJsonObject(raw)) return null;
+  const body = isJsonObject(raw.body) ? raw.body : {};
   return {
     mimeType: typeof raw.mimeType === "string" ? raw.mimeType.toLowerCase() : "",
     filename: typeof raw.filename === "string" ? raw.filename : "",
@@ -406,7 +406,7 @@ function isCalendarPart(part: MimePart): boolean {
 }
 
 export function parseGmailMessage(raw: unknown, timezone: string): ParsedEmail | null {
-  if (!isRecord(raw) || typeof raw.id !== "string") return null;
+  if (!isJsonObject(raw) || typeof raw.id !== "string") return null;
   const payload = readPart(raw.payload);
   const receivedAt = typeof raw.internalDate === "string" ? Number(raw.internalDate) : NaN;
   if (payload === null || !Number.isSafeInteger(receivedAt) || receivedAt <= 0) return null;
