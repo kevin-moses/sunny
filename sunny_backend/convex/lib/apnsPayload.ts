@@ -45,6 +45,9 @@ const TIME_SENSITIVE_FOR_CAREGIVERS: Record<NotificationKind, boolean> = {
   family_message: false,
   senior_reshow: false,
   lock_screen_blind: false,
+  senior_note: false,
+  mail_escalation: true,
+  mail_update: false,
 };
 
 export function pushStyle(kind: NotificationKind, recipient: PushRecipient): PushStyle {

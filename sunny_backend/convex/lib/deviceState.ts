@@ -28,6 +28,8 @@ import {
   partOfDay,
   weekdayName,
 } from "./time";
+import { activeSeniorNotes } from "./seniorNotes";
+import type { SeniorNoteView } from "./seniorNotes";
 import { stepIndex } from "./taskSteps";
 import type { TaskStep } from "./taskSteps";
 import { instanceDayTask, todayInstances } from "./today";
@@ -87,6 +89,7 @@ export interface DeviceStateInput {
   eventsToday: DayEvent[];
   upcoming: DayEvent[];
   cueInputs: CueInput[];
+  notes: SeniorNoteView[];
 }
 
 export interface NowTask {
@@ -160,6 +163,7 @@ export interface DeviceState {
   rows: TodayRow[];
   rowsHidden: number;
   cues: Cue[];
+  notes: SeniorNoteView[];
   tuning: DeviceTuning;
 }
 
@@ -432,6 +436,7 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
     rows,
     rowsHidden: hidden,
     cues: cueList(input.cueInputs, now),
+    notes: input.notes,
     tuning: deviceTuning(),
   };
   const drawn = {
@@ -478,6 +483,7 @@ export interface DeviceDay {
   entries: TodayEntry[];
   events: OccurrenceJson[];
   instances: LoadedInstance[];
+  notes: SeniorNoteView[];
 }
 
 export async function loadDeviceDay(
@@ -485,9 +491,10 @@ export async function loadDeviceDay(
   householdId: Id<"households">,
   now: number,
 ): Promise<DeviceDay> {
-  const [{ household, today, week }, entries] = await Promise.all([
+  const [{ household, today, week }, entries, notes] = await Promise.all([
     householdWeek(ctx, householdId, now),
     todayInstances(ctx, householdId, now, null),
+    activeSeniorNotes(ctx, householdId, now),
   ]);
   const tomorrow = (
     await ctx.db
@@ -512,6 +519,7 @@ export async function loadDeviceDay(
     entries,
     events: week.map(occurrenceJson),
     instances,
+    notes,
   };
 }
 
@@ -536,6 +544,7 @@ function deviceStateInput(day: DeviceDay, now: number): DeviceStateInput {
       timing: instance,
       steps: escalationSteps(task),
     })),
+    notes: day.notes,
   };
 }
 
