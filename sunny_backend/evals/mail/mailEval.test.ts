@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { JEV_MODEL } from "../../convex/lib/jevClient";
-import { isRecord } from "../../convex/lib/http";
+import { isJsonObject } from "../../convex/lib/http";
 import { SENIOR_SENTENCES, appointmentTitle } from "../../convex/lib/mailTypes";
 import { exactViolations, parseFixtures, replayAsk, runFixture, scoreRuns } from "./mailEval";
 import type { Fixture, FixtureLink, Recording, Run } from "./mailEval";
@@ -16,7 +16,7 @@ function loadFixtures(): Fixture[] {
 
 function recording(): Recording {
   const raw = Object.values(RECORDED)[0];
-  if (!isRecord(raw)) throw new Error("Missing recorded Jev replies");
+  if (!isJsonObject(raw)) throw new Error("Missing recorded Jev replies");
   return Object.fromEntries(
     Object.entries(raw).map(([key, replies]) => {
       if (!Array.isArray(replies)) throw new Error(`Recorded replies for ${key} are not a list`);

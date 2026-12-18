@@ -1,5 +1,5 @@
 import { GoogleApiError, googleFetch } from "./google";
-import { isRecord, parseJsonObject } from "./http";
+import { isJsonObject, parseJsonObject } from "./http";
 import type { TimedResponse } from "./http";
 import { DAY_MS } from "./time";
 
@@ -46,7 +46,7 @@ function stringField(body: Record<string, unknown>, name: string): string {
 }
 
 function records(value: unknown): Array<Record<string, unknown>> {
-  return Array.isArray(value) ? value.filter(isRecord) : [];
+  return Array.isArray(value) ? value.filter(isJsonObject) : [];
 }
 
 export async function getProfile(
@@ -76,7 +76,7 @@ export async function listHistory(
   for (const record of history) {
     for (const added of records(record.messagesAdded)) {
       const message = added.message;
-      if (isRecord(message) && typeof message.id === "string") ids.add(message.id);
+      if (isJsonObject(message) && typeof message.id === "string") ids.add(message.id);
     }
   }
   const next = typeof body.nextPageToken === "string" ? body.nextPageToken : null;
