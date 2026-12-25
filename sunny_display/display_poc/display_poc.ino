@@ -7,12 +7,16 @@
 
 constexpr uint32_t SERIAL_BAUD = 115200;
 constexpr uint32_t CHECK_EVERY_MS = 20000;
-constexpr uint32_t PAGE_EVERY_MS = 45000;
 constexpr uint32_t RETRY_AFTER_MS = 5000;
 constexpr uint32_t FIRST_CONTACT_WITHIN_MS = 60000;
 constexpr uint32_t OFFLINE_AFTER_MS = 600000;
 
-constexpr const char *PAGES[] = {"now", "today"};
+struct Page {
+  const char *name;
+  uint32_t shownForMs;
+};
+
+constexpr Page PAGES[] = {{"now", 600000}, {"today", 180000}};
 constexpr size_t PAGE_COUNT = sizeof(PAGES) / sizeof(PAGES[0]);
 
 constexpr char DEVICE_INFO[] =
@@ -28,7 +32,7 @@ bool reachedOnce = false;
 bool offlineShown = false;
 size_t page = 0;
 String shownTag;
-uint32_t pageShownAt = 0;
+uint32_t turnAt = 0;
 uint32_t lastContactAt = 0;
 
 void halt(const char *title, const char *detail) {
@@ -37,25 +41,26 @@ void halt(const char *title, const char *detail) {
   halted = true;
 }
 
-bool pageIsDue() {
-  return shownTag.length() > 0 && millis() - pageShownAt >= PAGE_EVERY_MS;
+uint32_t untilTurn() {
+  const int32_t left = turnAt - millis();
+  return left > 0 ? left : 0;
 }
 
 Reply updateFrame() {
-  const bool turning = pageIsDue();
+  const bool turning = shownTag.length() > 0 && untilTurn() == 0;
   const size_t target = turning ? (page + 1) % PAGE_COUNT : page;
   String tag = turning ? String() : shownTag;
   const bool startsPage = tag.length() == 0;
   FrameDecoder decoder(screen.pixels(), Screen::WIDTH, Screen::HEIGHT);
-  const Reply reply = sunny.fetchFrame(PAGES[target], tag, decoder);
+  const Reply reply = sunny.fetchFrame(PAGES[target].name, tag, decoder);
   if (reply == Reply::Ok) {
     screen.show();
     page = target;
     shownTag = tag;
     offlineShown = false;
-    if (startsPage) pageShownAt = millis();
+    if (startsPage) turnAt = millis() + PAGES[page].shownForMs;
   } else if (turning && reply == Reply::Failed) {
-    pageShownAt = millis();
+    turnAt = millis() + CHECK_EVERY_MS;
   }
   return reply;
 }
@@ -79,12 +84,6 @@ void showOfflineIfSilent() {
   screen.showMessage("Sunny can't connect right now", "Check the Wi-Fi. It will keep trying.");
   shownTag = "";
   offlineShown = true;
-}
-
-uint32_t untilNextCheck() {
-  const uint32_t onPage = millis() - pageShownAt;
-  const uint32_t untilTurn = onPage >= PAGE_EVERY_MS ? 0 : PAGE_EVERY_MS - onPage;
-  return min(CHECK_EVERY_MS, untilTurn);
 }
 
 void setup() {
@@ -120,5 +119,5 @@ void loop() {
   }
   reachedOnce = true;
   lastContactAt = millis();
-  delay(untilNextCheck());
+  delay(min(CHECK_EVERY_MS, untilTurn()));
 }

@@ -41,8 +41,9 @@ Git ignores both credentials files. Pairing again registers another display with
 ## Screen updates and errors
 
 - The sketch asks the backend for changes every 20 seconds and repaints only when the page changed.
-- It switches between Now and Today every 45 seconds. Both times are constants in `display_poc.ino`. The backend also sends timings (`tuning` in `GET /device/state`), which the sketch does not read.
-- Waveshare recommends at least 180 seconds between refreshes. The 45 second page change is faster than that, so its effect on the panel's lifetime is unknown.
+- It shows Now for 10 minutes, then Today for 3 minutes. While Today is up, a task that becomes due can take up to 3 minutes to appear on Now. If a page change fails, the sketch tries it again after about 20 seconds.
+- These times are constants in `display_poc.ino`. The backend also sends timings (`tuning` in `GET /device/state`), which the sketch does not read.
+- Waveshare recommends at least 180 seconds between refreshes. Page changes are at least 180 seconds apart. A change to the page being shown is painted at the next check, so two refreshes can be closer than that.
 - Pages are black and white and change with a partial refresh, which does not flash. After every 5 partial refreshes, one full refresh clears any ghosting.
 - When the backend can't be reached, the last page stays up. After 10 minutes (1 minute after a restart) the panel says that Sunny can't connect, and the sketch keeps trying.
 - When the backend refuses the token, the panel says that the display needs to be paired again and the sketch stops. Repeat steps 2 and 4.
