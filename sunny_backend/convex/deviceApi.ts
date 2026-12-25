@@ -37,8 +37,8 @@ import {
 } from "./lib/httpResponse";
 import { STEP_NOT_VALID, isStepIndex } from "./lib/taskSteps";
 import { DAY_MS, minutes } from "./lib/time";
-import { DEVICE_VIAS, deviceScreen, deviceVia } from "./lib/validators";
-import type { DeviceScreen, DeviceVia } from "./lib/validators";
+import { DEVICE_KEYS, DEVICE_VIAS, deviceKey, deviceScreen, deviceVia } from "./lib/validators";
+import type { DeviceKey, DeviceScreen, DeviceVia } from "./lib/validators";
 
 export const DONE_INSTANCE_HEADER = "Sunny-Done-Instance";
 
@@ -103,6 +103,7 @@ interface ConfirmRequest {
 
 interface InfoRequest {
   screen?: DeviceScreen;
+  keys?: DeviceKey[];
   firmware?: string;
 }
 
@@ -334,13 +335,15 @@ export const updateInfoByToken = internalMutation({
   args: {
     tokenHash: v.string(),
     screen: v.optional(deviceScreen),
+    keys: v.optional(v.array(deviceKey)),
     firmware: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<boolean> => {
     const device = await findDeviceByTokenHash(ctx, args.tokenHash);
     if (device === null) return false;
-    const patch: Partial<Pick<Doc<"devices">, "screen" | "firmware">> = {};
+    const patch: Partial<Pick<Doc<"devices">, "screen" | "keys" | "firmware">> = {};
     if (args.screen !== undefined) patch.screen = args.screen;
+    if (args.keys !== undefined) patch.keys = args.keys;
     if (args.firmware !== undefined) patch.firmware = args.firmware;
     if (Object.keys(patch).length > 0) await ctx.db.patch(device._id, patch);
     return true;
@@ -446,8 +449,16 @@ function isIntIn(value: unknown, bounds: { min: number; max: number }): value is
   );
 }
 
+function isDeviceKeyList(value: unknown): value is DeviceKey[] {
+  return (
+    Array.isArray(value) &&
+    value.every((key) => (DEVICE_KEYS as readonly unknown[]).includes(key)) &&
+    new Set(value).size === value.length
+  );
+}
+
 function parseInfoRequest(body: Record<string, unknown>): InfoRequest | string {
-  const extra = unknownKey(body, ["screen", "firmware"]);
+  const extra = unknownKey(body, ["screen", "keys", "firmware"]);
   if (extra !== null) return extra;
   const info: InfoRequest = {};
   if (body.screen !== undefined) {
@@ -463,6 +474,12 @@ function parseInfoRequest(body: Record<string, unknown>): InfoRequest | string {
       return `screen greys must be a whole number from ${SCREEN_GREYS.min} to ${SCREEN_GREYS.max}`;
     }
     info.screen = { width: screen.width, height: screen.height, greys: screen.greys };
+  }
+  if (body.keys !== undefined) {
+    if (!isDeviceKeyList(body.keys)) {
+      return `keys must be a list of ${DEVICE_KEYS.join(", ")}, each at most once`;
+    }
+    info.keys = body.keys;
   }
   if (body.firmware !== undefined) {
     const firmware = typeof body.firmware === "string" ? body.firmware.trim() : null;

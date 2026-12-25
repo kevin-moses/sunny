@@ -14,6 +14,8 @@ import { Canvas, Path, addCircle, addRoundRect } from "./frameRaster";
 import type { Frame, Paint, Screen } from "./frameRaster";
 import { breakLines, cleanText, drawLine, fitText, measure } from "./frameText";
 import type { FaceName, Lines, TextStyle } from "./frameText";
+import { DEVICE_KEYS } from "./validators";
+import type { DeviceKey } from "./validators";
 
 export type { Frame, Screen } from "./frameRaster";
 
@@ -66,6 +68,12 @@ export const DRAWABLE_SCREEN = {
   maxHeight: 2048,
 };
 
+export interface Prompt {
+  question: string;
+  icon: FrameIcon;
+  key: string;
+}
+
 export type NowView =
   | { kind: "clear"; allDone: boolean }
   | {
@@ -73,16 +81,15 @@ export type NowView =
       tab: string;
       label: string;
       icon: FrameIcon | null;
-      question: string;
       pillDescription: string | null;
-      overdue: boolean;
+      prompts: Prompt[];
     }
   | {
       kind: "steps";
       tab: string;
       steps: string[];
       step: number;
-      overdue: boolean;
+      prompts: Prompt[];
     };
 
 export interface FrameNext {
@@ -128,7 +135,7 @@ function isSnoozed(state: DeviceState, task: NowTask): boolean {
   return state.cues.some((c) => c.instanceId === task.instanceId && c.snoozed);
 }
 
-function taskView(state: DeviceState, task: NowTask): NowView {
+function taskView(state: DeviceState, task: NowTask, keys: readonly DeviceKey[]): NowView {
   const label = labelOr(task.label, task.type);
   const lead = isSnoozed(state, task) ? "Later" : task.overdue ? "Still to do" : "Now";
   if (task.steps !== null) {
@@ -138,7 +145,7 @@ function taskView(state: DeviceState, task: NowTask): NowView {
       tab: `${lead}${TAB_SEPARATOR}${label}`,
       steps,
       step: task.step?.index ?? 0,
-      overdue: task.overdue,
+      prompts: taskPrompts("Finished?", task.overdue, keys),
     };
   }
   return {
@@ -146,9 +153,8 @@ function taskView(state: DeviceState, task: NowTask): NowView {
     tab: `${lead}${TAB_SEPARATOR}${task.time}`,
     label,
     icon: task.overdue ? null : task.icon,
-    question: task.question,
     pillDescription: task.pillDescription === null ? null : cleanText(task.pillDescription) || null,
-    overdue: task.overdue,
+    prompts: taskPrompts(task.question, task.overdue, keys),
   };
 }
 
@@ -162,7 +168,11 @@ function nextView(next: NextItem): FrameNext {
   };
 }
 
-export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameModel {
+export function buildFrameModel(
+  state: DeviceState,
+  page: CarouselPage,
+  keys: readonly DeviceKey[] = DEVICE_KEYS,
+): FrameModel {
   const header = { header: cleanText(state.header), date: cleanText(state.fullDate) };
   const task = dueNowTask(state);
   if (page === "today") {
@@ -177,7 +187,8 @@ export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameMo
   return {
     ...header,
     page,
-    now: task !== null ? taskView(state, task) : { kind: "clear", allDone: state.now.allDone },
+    now:
+      task !== null ? taskView(state, task, keys) : { kind: "clear", allDone: state.now.allDone },
     next: state.nextUpAfterDue === null ? null : nextView(state.nextUpAfterDue),
   };
 }
@@ -313,24 +324,23 @@ function keycapHeight(r: Ruler): number {
   return 2 * r.line(3) + 2 * r.u(6) + Math.max(r.text("keycap").lineHeight, r.u(28));
 }
 
-interface Prompt {
-  question: string;
-  icon: FrameIcon;
-  key: string;
-}
-
-function taskPrompts(question: string, overdue: boolean): Prompt[] {
-  const prompts: Prompt[] = [{ question, icon: "checkmark", key: "Done" }];
-  if (overdue) prompts.push({ question: "Not sure?", icon: "mic", key: "Talk" });
+function taskPrompts(question: string, overdue: boolean, keys: readonly DeviceKey[]): Prompt[] {
+  const prompts: Prompt[] = [];
+  if (keys.includes("done")) prompts.push({ question, icon: "checkmark", key: "Done" });
+  if (overdue && keys.includes("talk")) {
+    prompts.push({ question: "Not sure?", icon: "mic", key: "Talk" });
+  }
   return prompts;
 }
 
 function promptsTopIn(r: Ruler, inner: Rect, count: number): number {
+  if (count === 0) return inner.y + inner.h;
   const height = r.line(3) + r.u(24) + count * keycapHeight(r) + (count - 1) * r.u(16);
   return inner.y + inner.h - height;
 }
 
-function drawPrompts(ctx: Ctx, prompts: Prompt[], inner: Rect): number {
+function drawPrompts(ctx: Ctx, prompts: Prompt[], inner: Rect): void {
+  if (prompts.length === 0) return;
   const { canvas, r } = ctx;
   const top = promptsTopIn(r, inner, prompts.length);
   const rule = r.line(3);
@@ -350,7 +360,6 @@ function drawPrompts(ctx: Ctx, prompts: Prompt[], inner: Rect): number {
     );
     drawKeycap(ctx, p.icon, p.key, inner.x + width + r.u(16), y);
   });
-  return top;
 }
 
 function fitTitle(
@@ -376,7 +385,7 @@ function fitTitle(
 
 function drawTaskContent(ctx: Ctx, card: Extract<NowView, { kind: "task" }>, inner: Rect): void {
   const { canvas, r } = ctx;
-  const prompts = taskPrompts(card.question, card.overdue);
+  const { prompts } = card;
   const room = promptsTopIn(r, inner, prompts.length) - r.u(24) - inner.y;
   const detail = r.text("taskDetail");
   const titleStyle = r.text("taskTitle");
@@ -412,7 +421,7 @@ function drawTaskContent(ctx: Ctx, card: Extract<NowView, { kind: "task" }>, inn
 }
 
 function drawStepContent(ctx: Ctx, card: Extract<NowView, { kind: "steps" }>, inner: Rect): void {
-  const { steps, step } = card;
+  const { steps, step, prompts } = card;
   const { canvas, r } = ctx;
   const counterStyle = r.text("prompt");
   const boxSize = r.u(52);
@@ -452,7 +461,6 @@ function drawStepContent(ctx: Ctx, card: Extract<NowView, { kind: "steps" }>, in
     "ink",
   );
   const titleTop = inner.y + rowHeight + r.u(12) + r.u(12);
-  const prompts = taskPrompts("Finished?", card.overdue);
   const room = promptsTopIn(r, inner, prompts.length) - r.u(24) - titleTop;
   const title = fitTitle(steps[step] ?? "", r.text("stepTitle"), 0.7, inner.w, 3, room);
   drawLines(ctx, title.lines, title.style, inner.x, titleTop, "ink");

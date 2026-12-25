@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { JoinGrant } from "../convex/lib/validators";
 import type { EntryView, MemoryView, MessageView, TopicView } from "../convex/profile";
-import { deploymentProblem, readEnvFile, type EnvSource } from "./devGuard";
+import { deploymentProblem, effectiveValue, readEnvFile, type EnvSource } from "./devGuard";
 import { cliError, loadProfile, parseProfileFile } from "./profileLoader";
 import type { LoadReport } from "./profileLoader";
 
@@ -13,19 +15,33 @@ const STATE_FILE = join(SCRIPT_DIR, ".dev-state.json");
 const POLL_MS = 2_000;
 const GIVE_UP_MS = 35 * 60_000;
 
-const DEV_IDENTITY = {
+interface CallerIdentity {
+  subject: string;
+  issuer: string;
+  name?: string;
+}
+
+const DEV_IDENTITY: CallerIdentity = {
   subject: "user_sunny_dev_caregiver",
   issuer: "https://sunny.dev.local",
   name: "Dev Caregiver",
 };
+
+function identityOf(subject: string): CallerIdentity {
+  return { subject, issuer: DEV_IDENTITY.issuer };
+}
 
 function envFile(name: string): EnvSource {
   const path = join(BACKEND_DIR, name);
   return existsSync(path) ? readEnvFile(readFileSync(path, "utf8")) : {};
 }
 
+function envSources(): EnvSource[] {
+  return [process.env, envFile(".env.local"), envFile(".env")];
+}
+
 function requireDevDeployment(): void {
-  const problem = deploymentProblem([process.env, envFile(".env.local"), envFile(".env")]);
+  const problem = deploymentProblem(envSources());
   if (problem !== null) {
     throw new Error(
       `This script impersonates a user, so it only runs against a dev deployment: ${problem}. ` +
@@ -52,18 +68,24 @@ const FINISHED_MESSAGES: Record<string, (view: RequestView) => string> = {
   cancelled: () => "\nThe request was cancelled.",
 };
 
-function convexRun(fn: string, args: Record<string, unknown>): unknown {
+function convexRun(
+  fn: string,
+  args: Record<string, unknown>,
+  identity: CallerIdentity | null = DEV_IDENTITY,
+): unknown {
+  const identityFlags = identity === null ? [] : ["--identity", JSON.stringify(identity)];
   let out: string;
   try {
-    out = execFileSync(
-      "npx",
-      ["convex", "run", fn, JSON.stringify(args), "--identity", JSON.stringify(DEV_IDENTITY)],
-      { cwd: BACKEND_DIR, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-    ).trim();
+    out = execFileSync("npx", ["convex", "run", fn, JSON.stringify(args), ...identityFlags], {
+      cwd: BACKEND_DIR,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
   } catch (e) {
     const stderr = String((e as { stderr?: unknown }).stderr ?? "");
     throw cliError(stderr, `npx convex run ${fn} failed`);
   }
+  if (out === "") return null;
   try {
     return JSON.parse(out);
   } catch {
@@ -80,31 +102,93 @@ function saveState(state: DevState): void {
   writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), { mode: 0o600 });
 }
 
-function printCodes(householdId: string): void {
+interface ActingHousehold {
+  householdId: string;
+  identity: CallerIdentity;
+}
+
+const HOUSEHOLD_FLAG = "--household";
+const HOUSEHOLD_FLAG_COMMANDS = ["codes", "pair-display"];
+
+function devHousehold(): ActingHousehold {
+  return { householdId: loadState().householdId, identity: DEV_IDENTITY };
+}
+
+function actingHousehold(args: string[]): ActingHousehold {
+  if (args.length === 0) return devHousehold();
+  const [flag, householdId, ...extra] = args;
+  if (flag !== HOUSEHOLD_FLAG || householdId === undefined || extra.length > 0) {
+    throw new Error(`The only option here is ${HOUSEHOLD_FLAG} <id>`);
+  }
+  const primary = convexRun("households:primaryCaregiver", { householdId }, null) as string | null;
+  if (primary === null) throw new Error(`No primary caregiver in household ${householdId}`);
+  return { householdId, identity: identityOf(primary) };
+}
+
+function createJoinCode({ householdId, identity }: ActingHousehold, grants: JoinGrant): string {
+  const result = convexRun("households:createJoinCode", { householdId, grants }, identity);
+  return (result as { code: string }).code;
+}
+
+function printCodes(acting: ActingHousehold): void {
   for (const [label, grants] of [
     ["Senior phone", "senior_phone"],
     ["Home display", "home_display"],
   ] as const) {
-    const result = convexRun("households:createJoinCode", { householdId, grants }) as {
-      code: string;
-    };
-    console.log(`${label} join code: ${result.code}`);
+    console.log(`${label} join code: ${createJoinCode(acting, grants)}`);
   }
+}
+
+const DISPLAY_CREDENTIALS = join(BACKEND_DIR, "../sunny_display/display_poc/device_credentials.h");
+
+function siteUrl(): string {
+  const url = effectiveValue(envSources(), "CONVEX_SITE_URL");
+  if (url === undefined) throw new Error("CONVEX_SITE_URL is not set in .env.local");
+  return url.replace(/\/+$/, "");
+}
+
+async function pairDisplay(acting: ActingHousehold): Promise<void> {
+  const url = siteUrl();
+  const code = createJoinCode(acting, "home_display");
+  const pairingNonce = randomUUID();
+  const res = await fetch(`${url}/pair`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code, name: "E-ink display", pairingNonce }),
+  });
+  if (!res.ok) throw new Error(`Pairing failed with status ${res.status}: ${await res.text()}`);
+  const paired = convexRun("households:findRecentPairing", { code, pairingNonce }, null) as {
+    userId: string;
+  } | null;
+  if (paired === null) throw new Error("The display was paired but could not be found again");
+  saveDisplayCredentials(url, paired.userId);
+}
+
+function saveDisplayCredentials(url: string, userId: string): void {
+  const { deviceToken } = convexRun("deviceApi:issueToken", {}, identityOf(userId)) as {
+    deviceToken: string;
+  };
+  writeFileSync(
+    DISPLAY_CREDENTIALS,
+    `#pragma once\n\nconstexpr char SUNNY_URL[] = "${url}";\nconstexpr char DEVICE_TOKEN[] = "${deviceToken}";\n`,
+    { mode: 0o600 },
+  );
+  console.log(
+    `Paired the display. Its token is in ${DISPLAY_CREDENTIALS}; upload display_poc next.`,
+  );
 }
 
 const INVITE_ROLES = ["primary", "member", "viewer"] as const;
 
-function invite(role: string): void {
-  if (!(INVITE_ROLES as readonly string[]).includes(role)) {
-    console.error(`Unknown role "${role}"; use one of: ${INVITE_ROLES.join(", ")}.`);
+function invite(requested: string): void {
+  const role = INVITE_ROLES.find((known) => known === requested);
+  if (role === undefined) {
+    console.error(`Unknown role "${requested}"; use one of: ${INVITE_ROLES.join(", ")}.`);
     process.exitCode = 1;
     return;
   }
-  const result = convexRun("households:createJoinCode", {
-    householdId: loadState().householdId,
-    grants: `caregiver_${role}`,
-  }) as { code: string };
-  console.log(`Caregiver invite code (${role}): ${result.code}`);
+  const code = createJoinCode(devHousehold(), `caregiver_${role}`);
+  console.log(`Caregiver invite code (${role}): ${code}`);
 }
 
 function findExistingHousehold(): string | null {
@@ -120,14 +204,12 @@ function setup(): void {
     console.log(
       `Already set up: household ${state.householdId} (delete ${STATE_FILE} to start over)`,
     );
-    printCodes(state.householdId);
     return;
   }
   const existing = findExistingHousehold();
   if (existing !== null) {
     saveState({ householdId: existing });
     console.log(`Adopted existing household ${existing} (saved to ${STATE_FILE})`);
-    printCodes(existing);
     return;
   }
   const householdId = convexRun("households:create", {
@@ -137,7 +219,6 @@ function setup(): void {
   }) as string;
   saveState({ householdId });
   console.log(`Created household ${householdId} (saved to ${STATE_FILE})`);
-  printCodes(householdId);
 }
 
 async function chat(message: string, continueConversation: boolean): Promise<void> {
@@ -335,10 +416,14 @@ function message(body: string): void {
 async function main(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   if (command !== undefined) requireDevDeployment();
+  if (rest.includes(HOUSEHOLD_FLAG) && !HOUSEHOLD_FLAG_COMMANDS.includes(command ?? "")) {
+    throw new Error(`${HOUSEHOLD_FLAG} only works with ${HOUSEHOLD_FLAG_COMMANDS.join(" and ")}`);
+  }
   if (voiceAgentCommand(command, rest)) return;
   switch (command) {
     case "setup":
       setup();
+      printCodes(devHousehold());
       break;
     case "chat": {
       const message = rest.filter((a) => a !== "--continue").join(" ");
@@ -350,7 +435,10 @@ async function main(argv: string[]): Promise<void> {
       day();
       break;
     case "codes":
-      printCodes(loadState().householdId);
+      printCodes(actingHousehold(rest));
+      break;
+    case "pair-display":
+      await pairDisplay(actingHousehold(rest));
       break;
     case "invite":
       invite(rest[0] ?? "member");
@@ -384,7 +472,7 @@ async function main(argv: string[]): Promise<void> {
       break;
     default:
       console.log(
-        'Commands: setup | chat "<message>" [--continue] | day | codes | invite [primary|member|viewer] | google | gmail | phone <number> | confirm-phone <code> | profile-load <file.json> [--update] (slow: one convex process per item; keep real data in scripts/profile.local.json) | profile | message "<text>"',
+        'Commands: setup | chat "<message>" [--continue] | day | codes [--household <id>] | pair-display [--household <id>] | invite [primary|member|viewer] | google | gmail | phone <number> | confirm-phone <code> | profile-load <file.json> [--update] (slow: one convex process per item; keep real data in scripts/profile.local.json) | profile | message "<text>"',
       );
   }
 }

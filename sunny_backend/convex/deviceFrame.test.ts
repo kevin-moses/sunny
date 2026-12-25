@@ -6,10 +6,11 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { DONE_INSTANCE_HEADER } from "./deviceApi";
 import { loadDeviceState } from "./lib/deviceState";
-import { DEFAULT_SCREEN, drawFrame, renderFrame } from "./lib/frame";
+import { DEFAULT_SCREEN, buildFrameModel, drawFrame, renderFrame } from "./lib/frame";
 import type { Screen } from "./lib/frame";
 import { decodePacked } from "./lib/framePackedDecoder.helpers";
 import { encodePng } from "./lib/framePng";
+import type { DeviceKey } from "./lib/validators";
 import schema from "./schema";
 
 vi.mock("./lib/frame", async (importOriginal) => {
@@ -121,11 +122,15 @@ async function getFrame(
   return await t.fetch(`/device/frame?${query}`, { method: "GET", headers: all });
 }
 
-async function reportScreen(t: TestConvex, token: string, screen: Screen): Promise<void> {
+async function reportInfo(
+  t: TestConvex,
+  token: string,
+  info: { screen?: Screen; keys?: DeviceKey[] },
+): Promise<void> {
   const res = await t.fetch("/device/info", {
     method: "PUT",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ screen }),
+    body: JSON.stringify(info),
   });
   expect(res.status).toBe(204);
 }
@@ -158,13 +163,26 @@ describe("GET /device/frame", () => {
   test("draws for the screen the device reported, in either format", async () => {
     const t = makeBackend();
     const { token } = await household(t, "", "Morning pills");
-    await reportScreen(t, token, { width: 800, height: 480, greys: 2 });
+    await reportInfo(t, token, { screen: { width: 800, height: 480, greys: 2 } });
     const png = await getFrame(t, token, "page=today&format=png");
     expect(pngSize(await bytesOf(png))).toEqual([800, 480, 1]);
     const packed = await getFrame(t, token, "format=packed&page=today");
     expect(packed.headers.get("Content-Type")).toBe("application/octet-stream");
     const frame = decodePacked(await bytesOf(packed));
     expect([frame.width, frame.height, frame.greys]).toEqual([800, 480, 2]);
+  });
+
+  test("draws no key prompts for a device that reported no keys", async () => {
+    const t = makeBackend();
+    const { householdId, instanceId, token } = await household(t, "", "Morning pills");
+    await t.run(async (ctx) => await ctx.db.patch(instanceId, { state: "due" }));
+    const before = await getFrame(t, token, "page=now&format=png");
+    await reportInfo(t, token, { keys: [] });
+    const after = await getFrame(t, token, "page=now&format=png");
+    expect(after.headers.get("ETag")).not.toBe(before.headers.get("ETag"));
+    const state = await t.run(async (ctx) => await loadDeviceState(ctx, householdId, Date.now()));
+    const keyless = drawFrame(buildFrameModel(state, "now", []), DEFAULT_SCREEN);
+    expect(await bytesOf(after)).toEqual(encodePng(keyless));
   });
 
   test("answers a matching If-None-Match with 304; the ETag differs by page and format", async () => {
@@ -249,7 +267,7 @@ describe("GET /device/frame", () => {
   test("refuses a reported screen frames are not drawn for", async () => {
     const t = makeBackend();
     const { token } = await household(t, "", "Morning pills");
-    await reportScreen(t, token, { width: 4000, height: 3000, greys: 16 });
+    await reportInfo(t, token, { screen: { width: 4000, height: 3000, greys: 16 } });
     const res = await getFrame(t, token, "page=now&format=packed");
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: { message: string } }).error.message).toContain(
@@ -280,7 +298,7 @@ describe("GET /device/frame", () => {
   test("uses the token's own device's screen, not another device's of the household", async () => {
     const t = makeBackend();
     const { token, phoneToken } = await household(t, "", "Morning pills");
-    await reportScreen(t, phoneToken, { width: 800, height: 480, greys: 2 });
+    await reportInfo(t, phoneToken, { screen: { width: 800, height: 480, greys: 2 } });
     const display = await bytesOf(await getFrame(t, token, "page=now&format=png"));
     expect(pngSize(display)).toEqual([960, 680, 2]);
     const phone = await bytesOf(await getFrame(t, phoneToken, "page=now&format=png"));

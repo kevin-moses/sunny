@@ -30,6 +30,7 @@ import { decodePacked, readPackedHeader } from "./framePackedDecoder.helpers";
 import { encodePng } from "./framePng";
 import { Path } from "./frameRaster";
 import { breakLines, cleanText, fitText, measure } from "./frameText";
+import type { DeviceKey } from "./validators";
 
 const GOLDENS = new URL("./frameGoldens/", import.meta.url);
 
@@ -263,7 +264,12 @@ describe("the wall display's rules", () => {
   it("draws a due task as Now and names it for Done", () => {
     const state = caseState("due");
     expect(buildFrameModel(state, "now")).toMatchObject({
-      now: { kind: "task", tab: "Now  \u00b7  8:00", label: "Morning pills", overdue: false },
+      now: {
+        kind: "task",
+        tab: "Now  \u00b7  8:00",
+        label: "Morning pills",
+        prompts: [{ key: "Done" }],
+      },
       next: { title: "Walk around the block" },
     });
     expect(frameDoneTarget(state)).toEqual({ instanceId: "pills-am", early: false, step: 0 });
@@ -309,23 +315,31 @@ describe("the wall display's rules", () => {
     const today = buildFrameModel(caseState("snoozed"), "today");
     expect(today.page === "today" && today.rows[0]!.mark).toBe("later");
     expect(buildFrameModel(caseState("overdue"), "now")).toMatchObject({
-      now: { tab: "Still to do  \u00b7  8:00", overdue: true, icon: null },
+      now: {
+        tab: "Still to do  \u00b7  8:00",
+        prompts: [{ key: "Done" }, { key: "Talk" }],
+        icon: null,
+      },
     });
   });
 
-  it("names a multi-step task on its tab, draws the state's step, and keeps overdue for Talk", () => {
+  it("names a multi-step task on its tab, draws the state's step, and offers Talk when overdue", () => {
     expect(buildFrameModel(stepsState(2), "now")).toMatchObject({
       now: {
         kind: "steps",
         tab: "Now  \u00b7  Getting ready to go out",
         step: 2,
         steps: ["Put on your coat", "Take your keys", "Lock the door"],
-        overdue: false,
+        prompts: [{ question: "Finished?", key: "Done" }],
       },
     });
     expect(buildFrameModel(caseState("steps"), "now")).toMatchObject({ now: { step: 0 } });
     expect(buildFrameModel(caseState("overdue-steps"), "now")).toMatchObject({
-      now: { kind: "steps", overdue: true, tab: "Still to do  \u00b7  Getting ready to go out" },
+      now: {
+        kind: "steps",
+        prompts: [{ key: "Done" }, { key: "Talk" }],
+        tab: "Still to do  \u00b7  Getting ready to go out",
+      },
     });
   });
 
@@ -371,6 +385,49 @@ describe("the wall display's rules", () => {
     expect(buildFrameModel(steps, "now")).toMatchObject({
       now: { tab: "Now  \u00b7  Checklist", steps: ["Coat", "Step 2"] },
     });
+  });
+});
+
+describe("key prompts", () => {
+  function inkBelowTitle(name: string, keys: readonly DeviceKey[]): number {
+    const frame = drawFrame(buildFrameModel(caseState(name), "now", keys), DEFAULT_SCREEN);
+    const { inner, promptsTop } = nowCardGeometry(DEFAULT_SCREEN, 1);
+    let ink = 0;
+    for (let y = Math.floor(promptsTop); y < inner.y + inner.h; y += 1) {
+      for (let x = Math.floor(inner.x); x < inner.x + inner.w; x += 1) {
+        if (frame.levels[y * DEFAULT_SCREEN.width + x] === 0) ink += 1;
+      }
+    }
+    return ink;
+  }
+
+  it("draws a prompt only for the keys the device has", () => {
+    for (const name of ["due", "steps"]) {
+      expect(inkBelowTitle(name, [])).toBe(0);
+      expect(inkBelowTitle(name, ["talk"])).toBe(0);
+      expect(inkBelowTitle(name, ["done"])).toBeGreaterThan(0);
+    }
+  });
+
+  it("offers Talk alone on an overdue task when Done is missing, and nothing without keys", () => {
+    for (const name of ["overdue", "overdue-steps"]) {
+      const promptKeys = (keys: readonly DeviceKey[]): string[] => {
+        const model = buildFrameModel(caseState(name), "now", keys);
+        if (model.page !== "now" || model.now.kind === "clear") throw new Error("No task is due");
+        return model.now.prompts.map((p) => p.key);
+      };
+      expect(promptKeys(["talk"])).toEqual(["Talk"]);
+      expect(promptKeys([])).toEqual([]);
+    }
+  });
+
+  it("changes the ETag only when the drawn prompts change", () => {
+    const etag = (page: "now" | "today", keys: readonly DeviceKey[], name = "due"): string =>
+      frameEtag(buildFrameModel(caseState(name), page, keys), DEFAULT_SCREEN, "packed");
+    expect(etag("now", [])).not.toBe(etag("now", ["done", "talk"]));
+    expect(etag("today", [])).toBe(etag("today", ["done", "talk"]));
+    expect(etag("now", ["done"])).toBe(etag("now", ["done", "talk"]));
+    expect(etag("now", [], "nothing-due")).toBe(etag("now", ["done", "talk"], "nothing-due"));
   });
 });
 

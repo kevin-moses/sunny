@@ -24,7 +24,7 @@ import type { FrameFormat } from "./lib/frame";
 import { encodePacked } from "./lib/framePacked";
 import { encodePng } from "./lib/framePng";
 import { NO_STORE, errorResponse } from "./lib/httpResponse";
-import type { DeviceScreen } from "./lib/validators";
+import type { DeviceKey, DeviceScreen } from "./lib/validators";
 
 const FRAME_CONTENT_TYPES: Record<FrameFormat, string> = {
   png: "image/png",
@@ -36,11 +36,15 @@ export const frameSourceByToken = internalQuery({
   handler: async (
     ctx,
     args,
-  ): Promise<{ state: DeviceState; screen: DeviceScreen | null } | null> => {
+  ): Promise<{
+    state: DeviceState;
+    screen: DeviceScreen | null;
+    keys?: DeviceKey[];
+  } | null> => {
     const device = await findDeviceByTokenHash(ctx, args.tokenHash);
     if (device === null) return null;
     const state = await loadDeviceState(ctx, device.householdId, Date.now());
-    return { state, screen: device.screen ?? null };
+    return { state, screen: device.screen ?? null, keys: device.keys };
   },
 });
 
@@ -77,7 +81,7 @@ export const getFrame = deviceRoute("Could not draw the frame", async (ctx, requ
     );
   }
   const doneHeader = doneHeaders(source.state);
-  const model = buildFrameModel(source.state, query.page);
+  const model = buildFrameModel(source.state, query.page, source.keys);
   const etag = `"${frameEtag(model, screen, query.format)}"`;
   const cached = notModified(request, etag, doneHeader);
   if (cached !== null) return cached;

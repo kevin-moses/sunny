@@ -1548,6 +1548,16 @@ describe("PUT /device/info", () => {
     });
   });
 
+  test("stores the keys the device has, and an empty list for none", async () => {
+    const t = makeBackend();
+    const f = await household(t);
+    const token = await issue(t);
+    for (const keys of [["done", "talk"], ["done"], []]) {
+      expect((await putInfo(t, token, { keys })).status).toBe(204);
+      expect((await deviceRow(t, f.phoneId))!.keys).toEqual(keys);
+    }
+  });
+
   test("refuses bad values and any other field, changing nothing", async () => {
     const t = makeBackend();
     const f = await household(t);
@@ -1568,6 +1578,10 @@ describe("PUT /device/info", () => {
       { firmware: "   " },
       { firmware: 12 },
       { firmware: "1.0\n2" },
+      { keys: ["done", "menu"] },
+      { keys: ["done", "done"] },
+      { keys: "done" },
+      { keys: null },
       { name: "Kitchen" },
       { householdId: f.householdId },
       { tokenHash: "x" },

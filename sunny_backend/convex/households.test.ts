@@ -411,6 +411,28 @@ describe("update", () => {
 });
 
 describe("members", () => {
+  test("primaryCaregiver finds the primary, not another member or household", async () => {
+    const t = makeBackend();
+    const householdId = await createHousehold(t);
+    await addCaregiver(t, householdId, "user_0", "caregiver_member");
+    const primary = await t.query(internal.households.primaryCaregiver, { householdId });
+    expect(primary).toBe("user_a");
+    const emptyId = await t.run(
+      async (ctx) =>
+        await ctx.db.insert("households", {
+          seniorPreferredName: "Rose",
+          timezone: NY,
+          digestTime: "19:00",
+          eventNoticeTime: "08:00",
+          shareTranscripts: false,
+          backgroundPaused: false,
+        }),
+    );
+    expect(
+      await t.query(internal.households.primaryCaregiver, { householdId: emptyId }),
+    ).toBeNull();
+  });
+
   test("a primary can change a role; an unknown member is not found", async () => {
     const t = makeBackend();
     const householdId = await createHousehold(t);
