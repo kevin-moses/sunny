@@ -338,6 +338,17 @@ export const pairDevice = internalMutation({
   },
 });
 
+export const primaryCaregiver = internalQuery({
+  args: { householdId: v.id("households") },
+  handler: async (ctx, args): Promise<string | null> => {
+    const members = await ctx.db
+      .query("householdMembers")
+      .withIndex("by_household_user", (q) => q.eq("householdId", args.householdId))
+      .collect();
+    return members.find((m) => m.role === "primary")?.userId ?? null;
+  },
+});
+
 export const findRecentPairing = internalQuery({
   args: { code: v.string(), pairingNonce: v.string(), now: v.optional(v.number()) },
   handler: async (

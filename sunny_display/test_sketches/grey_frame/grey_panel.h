@@ -1,0 +1,95 @@
+#pragma once
+
+#include <GxEPD2_BW.h>
+
+#include <functional>
+
+using RowReader = std::function<void(uint16_t y, uint8_t *row)>;
+
+class GreyPanel : public GxEPD2_1330_GDEM133T91 {
+ public:
+  static constexpr size_t ROW_BYTES = WIDTH / 4;
+
+  using GxEPD2_1330_GDEM133T91::GxEPD2_1330_GDEM133T91;
+
+  void show(const RowReader &readRow) {
+    wake();
+    writePlane(LOW_BIT_PLANE, 0, readRow);
+    writePlane(HIGH_BIT_PLANE, 1, readRow);
+    command(0x22, {0xC7});
+    command(0x20, {});
+    _waitWhileBusy("grey refresh");
+  }
+
+  void sleep() { command(0x10, {0x03}); }
+
+ private:
+  static constexpr uint8_t LOW_BIT_PLANE = 0x24;
+  static constexpr uint8_t HIGH_BIT_PLANE = 0x26;
+
+  void command(uint8_t code, std::initializer_list<uint8_t> data) {
+    _writeCommand(code);
+    for (uint8_t value : data) _writeData(value);
+  }
+
+  void wake() {
+    _reset();
+    _waitWhileBusy("reset");
+    command(0x12, {});
+    _waitWhileBusy("software reset");
+    command(0x0C, {0xAE, 0xC7, 0xC3, 0xC0, 0x80});
+    command(0x01, {(HEIGHT - 1) & 0xFF, (HEIGHT - 1) >> 8, 0x00});
+    command(0x11, {0x03});
+    command(0x44, {0x00, 0x00, (WIDTH - 1) & 0xFF, (WIDTH - 1) >> 8});
+    command(0x45, {0x00, 0x00, (HEIGHT - 1) & 0xFF, (HEIGHT - 1) >> 8});
+    command(0x3C, {0x00});
+    command(0x18, {0x80});
+    command(0x4E, {0x00, 0x00});
+    command(0x4F, {0x00, 0x00});
+    loadGreyWaveform();
+  }
+
+  void loadGreyWaveform() {
+    command(0x32, {
+      0x80, 0x48, 0x4A, 0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x0A, 0x48, 0x68, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x88, 0x48, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xA8, 0x48, 0x45, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x07, 0x23, 0x17, 0x02, 0x00,
+      0x05, 0x01, 0x05, 0x01, 0x02,
+      0x08, 0x02, 0x01, 0x04, 0x04,
+      0x00, 0x02, 0x00, 0x02, 0x01,
+      0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x01,
+      0x22, 0x22, 0x22, 0x22, 0x22,
+    });
+    command(0x03, {0x17});
+    command(0x04, {0x41, 0xA8, 0x32});
+    command(0x2C, {0x30});
+  }
+
+  static uint8_t invertedPlaneByte(const uint8_t *fourPixelPairs, uint8_t bit) {
+    uint8_t plane = 0;
+    for (uint8_t pixel = 0; pixel < 8; pixel++) {
+      const uint8_t shift = 6 - 2 * (pixel % 4) + bit;
+      plane = plane << 1 | (fourPixelPairs[pixel / 4] >> shift & 1);
+    }
+    return ~plane;
+  }
+
+  void writePlane(uint8_t plane, uint8_t bit, const RowReader &readRow) {
+    uint8_t row[ROW_BYTES];
+    _writeCommand(plane);
+    for (uint16_t y = 0; y < HEIGHT; y++) {
+      readRow(y, row);
+      _startTransfer();
+      for (size_t at = 0; at < ROW_BYTES; at += 2) _transfer(invertedPlaneByte(row + at, bit));
+      _endTransfer();
+    }
+  }
+};

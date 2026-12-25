@@ -17,6 +17,10 @@ export type DeviceKind = Infer<typeof deviceKind>;
 export const deviceScreen = v.object({ width: v.number(), height: v.number(), greys: v.number() });
 export type DeviceScreen = Infer<typeof deviceScreen>;
 
+export const DEVICE_KEYS = ["done", "talk"] as const;
+export const deviceKey = v.union(...DEVICE_KEYS.map((key) => v.literal(key)));
+export type DeviceKey = Infer<typeof deviceKey>;
+
 export const DEVICE_VIAS = ["button", "widget", "live_activity", "phone_app"] as const;
 export const deviceVia = v.union(...DEVICE_VIAS.map((via) => v.literal(via)));
 export type DeviceVia = Infer<typeof deviceVia>;

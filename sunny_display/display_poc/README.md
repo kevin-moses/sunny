@@ -1,0 +1,52 @@
+# Display proof of concept
+
+Sunny helps an older person with memory loss through their day. This Arduino sketch shows two of Sunny's pages on the Waveshare 13.3 inch e-ink panel: Now, with the task that is due, and Today, with the day's list. The backend draws the pages and the sketch downloads them.
+
+The board is Waveshare's e-Paper ESP32 Driver Board (classic ESP32). It has no buttons or sound, so tasks are marked done from the senior's phone or from the caregiver's app. The full device described in `notes/SPEC.md` has Done and Talk keys and runs ESP-IDF firmware on an ESP32-S3.
+
+## Setup
+
+You need `arduino-cli` with the `esp32:esp32` core and the GxEPD2 and Adafruit GFX libraries. Set the board's switches and check the panel with the [test sketches](../test_sketches/README.md) first.
+
+1. From `sunny_backend`, run the backend. It can be stopped once it has pushed the code; the display talks to the deployment, not to your computer.
+
+   ```bash
+   npx convex dev
+   ```
+
+2. Still in `sunny_backend`, pair the display with your dev household. If you have no dev household, run `npx tsx scripts/caregiver.ts setup` first.
+
+   ```bash
+   npx tsx scripts/caregiver.ts pair-display
+   ```
+
+   This registers a new display and writes the backend's address and the display's token to `device_credentials.h` in this folder. To use another household on the dev deployment, add `--household <id>`, with the id from the `households` table in the Convex dashboard.
+
+3. Copy `wifi_credentials.example.h` to `wifi_credentials.h` in this folder and fill it in. The ESP32 only joins 2.4 GHz networks.
+
+4. From the repo root, upload the sketch and watch the log. Replace the port with yours, which `arduino-cli board list` shows.
+
+   ```bash
+   arduino-cli compile -b esp32:esp32:esp32 -u -p /dev/cu.usbmodem5B910715561 sunny_display/display_poc
+   ```
+
+   ```bash
+   arduino-cli monitor -p /dev/cu.usbmodem5B910715561 -c baudrate=115200
+   ```
+
+The log shows `device info: 204` and `now: 200`, and the panel changes from "Starting up" to the Now page.
+
+Git ignores both credentials files. Pairing again registers another display with a new token, so upload the sketch again afterwards. The old display stays in the household until a caregiver removes it.
+
+## Screen updates and errors
+
+- The sketch asks the backend for changes every 20 seconds and repaints only when the page changed.
+- It switches between Now and Today every 45 seconds. Both times are constants in `display_poc.ino`. The backend also sends timings (`tuning` in `GET /device/state`), which the sketch does not read.
+- Waveshare recommends at least 180 seconds between refreshes. The 45 second page change is faster than that, so its effect on the panel's lifetime is unknown.
+- Pages are black and white and change with a partial refresh, which does not flash. After every 5 partial refreshes, one full refresh clears any ghosting.
+- When the backend can't be reached, the last page stays up. After 10 minutes (1 minute after a restart) the panel says that Sunny can't connect, and the sketch keeps trying.
+- When the backend refuses the token, the panel says that the display needs to be paired again and the sketch stops. Repeat steps 2 and 4.
+
+## Memory
+
+The picture buffer (81,600 bytes, one black and white screen) must be allocated in `setup()`, before Wi-Fi starts. As a global object it is allocated before FreeRTOS starts, which leaves too little memory for the system's first task, and the board restarts in a loop (`vApplicationGetIdleTaskMemory` assert). With Wi-Fi and HTTPS connected, about 93 KB stays free on the classic ESP32.

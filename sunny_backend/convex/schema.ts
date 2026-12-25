@@ -18,6 +18,7 @@ import {
   agentRequestStatus,
   confirmVia,
   deliveryChannel,
+  deviceKey,
   deviceKind,
   deviceScreen,
   digestSource,
@@ -100,6 +101,7 @@ export default defineSchema({
     tokenIssuedAt: v.optional(v.number()),
     tokenRevokedAt: v.optional(v.number()),
     screen: v.optional(deviceScreen),
+    keys: v.optional(v.array(deviceKey)),
     firmware: v.optional(v.string()),
   })
     .index("by_user", ["userId"])
