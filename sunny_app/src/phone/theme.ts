@@ -7,9 +7,9 @@ export const paper = {
   ink: ink.ink,
   grey: ink.grey,
   panel: ink.keyPressed,
-  now: '#FABF39',
-  talk: '#FA8539',
-  talkGlow: '#F0620F',
+  now: '#FFC300',
+  talk: '#FFB200',
+  talkGlow: '#FFB200',
 } as const;
 
 function withAlpha(hex: string, alpha: number): string {

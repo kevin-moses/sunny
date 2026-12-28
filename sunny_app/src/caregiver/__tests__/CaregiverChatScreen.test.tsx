@@ -37,7 +37,7 @@ jest.mock('expo-audio', () => ({ setAudioModeAsync: () => Promise.resolve() }));
 
 jest.mock('../../theme/ThemeProvider', () => ({
   useTheme: () => ({
-    accentColor: '#FA8539',
+    accentColor: '#FFC300',
     cornerRadius: 12,
     buttonFontSize: 20,
     bodyFontSize: 17,

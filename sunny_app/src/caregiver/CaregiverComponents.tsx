@@ -76,7 +76,7 @@ function WeekStripCell({
   onSelect: (localDate: string) => void;
 }) {
   const { accentColor } = useTheme();
-  const dateColor = selected ? colors.onAccent : day.isToday ? accentColor : undefined;
+  const dateColor = selected ? colors.onAccent : day.isToday ? colors.accentText : undefined;
   return (
     <Pressable
       accessibilityRole="button"

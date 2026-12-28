@@ -45,7 +45,7 @@ export function PrimaryButton({
   const busy = externalBusy || pressing;
 
   const outline = variant === 'outline';
-  const foreground = outline ? (tone ?? theme.accentColor) : colors.onAccent;
+  const foreground = outline ? (tone ?? colors.accentText) : colors.onAccent;
   const textStyle: TextStyle = compact
     ? { fontSize: 15, fontWeight: '700', color: foreground }
     : { fontSize: theme.buttonFontSize, fontWeight: '600', color: foreground };

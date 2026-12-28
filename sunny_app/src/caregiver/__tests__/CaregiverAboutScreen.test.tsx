@@ -25,7 +25,7 @@ jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 
 jest.mock('../../theme/ThemeProvider', () => ({
   useTheme: () => ({
-    accentColor: '#FA8539',
+    accentColor: '#FFC300',
     cornerRadius: 12,
     buttonFontSize: 20,
     bodyFontSize: 17,

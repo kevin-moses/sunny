@@ -26,7 +26,7 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 
 jest.mock('../../theme/ThemeProvider', () => ({
-  useTheme: () => ({ accentColor: '#FA8539', cornerRadius: 12 }),
+  useTheme: () => ({ accentColor: '#FFC300', cornerRadius: 12 }),
 }));
 
 const mockMutation = convex.mutation as unknown as jest.Mock<(...a: unknown[]) => Promise<unknown>>;

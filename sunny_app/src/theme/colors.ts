@@ -1,4 +1,4 @@
-export const BACKGROUND = '#FAE6CC';
+export const BACKGROUND = '#FFF9E6';
 
 interface PaletteEntry {
   name: string;
@@ -6,17 +6,17 @@ interface PaletteEntry {
 }
 
 export const PALETTE: readonly PaletteEntry[] = [
-  { name: 'Orange', color: '#FA8539' },
-  { name: 'Golden', color: '#FABF39' },
-  { name: 'Amber', color: '#FAA739' },
-  { name: 'Deep Orange', color: '#FA6339' },
-  { name: 'Yellow', color: '#FADA54' },
+  { name: 'Core', color: '#FFC300' },
+  { name: 'Deep', color: '#FFB200' },
+  { name: 'Bright', color: '#FFD000' },
+  { name: 'Gold', color: '#FFBF00' },
 ];
 
 export const colors = {
-  text: '#111111',
+  text: '#121212',
   secondaryText: '#4D4D4D',
   onAccent: '#000000',
+  accentText: '#8A5A00',
   ink: '#000000',
   surface: '#FFFFFF',
   overlayStrong: 'rgba(255,255,255,0.85)',
@@ -29,9 +29,9 @@ export const colors = {
   seriousForeground: '#DB1B06',
   seriousBackground: '#FAE6E6',
   seriousSeparator: '#FDC2BC',
-  moderateForeground: '#A65006',
-  moderateBackground: '#FAEDD1',
-  moderateSeparator: '#FBD7A0',
+  moderateForeground: '#C2410C',
+  moderateBackground: '#FFEDE3',
+  moderateSeparator: '#FFCBAA',
 } as const;
 
 export const statusTones = {
