@@ -42,7 +42,7 @@ Buffer layout:
 - `SunFrame` is 96 bytes: `size` (2 floats), `time`, `rise`, `energy`, `lift`, `exposure`, `calm`, then four `float4` colours.
 - A design's parameters are packed floats in the order that `designs.js` lists them.
 - `time` is in seconds, already multiplied by the speed setting, so changing the speed does not make the picture jump.
-- `lift` raises the horizon. It is in shader units, where 1 is the smaller of the width and 0.6 times the height.
+- `lift` raises the horizon. It is a fraction of the screen height, so the app passes keyboard height divided by screen height.
 - Metal's pixel origin is the top left and WebGL's is the bottom left. The Metal entry point flips `y`.
 
 `verify/parity.js` compiles the generated Metal text as C++ through a small vector shim (`metal_on_cpu.h`), renders every design on the CPU at two times, and compares the pixels with WebGL. This checks the maths and the buffer layout. It does not replace Apple's compiler: the `.metal` file has not been compiled with Xcode or run on a phone.
