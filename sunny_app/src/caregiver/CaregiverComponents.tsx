@@ -97,7 +97,7 @@ function WeekStripCell({
       <View
         style={[
           styles.dot,
-          day.hasMarker && { backgroundColor: selected ? colors.onAccent : accentColor },
+          day.hasMarker && { backgroundColor: selected ? colors.onAccent : colors.accentText },
         ]}
       />
     </Pressable>

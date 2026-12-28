@@ -59,7 +59,7 @@ export const FIELD_MAX: {
   message: 1000,
 };
 
-const amber = statusTones.moderate;
+const moderate = statusTones.moderate;
 const red = statusTones.serious;
 
 export function AboutInput({
@@ -245,7 +245,7 @@ function RowFrame({
       <View style={styles.rowText}>
         {children}
         {unsaved && (
-          <Text style={[type.caption, styles.amberText]}>
+          <Text style={[type.caption, styles.moderateText]}>
             Unsaved edit. Tap the text to see it.
           </Text>
         )}
@@ -353,7 +353,7 @@ export function FactRow({
         maxLength={FIELD_MAX.fact}
         label="Fact"
       />
-      <Text style={[type.caption, fact.verified ? styles.secondary : styles.amberText]}>
+      <Text style={[type.caption, fact.verified ? styles.secondary : styles.moderateText]}>
         {factStatus(fact, seniorName)}
       </Text>
       {!fact.verified && row.canEdit && (
@@ -492,8 +492,12 @@ const styles = StyleSheet.create({
   },
   rowText: { flex: 1, gap: 4, paddingRight: 12 },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator },
-  unconfirmed: { backgroundColor: amber.background, borderWidth: 1, borderColor: amber.separator },
-  amberText: { color: amber.foreground },
+  unconfirmed: {
+    backgroundColor: moderate.background,
+    borderWidth: 1,
+    borderColor: moderate.separator,
+  },
+  moderateText: { color: moderate.foreground },
   editable: { minHeight: 44, justifyContent: 'center' },
   prompt: { color: colors.secondaryText, fontStyle: 'italic' },
   secondary: { color: colors.secondaryText },
