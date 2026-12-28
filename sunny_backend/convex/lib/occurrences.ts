@@ -73,7 +73,7 @@ export function occurrenceJson(occurrence: Occurrence): OccurrenceJson {
   };
 }
 
-function occurrenceDates(event: EventSchedule, from: string, to: string): string[] {
+export function occurrenceDates(event: EventSchedule, from: string, to: string): string[] {
   if (event.repeatDays === undefined) {
     return event.startsOn >= from && event.startsOn <= to ? [event.startsOn] : [];
   }

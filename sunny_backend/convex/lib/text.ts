@@ -14,6 +14,13 @@ export function ellipsize(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 3).trimEnd()}...`;
 }
 
+export function clip(text: string, max: number): string {
+  return text
+    .slice(0, max)
+    .replace(/[\uD800-\uDBFF]$/, "")
+    .trimEnd();
+}
+
 export function textKey(value: string): string {
   return oneLine(value).toLowerCase();
 }

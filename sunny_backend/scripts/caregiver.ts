@@ -2,7 +2,10 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
+import type { FeedView } from "../convex/calendarFeeds";
+import type { SyncCounts } from "../convex/lib/feedSync";
 import type { JoinGrant } from "../convex/lib/validators";
 import type { EntryView, MemoryView, MessageView, TopicView } from "../convex/profile";
 import { deploymentProblem, effectiveValue, readEnvFile, type EnvSource } from "./devGuard";
@@ -108,7 +111,13 @@ interface ActingHousehold {
 }
 
 const HOUSEHOLD_FLAG = "--household";
-const HOUSEHOLD_FLAG_COMMANDS = ["codes", "pair-display"];
+const HOUSEHOLD_FLAG_COMMANDS = [
+  "codes",
+  "pair-display",
+  "calendar-link",
+  "calendar-links",
+  "calendar-unlink",
+];
 
 function devHousehold(): ActingHousehold {
   return { householdId: loadState().householdId, identity: DEV_IDENTITY };
@@ -267,6 +276,32 @@ function connectLink(purpose: "calendar" | "mailbox"): void {
 the sign-in must finish in that same browser. The link works once:
 do not paste it anywhere else, since a link preview would use it up.
 ${url}`);
+}
+
+async function connectCalendar({ householdId, identity }: ActingHousehold): Promise<void> {
+  if (process.stdin.isTTY)
+    throw new Error("Copy the link, then: pbpaste | npx tsx scripts/caregiver.ts calendar-link");
+  const link = (await text(process.stdin)).trim();
+  const counts = convexRun("calendarFeeds:connect", { householdId, link }, identity) as SyncCounts;
+  console.log(
+    `Calendar connected: ${counts.added} added, ${counts.changed} changed, ${counts.removed} removed, ${counts.unread} could not be read.`,
+  );
+}
+
+function listCalendars({ householdId, identity }: ActingHousehold): void {
+  const feeds = convexRun("calendarFeeds:list", { householdId }, identity) as FeedView[];
+  if (feeds.length === 0) console.log("No calendar is connected.");
+  for (const { id, name, lastSyncedAt, failing } of feeds) {
+    const checked = new Date(lastSyncedAt).toLocaleString();
+    console.log(`${id}  ${name ?? "(no name)"}  last read ${checked}${failing ? "  FAILING" : ""}`);
+  }
+}
+
+function disconnectCalendar({ householdId, identity }: ActingHousehold, feedId: string): void {
+  const { removed } = convexRun("calendarFeeds:disconnect", { householdId, feedId }, identity) as {
+    removed: number;
+  };
+  console.log(`Calendar disconnected: ${removed} upcoming appointments removed from Sunny.`);
 }
 
 const PHONE_WAIT_MS = 30_000;
@@ -440,6 +475,20 @@ async function main(argv: string[]): Promise<void> {
     case "pair-display":
       await pairDisplay(actingHousehold(rest));
       break;
+    case "calendar-link":
+      await connectCalendar(actingHousehold(rest));
+      break;
+    case "calendar-links":
+      listCalendars(actingHousehold(rest));
+      break;
+    case "calendar-unlink": {
+      const [feedId, ...options] = rest;
+      if (!feedId || feedId.startsWith("--")) {
+        throw new Error("Usage: calendar-unlink <id from calendar-links> [--household <id>]");
+      }
+      disconnectCalendar(actingHousehold(options), feedId);
+      break;
+    }
     case "invite":
       invite(rest[0] ?? "member");
       break;
@@ -472,7 +521,7 @@ async function main(argv: string[]): Promise<void> {
       break;
     default:
       console.log(
-        'Commands: setup | chat "<message>" [--continue] | day | codes [--household <id>] | pair-display [--household <id>] | invite [primary|member|viewer] | google | gmail | phone <number> | confirm-phone <code> | profile-load <file.json> [--update] (slow: one convex process per item; keep real data in scripts/profile.local.json) | profile | message "<text>"',
+        'Commands: setup | chat "<message>" [--continue] | day | codes [--household <id>] | pair-display [--household <id>] | calendar-link [--household <id>] (reads the iCloud link from stdin) | calendar-links [--household <id>] | calendar-unlink <id> [--household <id>] | invite [primary|member|viewer] | google | gmail | phone <number> | confirm-phone <code> | profile-load <file.json> [--update] (slow: one convex process per item; keep real data in scripts/profile.local.json) | profile | message "<text>"',
       );
   }
 }

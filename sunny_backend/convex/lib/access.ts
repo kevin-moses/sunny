@@ -153,7 +153,7 @@ async function requireCaregiver(
   if (!member || (roles !== null && !roles.includes(member.role))) {
     throw appError("forbidden", "Not allowed");
   }
-  return { kind: "caregiver", userId, householdId, role: member.role, member };
+  return caregiverActor(member);
 }
 
 export async function requireReader(
@@ -164,7 +164,7 @@ export async function requireReader(
   const member = isDeviceIdentity(await ctx.auth.getUserIdentity())
     ? null
     : await findMember(ctx, householdId, userId);
-  if (member) return { kind: "caregiver", userId, householdId, role: member.role, member };
+  if (member) return caregiverActor(member);
   const device = await findDevice(ctx, userId);
   if (device && device.householdId === householdId) {
     return { kind: "senior_device", userId, householdId, device };
@@ -196,6 +196,11 @@ export async function requirePrimary(
 }
 
 export const DEVICES_ONLY = "Only the senior's devices can do this";
+
+export function caregiverActor(member: Doc<"householdMembers">): CaregiverActor {
+  const { userId, householdId, role } = member;
+  return { kind: "caregiver", userId, householdId, role, member };
+}
 
 export function deviceActor(device: Doc<"devices">): DeviceActor {
   return { kind: "senior_device", userId: device.userId, householdId: device.householdId, device };

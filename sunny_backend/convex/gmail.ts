@@ -16,7 +16,7 @@ import {
   SYSTEM_ACTOR,
 } from "./lib/access";
 import { audit } from "./lib/audit";
-import { postMailbox } from "./lib/chatPosts";
+import { postNotice } from "./lib/chatPosts";
 import { appError, errorText } from "./lib/errors";
 import { getProfile, listHistory, listRecent } from "./lib/gmailApi";
 import type { GoogleGrant } from "./lib/google";
@@ -151,7 +151,7 @@ export const saveMailbox = internalMutation({
     await insertUnseen(ctx, args.householdId, accountEmail, args.ids);
     const household = await loadHousehold(ctx, args.householdId);
     const now = Date.now();
-    await postMailbox(ctx, household, `Sunny now reads ${accountEmail}.`, now);
+    await postNotice(ctx, household, `Sunny now reads ${accountEmail}.`, now);
     await noteIfMailHeld(ctx, mailboxId, now);
     await audit(ctx, {
       householdId: args.householdId,

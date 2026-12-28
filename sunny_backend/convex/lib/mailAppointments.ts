@@ -1,13 +1,12 @@
+import { sharesWords } from "./eventTitles";
 import { appointmentTitle } from "./mailTypes";
 import type { Appointment, AppointmentRef, CalendarEventFact, Clock } from "./mailTypes";
-import { textKey } from "./text";
 import { MINUTE_MS, daysBetween, isLocalDate, isLocalTime, localDate, zonedInstant } from "./time";
 
 const MAX_DAYS_AHEAD = 400;
 const MIN_DURATION_MINUTES = 5;
 const MAX_DURATION_MINUTES = 480;
 const ASSUMED_DURATION_MINUTES = 30;
-const STOP_WORDS = new Set(["the", "and", "for", "with", "appointment", "appt", "visit", "your"]);
 
 declare const DATE_AND_TIME_SHAPED: unique symbol;
 
@@ -21,19 +20,6 @@ export function checked(appointment: Appointment): CheckedAppointment {
     );
   }
   return appointment as CheckedAppointment;
-}
-
-export function titleWords(title: string): Set<string> {
-  return new Set(
-    textKey(title)
-      .split(/[^a-z0-9]+/)
-      .filter((w) => w.length >= 3 && !STOP_WORDS.has(w)),
-  );
-}
-
-function sharesWords(a: string, b: string): boolean {
-  const words = titleWords(a);
-  return [...titleWords(b)].some((w) => words.has(w));
 }
 
 export function matchEvent(ref: AppointmentRef, events: CalendarEventFact[]): CalendarEventFact[] {

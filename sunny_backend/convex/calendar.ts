@@ -8,6 +8,7 @@ import type { Actor } from "./lib/access";
 import { audit } from "./lib/audit";
 import { queueEventSync } from "./lib/calendarSync";
 import { appError } from "./lib/errors";
+import { MAX_EVENT_MINUTES, MAX_EVENT_PLACE, MAX_EVENT_TITLE } from "./lib/eventLimits";
 import {
   assertEventNotPast,
   eventJson,
@@ -36,9 +37,7 @@ import { todayInstances } from "./lib/today";
 import { upcomingTasks } from "./lib/upcomingTasks";
 import { requestWidgetRefresh } from "./lib/widgetRefresh";
 
-const MAX_TITLE = 200;
 const MAX_LABEL = 80;
-const MAX_PLACE = 300;
 const MAX_VISITOR = 120;
 const MAX_NOTES = 2000;
 const REPEAT_DAYS_MESSAGE = "Repeat days must be weekdays 1 (Monday) to 7 (Sunday)";
@@ -104,13 +103,16 @@ interface EventFields {
 
 function normalizeFields(raw: EventFields): EventFields {
   const title = requireNonBlank(raw.title, "Title");
-  if (title.length > MAX_TITLE)
-    throw appError("invalid", `Title is too long (${MAX_TITLE} at most)`);
+  if (title.length > MAX_EVENT_TITLE)
+    throw appError("invalid", `Title is too long (${MAX_EVENT_TITLE} at most)`);
   if (!isLocalDate(raw.startsOn)) throw appError("invalid", "Date must be YYYY-MM-DD");
   if (!isLocalTime(raw.startTime)) throw appError("invalid", "Start time must be HH:MM");
   const duration = raw.durationMinutes;
-  if (duration !== undefined && (!Number.isInteger(duration) || duration < 1 || duration > 1440)) {
-    throw appError("invalid", "Duration must be 1 to 1440 minutes");
+  if (
+    duration !== undefined &&
+    (!Number.isInteger(duration) || duration < 1 || duration > MAX_EVENT_MINUTES)
+  ) {
+    throw appError("invalid", `Duration must be 1 to ${MAX_EVENT_MINUTES} minutes`);
   }
   if (raw.repeatDays?.length === 0) {
     throw appError("invalid", REPEAT_DAYS_MESSAGE);
@@ -130,7 +132,7 @@ function normalizeFields(raw: EventFields): EventFields {
     startsOn: raw.startsOn,
     startTime: raw.startTime,
     durationMinutes: duration,
-    place: cleanOptional(raw.place, MAX_PLACE, "Place"),
+    place: cleanOptional(raw.place, MAX_EVENT_PLACE, "Place"),
     visitorName: cleanOptional(raw.visitorName, MAX_VISITOR, "Visitor name"),
     notes: cleanOptional(raw.notes, MAX_NOTES, "Notes"),
     repeatDays,
