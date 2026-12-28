@@ -1,0 +1,69 @@
+# Sun background
+
+Dec 28, 2026. A set of animated sun backgrounds for the phone's intro and setup screens: black screen, light coming up from the bottom edge. No design is chosen yet and nothing in the app uses this code. The designs are tuned in a web page built from `sunny_app/sun-lab`.
+
+## Designs
+
+| Design | What it draws |
+|---|---|
+| Limb | The edge of the solar disc: granules, dark filaments, a thin rim, spicules, red air above |
+| First light | Beams from a point on the horizon, with a floor reflection |
+| Lens | A low sun with a starburst and a chain of aperture ghosts |
+| Surface | A close view of plasma that breaks up into black |
+| Prominence | Plasma moving along magnetic arches above a dark limb |
+| Eclipse | A black disc with a ring, a corona and one bright bead |
+| Halo | A flat sun in the app's orange and gold, with rings that move outward |
+
+Every design also takes `rise` (0 is before dawn, 1 is fully up), `energy` (0 to 1, meant for the voice level), four palette colours, exposure, and `calm`, which darkens the upper screen behind text. Each has a "quiet" preset.
+
+## Commands
+
+From `sunny_app/sun-lab`:
+
+- `npm run build` writes `dist/index.html` (the tuning page, one file) and `dist/SunShaders.metal`.
+- `npm run verify` checks the Metal port. It needs `clang++` and Playwright (`npm install`, then `npx playwright install chromium`).
+
+To add a slider or change a range or default, edit `designs.js`; the build generates the parameter struct for both languages from it.
+
+## Shared shader files and the Metal port
+
+Each design is one `.glsl` file that is valid in both GLSL ES 3.00 and the Metal Shading Language. `generate.js` puts a different prelude and entry point around the same text for each target.
+
+Rules for the shared files:
+
+- Vector types are `vec2`, `vec3`, `vec4`. The Metal prelude defines them as `float2`, `float3`, `float4`.
+- Use `atan2(y, x)`. The GLSL prelude maps it to `atan`.
+- No `mod` (the two languages differ for negative numbers), matrices, `out` parameters, derivatives, textures or global constants. The build stops if one appears.
+- Pass a vector to every argument of `max`, `min`, `clamp` and `pow` when the first is a vector.
+- The host passes everything in. Functions read no uniforms.
+
+Buffer layout:
+
+- `SunFrame` is 96 bytes: `size` (2 floats), `time`, `rise`, `energy`, `lift`, `exposure`, `calm`, then four `float4` colours.
+- A design's parameters are packed floats in the order that `designs.js` lists them.
+- `time` is in seconds, already multiplied by the speed setting, so changing the speed does not make the picture jump.
+- `lift` raises the horizon. It is in shader units, where 1 is the smaller of the width and 0.6 times the height.
+- Metal's pixel origin is the top left and WebGL's is the bottom left. The Metal entry point flips `y`.
+
+`verify/parity.js` compiles the generated Metal text as C++ through a small vector shim (`metal_on_cpu.h`), renders every design on the CPU at two times, and compares the pixels with WebGL. This checks the maths and the buffer layout. It does not replace Apple's compiler: the `.metal` file has not been compiled with Xcode or run on a phone.
+
+## Options for running it in the app
+
+| Option | For | Against |
+|---|---|---|
+| Local Expo module with an `MTKView` | No new package. Controls the render scale, frame rate and pausing. The app already has a local Swift module | We write and maintain the Swift view |
+| SwiftUI `colorEffect` | Least Swift. Works from iOS 17, and the app targets 17.2 | Draws at full resolution. Needs different entry points |
+| `@shopify/react-native-skia` | Shaders stay in JS | Adds Skia, Reanimated and Worklets. SkSL is a third dialect |
+| `react-native-webgpu` | Compute shaders | Adds Reanimated and Worklets. Every shader would be rewritten in WGSL |
+| `expo-gl` | Runs the GLSL as it is | Uses OpenGL ES, which Apple has deprecated |
+
+The recommendation is the `MTKView` module, because these shaders are soft enough to draw below full resolution and that view lets us choose the resolution and the frame rate. None of these options has been timed on a phone.
+
+## Findings that affect the app
+
+- The join code and email screens open with the keyboard up, which hides the bottom 40% of the phone. The page moves the horizon to the top of the keyboard and lowers the sun, so that only its crest shows. With the sun at full height, the subtitle's lowest contrast was 2.9:1 on Surface and 3.6:1 on First light. Lowered, every design is at 8.2:1 or more.
+- These figures come from the brightest pixel behind the text in one frame per design, so a moving design can go a little lower. On the welcome screen the subtitle's lowest contrast is 6.7:1 (Lens) with `energy` at 0 and 4.2:1 (Lens) with `energy` at 1.
+- `FormScreen` uses dark text on `#FAE6CC`. A black background needs light text, a light status bar, a new input style and lighter error text.
+- `SENIOR_UI_RESEARCH.md` recommends a light ground and no animation for seniors. Most setup screens are read by a caregiver, but the join code screen is on the senior's phone.
+- `SPEC.md` keeps orange for the Talk key. Orange setup buttons also blend into an orange sun, so the page has a switch for paper-coloured buttons.
+- With Reduce Motion on, the background should be a still frame. The page starts paused in that case.

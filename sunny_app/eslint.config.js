@@ -3,6 +3,7 @@ const expoConfig = require('eslint-config-expo/flat');
 const prettierConfig = require('eslint-config-prettier');
 
 const NODE_SCRIPT_GLOBALS = { Buffer: 'readonly', __dirname: 'readonly' };
+const SUN_LAB_GLOBALS = { __dirname: 'readonly', LAB: 'readonly', sunRenderer: 'readonly' };
 
 module.exports = defineConfig([
   expoConfig,
@@ -12,6 +13,10 @@ module.exports = defineConfig([
     languageOptions: { globals: NODE_SCRIPT_GLOBALS },
   },
   {
-    ignores: ['ios/*', 'android/*', 'dist/*', '.expo/*', 'node_modules/*'],
+    files: ['sun-lab/**/*.js'],
+    languageOptions: { globals: SUN_LAB_GLOBALS },
+  },
+  {
+    ignores: ['ios/*', 'android/*', 'dist/*', 'sun-lab/dist/*', '.expo/*', 'node_modules/*'],
   },
 ]);
