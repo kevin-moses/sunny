@@ -401,7 +401,7 @@ export function CategoryChips({
             onPress={() => onChange(category)}
             style={({ pressed }) => [
               styles.chip,
-              selected && { backgroundColor: `${accentColor}40`, borderColor: accentColor },
+              selected && { backgroundColor: `${accentColor}40`, borderColor: colors.accentText },
               pressed && styles.pressed,
             ]}
           >
