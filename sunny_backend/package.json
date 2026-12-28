@@ -23,6 +23,7 @@
     "@typesafe-ai/sdk": "^0.7.0",
     "convex": "^1.48.0",
     "convex-helpers": "^0.1.129",
+    "ical.js": "^2.2.1",
     "livekit-server-sdk": "^2.19.2"
   },
   "devDependencies": {

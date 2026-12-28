@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation } from "./_generated/server";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
-import { postMailbox } from "./lib/chatPosts";
+import { postNotice } from "./lib/chatPosts";
 import { pushToCaregivers } from "./lib/delivery";
 import { errorText } from "./lib/errors";
 import { LOST_GRANT_STATUS, googleFailure } from "./lib/googleGrant";
@@ -38,7 +38,7 @@ async function tellMailboxLost(ctx: MutationCtx, mailbox: Doc<"mailboxes">): Pro
   const household = await ctx.db.get(mailbox.householdId);
   if (!household) return;
   const body = `Sunny can no longer read ${mailbox.accountEmail}. Reconnect Gmail to keep mail coming in.`;
-  await postMailbox(ctx, household, body, Date.now());
+  await postNotice(ctx, household, body, Date.now());
   await pushToCaregivers(ctx, household, {
     kind: "mail_escalation",
     title: `Reconnect Gmail for ${household.seniorPreferredName}`,

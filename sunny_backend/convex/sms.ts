@@ -4,7 +4,7 @@ import type { Doc } from "./_generated/dataModel";
 import { httpAction, internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import { findMember, verifiedPhone } from "./lib/access";
-import type { CaregiverActor } from "./lib/access";
+import { caregiverActor } from "./lib/access";
 import { audit } from "./lib/audit";
 import { SMS_KIND_POLICY } from "./lib/delivery";
 import type { NotificationKind } from "./lib/validators";
@@ -140,13 +140,7 @@ async function claimForMembers(
   const task = await describeTask(ctx, instance);
   const open = instance.state === "due" || instance.state === "escalated";
   if (open && instance.claimedBy === undefined) {
-    const actor: CaregiverActor = {
-      kind: "caregiver",
-      userId: member.userId,
-      householdId: member.householdId,
-      role: member.role,
-      member,
-    };
+    const actor = caregiverActor(member);
     await claimInstance(ctx, actor, { instanceId: instance._id }, now);
     await audit(ctx, {
       householdId: instance.householdId,

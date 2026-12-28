@@ -15,7 +15,7 @@ import type {
   Triaged,
 } from "./mailTypes";
 import { firstMatch } from "./firstMatch";
-import { titleWords } from "./mailAppointments";
+import { titleWords } from "./eventTitles";
 import type { CheckedAppointment } from "./mailAppointments";
 import { appointmentKey } from "./mailLinks";
 import { situationOf } from "./mailSituation";

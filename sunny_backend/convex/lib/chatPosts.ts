@@ -61,7 +61,7 @@ export async function postMail(
   });
 }
 
-export async function postMailbox(
+export async function postNotice(
   ctx: MutationCtx,
   household: Doc<"households">,
   body: string,

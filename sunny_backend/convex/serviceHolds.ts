@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
-import { postMailbox } from "./lib/chatPosts";
+import { postNotice } from "./lib/chatPosts";
 import {
   MAIL_SERVICES,
   PROBE_EVERY_MS,
@@ -72,7 +72,7 @@ async function noteMailbox(
   const household = await ctx.db.get(mailbox.householdId);
   if (!household || household.backgroundPaused) return false;
   await ctx.db.patch(mailbox._id, { heldNoteFor: heldSince });
-  await postMailbox(ctx, household, MAIL_HELD_NOTE, now);
+  await postNotice(ctx, household, MAIL_HELD_NOTE, now);
   return true;
 }
 

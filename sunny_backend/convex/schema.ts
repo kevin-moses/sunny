@@ -39,6 +39,8 @@ import {
   taskCreator,
   taskType,
   toolCall,
+  feedAppointment,
+  feedFailureCause,
 } from "./lib/validators";
 import { serviceHoldRow } from "./lib/serviceHolds";
 
@@ -320,6 +322,35 @@ export default defineSchema({
     .index("by_household_status", ["householdId", "status"])
     .index("by_household_user", ["householdId", "userId"])
     .index("by_account", ["accountEmail"]),
+
+  calendarFeeds: defineTable({
+    householdId: v.id("households"),
+    connectedBy: v.string(),
+    link: v.string(),
+    linkHash: v.string(),
+    name: v.optional(v.string()),
+    lastSyncedAt: v.number(),
+    checking: v.optional(
+      v.object({
+        since: v.number(),
+        told: v.boolean(),
+        cause: v.optional(feedFailureCause),
+      }),
+    ),
+  }).index("by_household_link", ["householdId", "linkHash"]),
+
+  calendarFeedLinks: defineTable({
+    householdId: v.id("households"),
+    feedId: v.id("calendarFeeds"),
+    key: v.string(),
+    uid: v.string(),
+    eventId: v.id("events"),
+    imported: v.boolean(),
+    seen: feedAppointment,
+  })
+    .index("by_feed", ["feedId"])
+    .index("by_event", ["eventId"])
+    .index("by_household", ["householdId"]),
 
   calendarEventLinks: defineTable({
     eventId: v.id("events"),

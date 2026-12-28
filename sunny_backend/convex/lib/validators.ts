@@ -237,6 +237,29 @@ export const calendarConnectionStatus = v.union(
 );
 export type CalendarConnectionStatus = Infer<typeof calendarConnectionStatus>;
 
+export const feedAppointment = v.object({
+  title: v.string(),
+  startsOn: v.string(),
+  startTime: v.string(),
+  durationMinutes: v.union(v.null(), v.number()),
+  place: v.union(v.null(), v.string()),
+});
+export type FeedAppointment = Infer<typeof feedAppointment>;
+
+export const feedItem = v.object({ key: v.string(), uid: v.string(), ...feedAppointment.fields });
+export type FeedItem = Infer<typeof feedItem>;
+
+export const calendarFeedContents = v.object({
+  name: v.union(v.null(), v.string()),
+  items: v.array(feedItem),
+  through: v.string(),
+  unreadUids: v.array(v.string()),
+});
+export type CalendarFeedContents = Infer<typeof calendarFeedContents>;
+
+export const feedFailureCause = v.union(v.literal("link"), v.literal("empty"), v.literal("other"));
+export type FeedFailureCause = Infer<typeof feedFailureCause>;
+
 export const oauthPurpose = v.union(v.literal("calendar"), v.literal("mailbox"));
 export type OAuthPurpose = Infer<typeof oauthPurpose>;
 

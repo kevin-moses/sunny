@@ -1,0 +1,363 @@
+import type { Doc, Id } from "../_generated/dataModel";
+import type { MutationCtx } from "../_generated/server";
+import { addEventCore, cancelEventCore, updateEventCore } from "../calendar";
+import type { EventChanges } from "../calendar";
+import { loadHousehold } from "./access";
+import type { Actor } from "./access";
+import { appointmentIdentity, similarTitles } from "./eventTitles";
+import { eventWithNext, liveEvents, occurrenceDates } from "./occurrences";
+import { audit } from "./audit";
+import { HOUR_MS, zonedInstant } from "./time";
+import type { CalendarFeedContents, FeedAppointment, FeedItem } from "./validators";
+
+const CALENDAR_AGENT: Actor = { kind: "agent" };
+const DEAD_LINK_AFTER_MS = HOUR_MS;
+
+type Feed = Doc<"calendarFeeds">;
+type FeedLink = Doc<"calendarFeedLinks">;
+type Start = Pick<FeedAppointment, "startsOn" | "startTime">;
+
+export interface SyncCounts {
+  added: number;
+  changed: number;
+  removed: number;
+  unread: number;
+}
+
+function sameStart(a: Start, b: Start): boolean {
+  return a.startsOn === b.startsOn && a.startTime === b.startTime;
+}
+
+function startsLater(start: Start, household: Doc<"households">, now: number): boolean {
+  return zonedInstant(start.startsOn, start.startTime, household.timezone) > now;
+}
+
+function appointmentChanges(seen: FeedAppointment, next: FeedAppointment): EventChanges {
+  return {
+    ...(seen.title === next.title ? {} : { title: next.title }),
+    ...(sameStart(seen, next) ? {} : { onDate: next.startsOn, startTime: next.startTime }),
+    ...(seen.durationMinutes === next.durationMinutes
+      ? {}
+      : { durationMinutes: next.durationMinutes }),
+    ...(seen.place === next.place ? {} : { place: next.place }),
+  };
+}
+
+async function feedLinks(ctx: MutationCtx, feed: Feed): Promise<FeedLink[]> {
+  return await ctx.db
+    .query("calendarFeedLinks")
+    .withIndex("by_feed", (q) => q.eq("feedId", feed._id))
+    .collect();
+}
+
+async function handOver(ctx: MutationCtx, link: FeedLink): Promise<boolean> {
+  await ctx.db.delete(link._id);
+  const heir = await ctx.db
+    .query("calendarFeedLinks")
+    .withIndex("by_event", (q) => q.eq("eventId", link.eventId))
+    .first();
+  if (heir && link.imported) await ctx.db.patch(heir._id, { imported: true });
+  return heir !== null;
+}
+
+async function dropLink(
+  ctx: MutationCtx,
+  actor: Actor,
+  household: Doc<"households">,
+  link: FeedLink,
+  now: number,
+): Promise<boolean> {
+  if ((await handOver(ctx, link)) || !link.imported) return false;
+  const event = await ctx.db.get(link.eventId);
+  if (!event || event.deletedAt !== undefined) return false;
+  if (event.repeatDays !== undefined || !sameStart(event, link.seen)) return false;
+  if (eventWithNext(event, household.timezone, now).nextOccurrence === null) return false;
+  await cancelEventCore(ctx, actor, household._id, event._id, now);
+  return true;
+}
+
+export async function removeFeed(
+  ctx: MutationCtx,
+  actor: Actor,
+  household: Doc<"households">,
+  feed: Feed,
+  now: number,
+): Promise<number> {
+  let removed = 0;
+  for (const link of await feedLinks(ctx, feed)) {
+    if (await dropLink(ctx, actor, household, link, now)) removed += 1;
+  }
+  await ctx.db.delete(feed._id);
+  return removed;
+}
+
+async function replaceDeadFeeds(
+  ctx: MutationCtx,
+  feed: Feed,
+  household: Doc<"households">,
+  isGone: (link: FeedLink) => boolean,
+  now: number,
+): Promise<number> {
+  const siblings = await ctx.db
+    .query("calendarFeeds")
+    .withIndex("by_household_link", (q) => q.eq("householdId", household._id))
+    .collect();
+  const dead = siblings.filter(
+    ({ _id, checking }) =>
+      _id !== feed._id && checking?.cause === "link" && now - checking.since >= DEAD_LINK_AFTER_MS,
+  );
+  if (dead.length === 0) return 0;
+  const keys = new Set((await feedLinks(ctx, feed)).map((link) => link.key));
+  let removed = 0;
+  for (const old of dead) {
+    const links = await feedLinks(ctx, old);
+    const upcoming = links.filter((link) => startsLater(link.seen, household, now));
+    const shared = upcoming.filter((link) => keys.has(link.key));
+    if (shared.length === 0 || shared.length * 2 < upcoming.length) continue;
+    for (const link of links) {
+      if (!isGone(link)) await handOver(ctx, link);
+      else if (await dropLink(ctx, CALENDAR_AGENT, household, link, now)) removed += 1;
+    }
+    await ctx.db.delete(old._id);
+    await audit(ctx, {
+      householdId: household._id,
+      actor: CALENDAR_AGENT,
+      action: "disconnect",
+      entity: "calendarFeed",
+      entityId: old._id,
+      detail: { name: old.name ?? null, replacedBy: feed._id },
+    });
+  }
+  return removed;
+}
+
+function covers(event: Doc<"events">, { startsOn, startTime }: Start): boolean {
+  return event.startTime === startTime && occurrenceDates(event, startsOn, startsOn).length > 0;
+}
+
+async function anotherEntryHolds(
+  ctx: MutationCtx,
+  event: Doc<"events">,
+  link: FeedLink,
+): Promise<boolean> {
+  if (sameStart(event, link.seen)) return false;
+  const links = await ctx.db
+    .query("calendarFeedLinks")
+    .withIndex("by_event", (q) => q.eq("eventId", event._id))
+    .collect();
+  return links.some(
+    (other) =>
+      other._id !== link._id && (other.feedId === link.feedId || sameStart(event, other.seen)),
+  );
+}
+
+async function canFollow(ctx: MutationCtx, link: FeedLink, item: FeedItem): Promise<boolean> {
+  const event = await ctx.db.get(link.eventId);
+  if (!event) return false;
+  const cancelled = event.deletedAt !== undefined;
+  if (event.repeatDays !== undefined && !link.imported) return !cancelled && covers(event, item);
+  if (cancelled) return link.seen.startsOn === item.startsOn;
+  if (sameStart(link.seen, item)) return true;
+  return event.repeatDays === undefined && !(await anotherEntryHolds(ctx, event, link));
+}
+
+async function followEntry(
+  ctx: MutationCtx,
+  link: FeedLink,
+  { key, uid, ...seen }: FeedItem,
+  now: number,
+): Promise<boolean> {
+  const changes = appointmentChanges(link.seen, seen);
+  await ctx.db.patch(link._id, { key, uid, seen });
+  if (Object.keys(changes).length === 0) return false;
+  const event = await ctx.db.get(link.eventId);
+  if (!event || event.deletedAt !== undefined || event.repeatDays !== undefined) return false;
+  await updateEventCore(ctx, CALENDAR_AGENT, link.householdId, event._id, changes, now);
+  return true;
+}
+
+function matchingEvent(item: FeedItem, events: Doc<"events">[]): Doc<"events"> | undefined {
+  const sameTime = events.filter((event) => covers(event, item));
+  const identity = appointmentIdentity(item);
+  return (
+    sameTime.find(({ title }) => appointmentIdentity({ ...item, title }) === identity) ??
+    sameTime.find(({ title }) => similarTitles(title, item.title))
+  );
+}
+
+async function linkFromAnotherFeed(
+  ctx: MutationCtx,
+  item: FeedItem,
+  others: FeedLink[],
+): Promise<FeedLink | null> {
+  const identity = appointmentIdentity(item);
+  const candidates = [
+    ...others.filter((link) => link.key === item.key),
+    ...others.filter((link) => appointmentIdentity(link.seen) === identity),
+  ];
+  for (const link of candidates) {
+    if (await canFollow(ctx, link, item)) return link;
+  }
+  return null;
+}
+
+async function householdLinks(
+  ctx: MutationCtx,
+  householdId: Id<"households">,
+): Promise<FeedLink[]> {
+  return await ctx.db
+    .query("calendarFeedLinks")
+    .withIndex("by_household", (q) => q.eq("householdId", householdId))
+    .collect();
+}
+
+async function linkableEvents(
+  ctx: MutationCtx,
+  householdId: Id<"households">,
+): Promise<Doc<"events">[]> {
+  const heldAt = new Map<Id<"events">, Start[]>();
+  for (const { eventId, seen } of await householdLinks(ctx, householdId)) {
+    heldAt.set(eventId, [...(heldAt.get(eventId) ?? []), seen]);
+  }
+  return (await liveEvents(ctx, householdId)).filter(
+    (event) =>
+      event.repeatDays !== undefined ||
+      !(heldAt.get(event._id) ?? []).some((seen) => sameStart(event, seen)),
+  );
+}
+
+async function movesOntoAnotherEvent(
+  ctx: MutationCtx,
+  link: FeedLink,
+  item: FeedItem,
+): Promise<boolean> {
+  if (sameStart(link.seen, item)) return false;
+  const events = await linkableEvents(ctx, link.householdId);
+  const own = events.find((event) => event._id === link.eventId);
+  if (own && covers(own, item)) return false;
+  return matchingEvent(item, events) !== undefined;
+}
+
+async function addFresh(
+  ctx: MutationCtx,
+  feed: Feed,
+  items: FeedItem[],
+  now: number,
+): Promise<Pick<SyncCounts, "added" | "changed">> {
+  const counts = { added: 0, changed: 0 };
+  if (items.length === 0) return counts;
+  const { householdId } = feed;
+  let others = (await householdLinks(ctx, householdId)).filter((l) => l.feedId !== feed._id);
+  let candidates = await linkableEvents(ctx, householdId);
+  for (const item of items) {
+    const { key, uid, ...seen } = item;
+    const link = { householdId, feedId: feed._id, key, uid };
+    const shared = await linkFromAnotherFeed(ctx, item, others);
+    if (shared !== null) {
+      others = others.filter((other) => other !== shared);
+      const { eventId } = shared;
+      const linkId = await ctx.db.insert("calendarFeedLinks", {
+        ...link,
+        eventId,
+        imported: false,
+        seen: shared.seen,
+      });
+      if (await followEntry(ctx, (await ctx.db.get(linkId))!, item, now)) counts.changed += 1;
+      continue;
+    }
+    const known = matchingEvent(item, candidates);
+    if (known !== undefined) {
+      if (known.repeatDays === undefined) candidates = candidates.filter((e) => e !== known);
+      const eventId = known._id;
+      await ctx.db.insert("calendarFeedLinks", { ...link, eventId, imported: false, seen });
+      continue;
+    }
+    const { eventId } = await addEventCore(
+      ctx,
+      CALENDAR_AGENT,
+      householdId,
+      {
+        title: item.title,
+        onDate: item.startsOn,
+        startTime: item.startTime,
+        durationMinutes: item.durationMinutes ?? undefined,
+        place: item.place ?? undefined,
+      },
+      now,
+    );
+    await ctx.db.insert("calendarFeedLinks", { ...link, eventId, imported: true, seen });
+    counts.added += 1;
+  }
+  return counts;
+}
+
+interface Pairing {
+  linked: { link: FeedLink; item: FeedItem }[];
+  fresh: FeedItem[];
+  missing: FeedLink[];
+}
+
+function pairUp(links: FeedLink[], items: FeedItem[]): Pairing {
+  const itemKeys = new Set(items.map((item) => item.key));
+  const byKey = new Map(links.map((link) => [link.key, link]));
+  const byIdentity = new Map(
+    links
+      .filter((link) => !itemKeys.has(link.key))
+      .map((link) => [appointmentIdentity(link.seen), link]),
+  );
+  const missing = new Set(links);
+  const linked: Pairing["linked"] = [];
+  const fresh: FeedItem[] = [];
+  for (const item of items) {
+    const link = byKey.get(item.key) ?? byIdentity.get(appointmentIdentity(item));
+    if (link !== undefined && missing.delete(link)) linked.push({ link, item });
+    else fresh.push(item);
+  }
+  return { linked, fresh, missing: [...missing] };
+}
+
+export async function applySync(
+  ctx: MutationCtx,
+  feed: Feed,
+  contents: CalendarFeedContents,
+  now: number,
+): Promise<SyncCounts> {
+  await ctx.db.patch(feed._id, {
+    name: contents.name ?? undefined,
+    lastSyncedAt: now,
+    checking: undefined,
+  });
+  const household = await loadHousehold(ctx, feed.householdId);
+  const { linked, fresh, missing } = pairUp(
+    await feedLinks(ctx, feed),
+    contents.items.filter((item) => startsLater(item, household, now)),
+  );
+  const unreadUids = new Set(contents.unreadUids);
+  const counts = { added: 0, changed: 0, removed: 0, unread: unreadUids.size };
+  for (const { link, item } of linked) {
+    if (await movesOntoAnotherEvent(ctx, link, item)) {
+      if (await dropLink(ctx, CALENDAR_AGENT, household, link, now)) counts.removed += 1;
+      fresh.push(item);
+      continue;
+    }
+    if (await canFollow(ctx, link, item)) {
+      if (await followEntry(ctx, link, item, now)) counts.changed += 1;
+      continue;
+    }
+    await handOver(ctx, link);
+    fresh.push(item);
+  }
+  const isGone = (link: FeedLink) =>
+    link.seen.startsOn <= contents.through && !unreadUids.has(link.uid);
+  for (const link of missing.filter(isGone)) {
+    if (await dropLink(ctx, CALENDAR_AGENT, household, link, now)) counts.removed += 1;
+  }
+  const { added, changed } = await addFresh(ctx, feed, fresh, now);
+  counts.added += added;
+  counts.changed += changed;
+  counts.removed += await replaceDeadFeeds(ctx, feed, household, isGone, now);
+  if (counts.unread > 0) {
+    console.warn(`Calendar feed entries that could not be read: ${counts.unread}`);
+  }
+  return counts;
+}
