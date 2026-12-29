@@ -3,6 +3,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { PHONE_HEADING, buildBriefing } from "./lib/agentBriefing";
 import { NOW } from "./lib/mailFixtures.helpers";
+import { MAX_TRIAGE_ATTEMPTS } from "./mailTriage";
 import { MAX_OFFERS_PER_DAY } from "./lib/phoneOfferEffects";
 import { DAY_MS, MINUTE_MS } from "./lib/time";
 import type { WallSetting } from "./lib/validators";
@@ -191,6 +192,22 @@ describe("making an offer", () => {
     expect(post.phoneOffer).toMatchObject({ replaces });
   });
 
+  test("an extension stays with the number from the email to the contact", async () => {
+    const { h, entryId, offerId } = await offered({
+      text: `Call Dr. Patel at ${NEW}, extension 4021.`,
+    });
+    expect((await offerPost(h)).body).toContain(`a new number, ${NEW} ext 4021.`);
+    await decide(h, offerId, true);
+    expect(await entryOf(h, entryId)).toMatchObject({ phone: `${NEW} ext 4021` });
+    await triageEmail(h, patelMail({ text: `Call ${NEW} x4021`, receivedAt: NOW }), PATEL);
+    expect(await rows(h, "phoneOffers")).toHaveLength(1);
+    await triageEmail(h, patelMail({ text: `Call ${NEW} x4022`, receivedAt: NOW }), PATEL);
+    expect((await rows(h, "phoneOffers")).map((offer) => offer.phone)).toEqual([
+      `${NEW} ext 4021`,
+      `${NEW} ext 4022`,
+    ]);
+  });
+
   test("asks Jev about the numbers only after the email passed, in one request", async () => {
     await offered({ text: `Call Dr. Patel at ${NEW}. Fax 718-555-0198.` });
     expect(jevCalls).toHaveLength(2);
@@ -327,21 +344,48 @@ describe("when Sunny makes no offer", () => {
     ]);
   });
 
-  test("an outage on the second request retries the email before anything is written", async () => {
-    const h = await setup();
-    await addPatel(h);
-    jevSays(PATEL);
-    let status = 503;
+  function phoneQuestionsAnswer(statusNow: () => number, says: JevSays): void {
+    jevSays(says);
     const usual = globalThis.fetch;
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       const aboutPhones = String(url) === JEV_URL && String(init?.body).includes('"who_1"');
       if (!aboutPhones) return await usual(url, init);
+      const status = statusNow();
       return status === 200
-        ? jevReply(PATEL, init)
+        ? jevReply(says, init)
         : new Response(JSON.stringify({ detail: "no" }), { status });
     });
     vi.useRealTimers();
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  }
+
+  test("an outage that outlasts every attempt still finishes the email, without an offer", async () => {
+    const h = await setup();
+    await addPatel(h);
+    phoneQuestionsAnswer(() => 503, {
+      ...PATEL,
+      yes: ["confirms_appointment"],
+      kind: "eye_doctor",
+      when: { date: "2026-12-10", time: "14:15" },
+    });
+    const itemId = await receive(
+      h,
+      clinic({ text: `Your eye exam is confirmed for December 10 at 2:15 PM. Call ${NEW}.` }),
+    );
+    const run = () => h.t.action(internal.mailTriage.triage, { itemId });
+    for (let i = 1; i < MAX_TRIAGE_ATTEMPTS; i += 1) await expect(run()).rejects.toThrow();
+    expect(await rows(h, "events")).toEqual([]);
+    expect(await run()).toBe("applied");
+    expect((await item(h, itemId)).state).toBe("done");
+    expect(await rows(h, "events")).toHaveLength(1);
+    expect(await rows(h, "phoneOffers")).toEqual([]);
+  });
+
+  test("an outage on the second request retries the email before anything is written", async () => {
+    const h = await setup();
+    await addPatel(h);
+    let status = 503;
+    phoneQuestionsAnswer(() => status, PATEL);
     const itemId = await receive(h, patelMail());
     const run = () => h.t.action(internal.mailTriage.triage, { itemId });
     await expect(run()).rejects.toThrow();
@@ -528,6 +572,28 @@ describe("undo", () => {
     expect(post.phoneOffer).toMatchObject({ action: null });
     expect((await undo(h, offerId)).refused).toContain("cannot be undone");
     expect(await entryOf(h, entryId)).toMatchObject({ phone: "718-555-0123" });
+  });
+
+  test.each<[string, Pick<Partial<Entry>, "category" | "name" | "details">]>([
+    ["category", { category: "doctor" }],
+    ["name", { name: "Dr. Shah's office" }],
+    ["details", { details: "Second floor" }],
+  ])("never removes a contact whose %s a caregiver changed", async (_, change) => {
+    const h = await setup();
+    await triageEmail(h, clinic({ text: `Your exam is December 10, 2:15 PM. Call ${NEW}.` }), {
+      yes: ["confirms_appointment"],
+      kind: "eye_doctor",
+      when: { date: "2026-12-10", time: "14:15" },
+      phones: { [NEW]: { who: "The office" } },
+    });
+    const { id } = (await offerPost(h)).phoneOffer!;
+    await decide(h, id, true);
+    const [entry] = await rows(h, "lifeProfileEntries");
+    const ids = { householdId: h.householdId, entryId: entry!._id };
+    await as(h, "pat").mutation(api.profile.updateEntry, { ...ids, ...change });
+    expect((await offerPost(h)).phoneOffer).toMatchObject({ action: null });
+    expect((await undo(h, id)).refused).toContain("cannot be undone");
+    expect(await rows(h, "lifeProfileEntries")).toMatchObject([change]);
   });
 
   test("is refused for an offer nobody approved", async () => {

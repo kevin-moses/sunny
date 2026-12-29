@@ -16,7 +16,7 @@ import {
 } from "./lib/phoneOffers";
 import { entriesInOrder } from "./lib/profileReads";
 import type { PhoneOfferState } from "./lib/validators";
-import { phoneOnEntryOf } from "./lib/wall";
+import { entrySnapshotOf, phoneOnEntryOf } from "./lib/wall";
 import { addEntryCore, removeEntryCore, updateEntryCore } from "./profile";
 
 const MAX_CONTACTS = 40;
@@ -76,7 +76,7 @@ async function approve(
       phone,
       wall: { show: "always" },
     });
-    return { ...decided, entryId: row._id, before: null, after: phoneOnEntryOf(row) };
+    return { ...decided, entryId: row._id, before: null, after: entrySnapshotOf(row) };
   }
   const entry = entries.find((e) => e._id === target.entryId);
   if (entry === undefined) throw new Error("An unchanged phone offer has no entry");
@@ -88,7 +88,7 @@ async function approve(
     ...decided,
     entryId: entry._id,
     before: phoneOnEntryOf(entry),
-    after: phoneOnEntryOf(changed),
+    after: entrySnapshotOf(changed),
   };
 }
 

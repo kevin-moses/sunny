@@ -6,7 +6,7 @@ import { isStale } from "./mailPolicy";
 import type { MailHeader } from "./mailTypes";
 import { offerNotice } from "./phoneOfferText";
 import { setOfferState, targetIsUnchanged, targetKeyOf } from "./phoneOffers";
-import { dialledDigits } from "./phoneNumbers";
+import { phoneKey } from "./phoneRuns";
 import { entriesInOrder } from "./profileReads";
 import { DAY_MS, localMidnight } from "./time";
 import type { MailEffectRecord, PhoneFinding } from "./validators";
@@ -76,8 +76,8 @@ export async function offerPhone(
       q.eq("householdId", householdId).eq("targetKey", targetKey),
     )
     .collect();
-  const digits = dialledDigits(offer.phone);
-  if (earlier.some((o) => wasAnswered(o) && dialledDigits(o.phone) === digits)) return [];
+  const offered = phoneKey(offer.phone);
+  if (earlier.some((o) => wasAnswered(o) && phoneKey(o.phone) === offered)) return [];
   if (earlier.some((o) => o.receivedAt > header.receivedAt)) return [];
   for (const old of earlier.filter((o) => o.state.kind === "pending")) {
     await setOfferState(ctx, MAIL_AGENT, old, {

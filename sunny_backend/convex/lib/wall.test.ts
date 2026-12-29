@@ -60,6 +60,7 @@ describe("cleanPhone", () => {
     "718-555-0142 ext. 12",
     "718 555 0142 x12",
     "718-555-0142 EXT 9",
+    "+1 (718) 555-0142 ext 123456",
   ])("keeps %s as written", (phone) => {
     expect(cleanPhone(`  ${phone} `)).toBe(phone);
   });
@@ -79,6 +80,7 @@ describe("cleanPhone", () => {
     "718-555-0142 ask for Jo",
     "718/555/0142",
     "x12",
+    "718-555-0142 ext 1234567",
   ])("refuses %s", (phone) => {
     expect(() => cleanPhone(phone)).toThrow(/phone number/i);
   });

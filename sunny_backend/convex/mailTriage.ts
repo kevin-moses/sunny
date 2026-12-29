@@ -52,6 +52,7 @@ type Claim =
   | {
       kind: "claimed";
       attempt: number;
+      isLastAttempt: boolean;
       gmailId: string;
       mailboxId: Id<"mailboxes">;
       timezone: string;
@@ -142,10 +143,12 @@ export const claimItem = internalMutation({
     const gate = await enterGate(ctx, MAIL_SERVICES, now);
     if (gate === "held") return { kind: "skip", reason: "mail held" };
     const attempt = item.attempt + 1;
+    const isLastAttempt = attemptsUsedUp({ ...item, attempt });
     await ctx.db.patch(itemId, { state: "triaging", attempt, leaseUntil: now + LEASE_MS });
     return {
       kind: "claimed",
       attempt,
+      isLastAttempt,
       gmailId: item.gmailId,
       mailboxId: mailbox._id,
       timezone: household.timezone,
@@ -365,6 +368,7 @@ async function findPhone(
   itemId: Id<"mailItems">,
   email: ParsedEmail,
   triaged: Triaged,
+  isLastAttempt: boolean,
 ): Promise<PhoneFinding | null> {
   const phones = phonesToJudge(email, triaged);
   if (phones.length === 0) return null;
@@ -376,7 +380,8 @@ async function findPhone(
   try {
     return await judgePhones(email, phones, contacts, askJev);
   } catch (e) {
-    if (mailFailure(e) !== "permanent") throw e;
+    const cause = mailFailure(e);
+    if (cause !== "permanent" && !(cause === "retry" && isLastAttempt)) throw e;
     console.error(`Phone numbers in an email were not judged: ${errorText(e)}`);
     return null;
   }
@@ -410,7 +415,7 @@ async function triageClaimed(
   if (parsed === null) return { outcome: "lost", used: ["gmail"] };
   const triaged = await triageEmail(email, { now: claim.now, timezone }, parsed.known, askJev);
   const used: HoldService[] = triaged.answers === null ? ["gmail"] : ["gmail", "jev"];
-  const phone = await findPhone(ctx, itemId, email, triaged);
+  const phone = await findPhone(ctx, itemId, email, triaged, claim.isLastAttempt);
   const applied: Applied = await ctx.runMutation(internal.mailTriage.applyTriage, {
     itemId,
     attempt,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MAX_CANDIDATES, dialledDigits, ownWords, phoneCandidates } from "./phoneNumbers";
+import { MAX_CANDIDATES, ownWords, phoneCandidates } from "./phoneNumbers";
+import { phoneKey } from "./phoneRuns";
 import { cleanPhone } from "./wall";
 
 describe("phoneCandidates", () => {
@@ -12,15 +13,93 @@ describe("phoneCandidates", () => {
     "+1 718-555-0199",
     "1-718-555-0199",
     "+1 (718) 555-0199",
-    "718-555-0199 ext. 12",
-    "718-555-0199 x12",
   ])("copies %s exactly, in a form the display accepts", (phone) => {
     expect(phoneCandidates(`Please call us at ${phone}.`)).toEqual([phone]);
     expect(cleanPhone(phone)).toBe(phone);
   });
 
-  it("finds a number after a zip code or a label", () => {
-    expect(phoneCandidates("Brooklyn, NY 11215 718-555-0199")).toEqual(["718-555-0199"]);
+  it.each([
+    "718-555-0199 extension 4",
+    "718-555-0199 ext 4",
+    "718-555-0199 ext. 4",
+    "718-555-0199, ext. 4",
+    "718-555-0199 (ext 4)",
+    "718-555-0199 ext: 4",
+    "718-555-0199 ext.4",
+    "718-555-0199 Extn 4",
+    "718-555-0199 x4",
+    "718-555-0199x4",
+    "718-555-0199 #4",
+    "718-555-0199, #4",
+    "718-555-0199 - ext 4",
+    "718-555-0199\nExt. 4",
+  ])("keeps the extension of %s", (phone) => {
+    expect(phoneCandidates(`Please call us at ${phone}.`)).toEqual(["718-555-0199 ext 4"]);
+    expect(phoneCandidates(`Please call us at ${phone}, thank you`)).toHaveLength(1);
+  });
+
+  it("keeps an extension of six digits in a form the display accepts", () => {
+    const [phone] = phoneCandidates("+1 (718) 555-0199 ext 123456");
+    expect(phone).toBe("+1 (718) 555-0199 ext 123456");
+    expect(cleanPhone(phone)).toBe(phone);
+  });
+
+  it.each([
+    "718-555-0199 x1234567",
+    "718-555-0199 ext 1234567",
+    "718-555-0199 ext. four",
+    "718-555-0199 extension",
+    "718-555-0199 and ask for ext 4",
+    "718-555-0199 ext 4 or 5",
+    "718-555-0199 ext 4-5",
+    "718-555-0199 ext \u0664",
+    "718-555-0199 option 2",
+    "718-555-0199, then press 2",
+    "718-555-0199,,4",
+    "718-555-0199 #",
+  ])("offers nothing when it cannot read the extension of %s", (phone) => {
+    expect(phoneCandidates(`Call ${phone} today`)).toEqual([]);
+  });
+
+  it("does not take the next line or an ordinary word for an extension", () => {
+    for (const after of [
+      "\n#4 Main Street",
+      "\nX-ray desk",
+      " x-ray desk",
+      " extra hours",
+      "\n4 Elm St",
+    ]) {
+      expect(phoneCandidates(`Call 718-555-0199${after}`), after).toEqual(["718-555-0199"]);
+    }
+  });
+
+  it("stays quick on long runs of anything", () => {
+    const start = performance.now();
+    for (const piece of [
+      " ",
+      "-",
+      "1",
+      "1 ",
+      "+",
+      "(",
+      "718-555-0199 ",
+      "x",
+      "ext ",
+      "\n",
+      "+1\n",
+    ]) {
+      phoneCandidates(piece.repeat(50_000));
+    }
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
+  it("finds a number under a zip code or after a label", () => {
+    expect(phoneCandidates("Brooklyn, NY 11215\n718-555-0199")).toEqual(["718-555-0199"]);
+    expect(phoneCandidates("+1 718-555-0199\n+1 718-555-0198")).toEqual([
+      "+1 718-555-0199",
+      "+1 718-555-0198",
+    ]);
+    expect(phoneCandidates("(718-555-0199)")).toEqual(["718-555-0199"]);
     expect(phoneCandidates("Tel:718-555-0199, Fax:718-555-0198")).toEqual([
       "718-555-0199",
       "718-555-0198",
@@ -43,6 +122,21 @@ describe("phoneCandidates", () => {
     ["a card number", "4111-718-555-0199"],
     ["part of a longer number", "718-555-0199-4432"],
     ["part of a link", "https://x.example/718-555-0199"],
+    ["foreign after two spaces", "+44  718 555 0199"],
+    ["foreign after a tab", "+44\t718 555 0199"],
+    ["foreign after a hard space", "+44\u00a0718 555 0199"],
+    ["foreign on the line above", "+44\n718 555 0199"],
+    ["foreign with 00", "0044 718 555 0199"],
+    ["foreign with a trunk 0", "+44 (0) 718-555-0199"],
+    ["foreign with a dash", "+44 - 718 555 0199"],
+    ["foreign with four digits", "+1234  718-555-0199"],
+    ["after another number", "acct 1234 718-555-0199"],
+    ["before another number", "718-555-0199 5"],
+    ["before two more", "718-555-0199 55 66"],
+    ["before a slash", "718-555-0199/00"],
+    ["with a hidden character and a digit", "718-555-0199\u200b5"],
+    ["with another script's digit in front", "\uff11718-555-0199"],
+    ["with an Arabic digit in front", "\u0663718-555-0199"],
     ["part of a word", "ref718-555-0199"],
     ["other scripts' digits", "\u0667\u0661\u0668-555-0199"],
     ["a hidden character", "718-555\u200b-0199"],
@@ -57,12 +151,15 @@ describe("phoneCandidates", () => {
   });
 });
 
-describe("dialledDigits", () => {
-  it("ignores punctuation, the leading 1 and an extension", () => {
-    for (const phone of ["718-555-0199", "+1 (718) 555.0199", "7185550199 ext. 12"]) {
-      expect(dialledDigits(phone)).toBe("7185550199");
+describe("phoneKey", () => {
+  it("ignores punctuation and the leading 1, and keeps the extension", () => {
+    for (const phone of ["718-555-0199", "+1 (718) 555.0199", "7185550199"]) {
+      expect(phoneKey(phone)).toBe("7185550199");
     }
-    expect(dialledDigits("911")).toBe("911");
+    for (const phone of ["718-555-0199 ext. 12", "+1 718 555 0199 x12", "7185550199 EXT 12"]) {
+      expect(phoneKey(phone)).toBe("7185550199 ext 12");
+    }
+    expect(phoneKey("911")).toBe("911");
   });
 });
 

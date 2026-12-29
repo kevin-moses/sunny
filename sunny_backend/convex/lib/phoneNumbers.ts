@@ -1,4 +1,6 @@
 import { shownBody } from "./mailBody";
+import { numberRuns, phoneKey } from "./phoneRuns";
+import type { NumberRun } from "./phoneRuns";
 
 export const MAX_CANDIDATES = 5;
 
@@ -13,17 +15,10 @@ const HEADER_FROM = /^\s*\*?from:\*?\s/i;
 const HEADER_REST = /^\s*\*?(?:sent|date|to|subject):\*?\s/i;
 const HEADER_LINES = 4;
 
-const PHONE_IN_TEXT = new RegExp(
-  [
-    String.raw`(?<![\p{L}\d+@_/=#])(?<!\d[.()-]{1,2})(?<!(?<!\d)\d{1,3} )`,
-    String.raw`(?:\+?1[ .-]?)?`,
-    String.raw`(?:\((?<inParens>\d{3})\) ?|(?<plain>\d{3})[ .-])`,
-    String.raw`(?<exchange>\d{3})[ .-]\d{4}`,
-    String.raw`(?: ?(?:ext\.? ?|x ?)\d{1,6})?`,
-    String.raw`(?![\p{L}\d]|[.-]\d)`,
-  ].join(""),
-  "giu",
-);
+const ORDINARY_SHAPE =
+  /^(?:\+?1[ .-]?)?(?:\((?<inParens>\d{3})\) ?|(?<plain>\d{3})[ .-])(?<exchange>\d{3})[ .-]\d{4}$/;
+const JOINED_BEFORE = /[\p{L}\p{M}\p{N}@_/=#]/u;
+const JOINED_AFTER = /^(?:[\p{L}\p{M}\p{N}@_=]|:\p{N}|[\p{Pd}./]\p{L})/u;
 
 const PREMIUM_AREAS = ["900", "976"];
 const PERSONAL_AREAS = [
@@ -58,11 +53,6 @@ export function ownWords(text: string): string {
     .trim();
 }
 
-export function dialledDigits(phone: string): string {
-  const digits = phone.replace(/\s*(?:ext\.?|x)\s*\d+\s*$/i, "").replace(/\D/g, "");
-  return digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
-}
-
 function isServiceCode(code: string): boolean {
   return code.endsWith("11");
 }
@@ -78,13 +68,24 @@ function isOrdinaryNumber(area: string, exchange: string): boolean {
   );
 }
 
+function withoutOpenBracket(text: string): string {
+  return text.includes(")") ? text : text.replace(/^\(/, "");
+}
+
+function ordinaryNumber({ text, before, after, ...run }: NumberRun): string | null {
+  if (run.extensionUnclear || JOINED_BEFORE.test(before) || JOINED_AFTER.test(after)) return null;
+  const phone = withoutOpenBracket(text);
+  const groups = ORDINARY_SHAPE.exec(phone)?.groups;
+  if (!isOrdinaryNumber(groups?.inParens ?? groups?.plain ?? "", groups?.exchange ?? "")) {
+    return null;
+  }
+  return run.extension === null ? phone : `${phone} ext ${run.extension}`;
+}
+
 export function phoneCandidates(text: string): string[] {
   const found = new Map<string, string>();
-  for (const { 0: phone, groups } of text.matchAll(PHONE_IN_TEXT)) {
-    const area = groups?.inParens ?? groups?.plain ?? "";
-    if (!isOrdinaryNumber(area, groups?.exchange ?? "")) continue;
-    const digits = dialledDigits(phone);
-    if (!found.has(digits)) found.set(digits, phone);
+  for (const phone of numberRuns(text).map(ordinaryNumber)) {
+    if (phone !== null && !found.has(phoneKey(phone))) found.set(phoneKey(phone), phone);
   }
   return [...found.values()].slice(0, MAX_CANDIDATES);
 }

@@ -438,6 +438,14 @@ const phoneOnEntry = v.object({
 });
 export type PhoneOnEntry = Infer<typeof phoneOnEntry>;
 
+const entrySnapshot = v.object({
+  ...phoneOnEntry.fields,
+  category: lifeCategory,
+  name: v.string(),
+  details: v.union(v.null(), v.string()),
+});
+export type EntrySnapshot = Infer<typeof entrySnapshot>;
+
 export const phoneOfferState = v.union(
   v.object({ kind: v.literal("pending") }),
   v.object({
@@ -446,7 +454,7 @@ export const phoneOfferState = v.union(
     at: v.number(),
     entryId: v.id("lifeProfileEntries"),
     before: v.union(v.null(), phoneOnEntry),
-    after: phoneOnEntry,
+    after: entrySnapshot,
   }),
   v.object({ kind: v.literal("kept"), by: v.string(), at: v.number() }),
   v.object({ kind: v.literal("undone"), by: v.string(), at: v.number() }),

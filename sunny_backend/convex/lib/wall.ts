@@ -1,7 +1,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import { appError } from "./errors";
 import { isLocalDate } from "./time";
-import type { LifeCategory, NowPin, PhoneOnEntry, WallSetting } from "./validators";
+import type { EntrySnapshot, LifeCategory, NowPin, PhoneOnEntry, WallSetting } from "./validators";
 
 const NOW_NUMBERS = 2;
 
@@ -11,7 +11,7 @@ export const MORE_NUMBERS = 2;
 
 export const MAX_PHONE_LENGTH = 32;
 const PHONE_DIGITS = { min: 3, max: 15 };
-const PHONE_SHAPE = /^[\d +\-().]+(?:(?:ext\.?|x) *\d+)?$/i;
+const PHONE_SHAPE = /^(?<number>[\d +\-().]+)(?:(?:ext\.?|x) *\d{1,6})?$/i;
 
 type EntryId = Id<"lifeProfileEntries">;
 
@@ -65,13 +65,14 @@ type NumberEntry = WallEntry & { phone: string };
 export function cleanPhone(value: string | null | undefined): string | undefined {
   const phone = value?.trim() ?? "";
   if (phone === "") return undefined;
-  if (!PHONE_SHAPE.test(phone)) {
+  const number = PHONE_SHAPE.exec(phone)?.groups?.number;
+  if (number === undefined) {
     throw appError(
       "invalid",
-      "A phone number can hold only digits, spaces, + - ( ) . and an extension such as ext 12",
+      "A phone number can hold only digits, spaces, + - ( ) . and an extension of up to 6 digits such as ext 12",
     );
   }
-  const digits = phone.replace(/\D/g, "").length;
+  const digits = number.replace(/\D/g, "").length;
   if (digits < PHONE_DIGITS.min || digits > PHONE_DIGITS.max) {
     throw appError(
       "invalid",
@@ -91,6 +92,15 @@ export function phoneOnEntryOf(
     phone: entry.phone ?? null,
     wall: entry.wall ?? null,
     nowPin: entry.nowPin ?? null,
+  };
+}
+
+export function entrySnapshotOf(entry: Doc<"lifeProfileEntries">): EntrySnapshot {
+  return {
+    ...phoneOnEntryOf(entry),
+    category: entry.category,
+    name: entry.name,
+    details: entry.details ?? null,
   };
 }
 

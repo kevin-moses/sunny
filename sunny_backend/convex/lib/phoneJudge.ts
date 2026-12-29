@@ -7,7 +7,8 @@ import type { Level } from "./jevConfidence";
 import { emailHeader } from "./jevQuestions";
 import { SAFETY_FLAGS } from "./mailJudge";
 import type { AppointmentKind, JevAnswers, ParsedEmail, Triaged } from "./mailTypes";
-import { dialledDigits, ownWords, phoneCandidates } from "./phoneNumbers";
+import { ownWords, phoneCandidates } from "./phoneNumbers";
+import { phoneKey } from "./phoneRuns";
 import type { LifeCategory, PhoneFinding, PhoneTarget } from "./validators";
 
 export interface PhoneContact {
@@ -174,11 +175,7 @@ function offerOf({ phone, contact, changed }: PhoneReading): PhoneOutcome {
 }
 
 function isCurrentNumber({ phone, contact }: PhoneReading): boolean {
-  return (
-    contact !== null &&
-    contact.phone !== null &&
-    dialledDigits(contact.phone) === dialledDigits(phone)
-  );
+  return contact !== null && contact.phone !== null && phoneKey(contact.phone) === phoneKey(phone);
 }
 
 const PHONE_TABLE: PhoneRow[] = [

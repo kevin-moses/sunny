@@ -9,7 +9,7 @@ import type { OfferFacts, OnDisplay } from "./phoneOfferText";
 import { entriesInOrder } from "./profileReads";
 import { textKey } from "./text";
 import type { PhoneOfferState, PhoneTarget } from "./validators";
-import { phoneOnEntryOf } from "./wall";
+import { entrySnapshotOf } from "./wall";
 import type { WallPlace } from "./wall";
 import { loadNumberPlaces, pairedDisplay } from "./wallData";
 
@@ -60,13 +60,12 @@ export function targetIsUnchanged(
   );
 }
 
-export function canUndo(entries: Entry[], offer: Doc<"phoneOffers">): boolean {
-  const { state } = offer;
+export function canUndo(entries: Entry[], { state }: Doc<"phoneOffers">): boolean {
   if (state.kind !== "approved") return false;
   const entry = entries.find((e) => e._id === state.entryId);
-  if (entry === undefined) return false;
-  if (canonicalJson(phoneOnEntryOf(entry)) !== canonicalJson(state.after)) return false;
-  return state.before !== null || (entry.name === offer.target.name && entry.details === undefined);
+  return (
+    entry !== undefined && canonicalJson(entrySnapshotOf(entry)) === canonicalJson(state.after)
+  );
 }
 
 export async function setOfferState(
