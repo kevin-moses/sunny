@@ -12,6 +12,7 @@ import { isAnytimeTask } from "./anytime";
 import { ALERT_MINUTES, alertsCaregivers } from "./escalation";
 import { appError, type AppErrorData } from "./errors";
 import { MAX_DIRECTION, MAX_DIRECTIONS, MAX_DRIVER } from "./eventLimits";
+import type { LeavePlan } from "./leavePlan";
 import type { EventWithNext, OccurrenceJson } from "./occurrences";
 import { isAsNeededTask } from "./taskDraft";
 import { booleanField, changesOf, idField, stringField } from "./toolInput";
@@ -65,7 +66,7 @@ const EVENT_FIELDS = {
   directions: {
     type: "array",
     items: { type: "string" },
-    description: `Optional steps to get there, in order, in the caregiver's words: ${MAX_DIRECTIONS} at most, each ${MAX_DIRECTION} characters at most, without numbers in front. With directions the display leaves out the start time and the address. Replaces the whole list on update.`,
+    description: `Optional steps to get there, in order, in the caregiver's words: ${MAX_DIRECTIONS} at most, each ${MAX_DIRECTION} characters at most, without numbers in front. Changing place removes them unless the same call sends new ones. With directions the display leaves out the start time and the address. Replaces the whole list on update.`,
   },
   repeat_weekdays: {
     type: "array",
@@ -581,12 +582,24 @@ function occurrenceForModel(o: OccurrenceJson): Record<string, unknown> {
   };
 }
 
-function leaveCardNote(event: EventWithNext, removedLeaveAt: string | null): object {
-  if (removedLeaveAt !== null) {
-    return {
-      leave_note: `The start time changed, so the old leave time ${removedLeaveAt} was removed and the display will not show when to leave. Tell the caregiver and ask for the new leave time.`,
-    };
-  }
+function removedPlanNotes({ leaveAt, directions }: LeavePlan): string[] {
+  return [
+    ...(leaveAt === undefined
+      ? []
+      : [
+          `The start time changed, so the old leave time ${leaveAt} was removed and the display will not show when to leave. Tell the caregiver and ask for the new leave time.`,
+        ]),
+    ...(directions === undefined
+      ? []
+      : [
+          `The place changed, so the old directions were removed: ${JSON.stringify(directions)}. Tell the caregiver and ask for the directions to the new place.`,
+        ]),
+  ];
+}
+
+function leaveCardNote(event: EventWithNext, removedPlan: LeavePlan): object {
+  const removed = removedPlanNotes(removedPlan);
+  if (removed.length > 0) return { leave_note: removed.join(" ") };
   if (event.leaveAt === null && (event.driver !== null || event.directions !== null)) {
     return {
       leave_note:
@@ -649,12 +662,12 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
   },
   add_event: async (ctx, { householdId, actor, now }, input) => {
     const event = await addEventCore(ctx, actor, householdId, toAddEventArgs(input), now);
-    return { ...event, ...leaveCardNote(event, null) };
+    return { ...event, ...leaveCardNote(event, {}) };
   },
   update_event: async (ctx, { householdId, actor, now }, input) => {
     const eventId = idOf(ctx, "events", input);
     const changes = toEventChanges(changesOf(input));
-    const { removedLeaveAt, ...event } = await updateEventCore(
+    const { removedPlan, ...event } = await updateEventCore(
       ctx,
       actor,
       householdId,
@@ -662,7 +675,7 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
       changes,
       now,
     );
-    return { ...event, ...leaveCardNote(event, removedLeaveAt) };
+    return { ...event, ...leaveCardNote(event, removedPlan) };
   },
   cancel_event: async (ctx, { householdId, actor, now }, input) =>
     await cancelEventCore(ctx, actor, householdId, idOf(ctx, "events", input), now),

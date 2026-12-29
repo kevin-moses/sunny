@@ -252,7 +252,7 @@ describe("an appointment email", () => {
     });
   });
 
-  test("a reschedule removes the leave time a caregiver set and tells them in chat", async () => {
+  test("a reschedule removes the leave plan a caregiver set and tells them in chat", async () => {
     const h = await setup();
     const eventId = await insertEvent(h.t, h.householdId, {
       title: "Eye exam",
@@ -263,10 +263,10 @@ describe("an appointment email", () => {
     });
     await triageEmail(h, clinic(), MOVED_EYE_EXAM);
     const event = (await rows(h, "events")).find((e) => e._id === eventId)!;
-    expect(event).toMatchObject({ startTime: "10:00", driver: "Sarah" });
-    expect(event.leaveAt).toBeUndefined();
+    expect(event).toMatchObject({ startTime: "10:00" });
+    expect([event.leaveAt, event.driver]).toEqual([undefined, undefined]);
     expect((await rows(h, "chatPosts")).map((p) => p.body)).toContainEqual(
-      expect.stringContaining("removed its old leave time, 1:30 PM"),
+      expect.stringMatching(/^An email changed "Eye exam".*\n.*\(leave at 1:30 PM\)/),
     );
   });
 

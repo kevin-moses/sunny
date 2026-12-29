@@ -50,7 +50,7 @@ describe("the chat tools", () => {
     expect(cleared.result.leave_note).toBeUndefined();
   });
 
-  test("tell the agent when a leave time was removed or is missing", async () => {
+  test("tell the agent when a leave time or directions were removed, or a leave time is missing", async () => {
     const h = await familyHome();
     const { result } = await tool(h, "add_event", MALL);
     const moved = await tool(h, "update_event", {
@@ -58,6 +58,14 @@ describe("the chat tools", () => {
       changes: { start_time: "15:00" },
     });
     expect(moved.result.leave_note).toContain("the old leave time 13:15 was removed");
+    const elsewhere = await tool(h, "update_event", {
+      event_id: result.eventId,
+      changes: { place: "900 Ocean Parkway" },
+    });
+    expect(elsewhere.result).toMatchObject({ directions: null });
+    expect(elsewhere.result.leave_note).toContain(
+      'the old directions were removed: ["Take the B12 bus."]',
+    );
     const driven = await tool(h, "add_event", {
       title: "Dentist",
       date: TODAY,

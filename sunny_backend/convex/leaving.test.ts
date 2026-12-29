@@ -223,10 +223,10 @@ describe("a moved event", () => {
       expect(await update(h, eventId, { startTime })).toMatchObject({
         leaveAt: null,
         driver: "Sarah",
-        removedLeaveAt: "13:15",
+        removedPlan: { leaveAt: "13:15" },
       });
       const audits = await h.t.run(async (ctx) => await ctx.db.query("auditLog").collect());
-      expect(audits.at(-1)!.detail).toMatchObject({ removedLeaveAt: "13:15" });
+      expect(audits.at(-1)!.detail).toMatchObject({ removedPlan: { leaveAt: "13:15" } });
       clock("12:30");
       expect((await deviceStateOf(h)).leaving).toBeNull();
     },
@@ -237,28 +237,100 @@ describe("a moved event", () => {
     const { eventId } = await add(h);
     expect(await update(h, eventId, { onDate: "2026-11-13", startTime: "14:00" })).toMatchObject({
       leaveAt: "13:15",
-      removedLeaveAt: null,
+      removedPlan: {},
     });
     expect(await update(h, eventId, { startTime: "16:00", leaveAt: "15:15" })).toMatchObject({
       leaveAt: "15:15",
-      removedLeaveAt: null,
+      removedPlan: {},
     });
   });
 
-  test("tells the caregivers in chat when the change came from a calendar or an email", async () => {
+  test("loses its directions at a new place, unless the change sends new ones", async () => {
     const h = await familyHome();
-    const { eventId } = await add(h);
+    const { eventId } = await add(h, { directions: ["Take the B12 bus."] });
+    expect(await update(h, eventId, { place: " 45 Main Street " })).toMatchObject({
+      directions: ["Take the B12 bus."],
+      removedPlan: {},
+    });
+    expect(await update(h, eventId, { place: "900 Ocean Parkway" })).toMatchObject({
+      directions: null,
+      leaveAt: "13:15",
+      driver: "Sarah",
+      removedPlan: { directions: ["Take the B12 bus."] },
+    });
+    expect(
+      await update(h, eventId, { place: "12 Elm Street", directions: ["Walk to Elm Street."] }),
+    ).toMatchObject({ directions: ["Walk to Elm Street."], removedPlan: {} });
+  });
+});
+
+describe("a change from a calendar or an email", () => {
+  async function plannedVisit() {
+    const h = await familyHome();
+    const { eventId } = await add(h, { directions: ["Take the B12 bus."] });
     const follow = async (changes: EventChanges) =>
       await h.t.run(async (ctx) => {
         const household = (await ctx.db.get(h.householdId))!;
-        await followOutsideChange(ctx, { kind: "agent" }, household, eventId, changes, Date.now());
+        const event = (await ctx.db.get(eventId))!;
+        await followOutsideChange(
+          ctx,
+          "The linked calendar",
+          { kind: "agent" },
+          household,
+          event,
+          changes,
+          Date.now(),
+        );
       });
-    await follow({ place: "50 Main Street" });
-    expect(await posts(h)).toEqual([]);
-    await follow({ onDate: "2026-11-13", startTime: "15:00" });
-    expect(await posts(h)).toEqual([
-      "Dr. Patel is now on Friday, November 13 at 3:00 PM, so Sunny removed its old leave time, 1:15 PM. The display won't show when to leave until you tell Sunny the new time.",
+    return { h, eventId, follow };
+  }
+
+  const WAS =
+    'The linked calendar changed "Dr. Patel", planned for Thursday, November 12 at 2:00 PM.';
+  const REMOVED =
+    "Sunny removed the old plan for leaving (leave at 1:15 PM). The display won't show when to leave until you tell Sunny again.";
+
+  test.each<[string, EventChanges, string]>([
+    ["date", { onDate: "2026-11-13" }, "is now on Friday, November 13 at 2:00 PM."],
+    ["time", { startTime: "15:00" }, "is now on Thursday, November 12 at 3:00 PM."],
+    [
+      "place",
+      { place: "New address? Call 900-555-0199 now" },
+      "now has a different place, which you can see in the app.",
+    ],
+    ["title", { title: "Dr. Shah" }, "now has a new title, which you can see in the app."],
+    [
+      "title, place and time",
+      { title: "Dr. Shah", place: "900 Ocean Parkway", startTime: "12:00" },
+      "is now on Thursday, November 12 at 12:00 PM and has a new title and a different place, which you can see in the app.",
+    ],
+  ])("to the %s removes the whole plan and says so once", async (_detail, changes, now) => {
+    const { h, eventId, follow } = await plannedVisit();
+    await follow(changes);
+    const event = await row(h, eventId);
+    expect([event.leaveAt, event.driver, event.directions]).toEqual([
+      undefined,
+      undefined,
+      undefined,
     ]);
-    expect((await row(h, eventId)).leaveAt).toBeUndefined();
+    expect(await posts(h)).toEqual([`${WAS} It ${now}\n${REMOVED}`]);
+    clock("13:00");
+    expect((await deviceStateOf(h)).leaving).toBeNull();
+    await follow({ onDate: "2026-11-14" });
+    expect(await posts(h)).toHaveLength(1);
+  });
+
+  test("to anything else, or to what the event already says, keeps the plan", async () => {
+    const { h, eventId, follow } = await plannedVisit();
+    await follow({ durationMinutes: 45, title: "Dr. Patel", place: "45 Main Street" });
+    expect(await row(h, eventId)).toMatchObject({ leaveAt: "13:15", durationMinutes: 45 });
+    expect(await posts(h)).toEqual([]);
+  });
+
+  test("names the event without the links and numbers its title carries", async () => {
+    const { h, eventId, follow } = await plannedVisit();
+    await update(h, eventId, { title: "Call 900-555-0199 or www.example.com/pay" });
+    await follow({ onDate: "2026-11-13" });
+    expect((await posts(h))[0]).toContain('changed "Call [number removed] or [link removed]');
   });
 });

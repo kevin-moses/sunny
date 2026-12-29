@@ -136,7 +136,7 @@ describe("calendar feeds", () => {
     expect(await live(t)).toMatchObject([{ startsOn: "2027-01-07", startTime: "11:00" }]);
   });
 
-  it("removes a leave time when the calendar moves the start, and tells the caregivers", async () => {
+  it("removes the leave plan when the calendar moves the date, and tells the caregivers", async () => {
     const t = makeBackend();
     const householdId = await createFamilyHousehold(t);
     serve({ ...JAN_5, place: "Leave at 9:15, Sarah drives" });
@@ -148,15 +148,11 @@ describe("calendar feeds", () => {
       await t.run(async (ctx) => (await ctx.db.query("chatPosts").collect()).map((p) => p.body));
     serve({ uid: "a", start: "20270106T150000Z" });
     await poll(t);
-    expect(await live(t)).toMatchObject([{ startsOn: "2027-01-06", leaveAt: "09:15" }]);
-    expect(await notices()).toEqual([]);
-    serve({ uid: "a", start: "20270106T140000Z" });
-    await poll(t);
     const [event] = await live(t);
-    expect(event).toMatchObject({ startTime: "09:00", driver: "Sarah" });
-    expect(event!.leaveAt).toBeUndefined();
+    expect(event).toMatchObject({ startsOn: "2027-01-06", startTime: "10:00" });
+    expect([event!.leaveAt, event!.driver]).toEqual([undefined, undefined]);
     expect(await notices()).toEqual([
-      expect.stringContaining("removed its old leave time, 9:15 AM"),
+      expect.stringContaining("Sunny removed the old plan for leaving (leave at 9:15 AM)"),
     ]);
   });
 

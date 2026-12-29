@@ -116,9 +116,10 @@ const HANDLERS: Handlers = {
     const { date, time, durationMinutes } = effect.appointment;
     await followOutsideChange(
       scope.ctx,
+      "An email",
       MAIL_AGENT,
       scope.household,
-      event._id,
+      event,
       {
         onDate: date,
         startTime: time,

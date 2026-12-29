@@ -10,6 +10,8 @@ import { queueEventSync } from "./lib/calendarSync";
 import { dayPlanChanged } from "./lib/dayPlanChanged";
 import { appError } from "./lib/errors";
 import { MAX_DRIVER, MAX_EVENT_MINUTES, MAX_EVENT_PLACE, MAX_EVENT_TITLE } from "./lib/eventLimits";
+import { alteredDetails, followPlan, removedAnything } from "./lib/leavePlan";
+import type { ChangeSource, LeavePlan } from "./lib/leavePlan";
 import { cleanDirections, requireLeaveAt } from "./lib/leaving";
 import {
   WEEK_DAYS,
@@ -170,7 +172,7 @@ async function auditEvent(
   actor: Actor,
   action: string,
   event: Doc<"events">,
-  removedLeaveAt: string | null = null,
+  removedPlan: LeavePlan = {},
 ): Promise<void> {
   await audit(ctx, {
     householdId: event.householdId,
@@ -183,7 +185,7 @@ async function auditEvent(
       startsOn: event.startsOn,
       startTime: event.startTime,
       createdVia: event.createdVia,
-      ...(removedLeaveAt === null ? {} : { removedLeaveAt }),
+      ...(removedAnything(removedPlan) ? { removedPlan } : {}),
     },
   });
 }
@@ -226,7 +228,7 @@ export async function addEventCore(
 }
 
 interface UpdatedEvent extends EventWithNext {
-  removedLeaveAt: string | null;
+  removedPlan: LeavePlan;
 }
 
 export async function updateEventCore(
@@ -236,26 +238,33 @@ export async function updateEventCore(
   eventId: Id<"events">,
   changes: EventChanges,
   now: number,
+  source: ChangeSource = "caregiver",
 ): Promise<UpdatedEvent> {
   const household = await loadHousehold(ctx, householdId);
   const current = await loadLiveEvent(ctx, householdId, eventId);
   const pick = <T>(change: T | null | undefined, existing: T | undefined): T | undefined =>
     change === undefined ? existing : (change ?? undefined);
-  const startTime = changes.startTime ?? current.startTime;
-  const leaveTimeIsStale = startTime !== current.startTime && changes.leaveAt === undefined;
-  const removedLeaveAt = leaveTimeIsStale ? (current.leaveAt ?? null) : null;
-  const fields = normalizeFields({
+  const appointment = {
     title: changes.title ?? current.title,
-    label: pick(changes.label, current.label),
     startsOn: changes.onDate ?? current.startsOn,
-    startTime,
-    durationMinutes: pick(changes.durationMinutes, current.durationMinutes),
+    startTime: changes.startTime ?? current.startTime,
     place: pick(changes.place, current.place),
+  };
+  const { plan, removed } = followPlan(
+    current,
+    changes,
+    alteredDetails(current, appointment),
+    source,
+  );
+  const fields = normalizeFields({
+    ...appointment,
+    leaveAt: plan.leaveAt,
+    driver: plan.driver,
+    directions: plan.directions,
+    label: pick(changes.label, current.label),
+    durationMinutes: pick(changes.durationMinutes, current.durationMinutes),
     visitorName: pick(changes.visitorName, current.visitorName),
     notes: pick(changes.notes, current.notes),
-    leaveAt: leaveTimeIsStale ? undefined : pick(changes.leaveAt, current.leaveAt),
-    driver: pick(changes.driver, current.driver),
-    directions: pick(changes.directions, current.directions),
     repeatDays: pick(changes.repeatDays, current.repeatDays),
     repeatUntil: pick(changes.repeatUntil, current.repeatUntil),
   });
@@ -268,12 +277,12 @@ export async function updateEventCore(
   if (reschedules) assertEventNotPast(fields, household.timezone, now);
   await ctx.db.patch(eventId, fields);
   const event = (await ctx.db.get(eventId))!;
-  await auditEvent(ctx, actor, "update", event, removedLeaveAt);
+  await auditEvent(ctx, actor, "update", event, removed);
   if (EVENT_FIELD_KEYS.some((k) => JSON.stringify(current[k]) !== JSON.stringify(event[k]))) {
     await queueEventSync(ctx, eventId);
     await dayPlanChanged(ctx, actor, householdId);
   }
-  return { ...eventWithNext(event, household.timezone, now), removedLeaveAt };
+  return { ...eventWithNext(event, household.timezone, now), removedPlan: removed };
 }
 
 export async function cancelEventCore(

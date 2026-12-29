@@ -174,7 +174,15 @@ async function followEntry(
   const event = await ctx.db.get(link.eventId);
   if (!event || event.deletedAt !== undefined || event.repeatDays !== undefined) return false;
   const household = await loadHousehold(ctx, link.householdId);
-  await followOutsideChange(ctx, CALENDAR_AGENT, household, event._id, changes, now);
+  await followOutsideChange(
+    ctx,
+    "The linked calendar",
+    CALENDAR_AGENT,
+    household,
+    event,
+    changes,
+    now,
+  );
   return true;
 }
 
