@@ -388,7 +388,7 @@ export function DisplaySection({
 }: DisplaySectionProps) {
   const { data: view, error } = useWallView(householdId, active);
   const [expandedId, setExpandedId] = useState<ProfileEntryId | null>(null);
-  const page = view === undefined || view.display === null ? null : view.nowPage;
+  const page = view === undefined || view.display.kind === 'none' ? null : view.nowPage;
   const picture = useNowPicture(householdId, page, active);
   const state: Loaded<DisplayData> = {
     data:

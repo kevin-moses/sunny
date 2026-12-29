@@ -1558,6 +1558,16 @@ describe("PUT /device/info", () => {
     }
   });
 
+  test("stores the pages the device draws, and keeps them when a later report has none", async () => {
+    const t = makeBackend();
+    const f = await household(t);
+    const token = await issue(t);
+    expect((await deviceRow(t, f.phoneId))!.pages).toBeUndefined();
+    expect((await putInfo(t, token, { pages: ["now", "today", "know"] })).status).toBe(204);
+    expect((await putInfo(t, token, { firmware: "1.2.4" })).status).toBe(204);
+    expect((await deviceRow(t, f.phoneId))!.pages).toEqual(["now", "today", "know"]);
+  });
+
   test("refuses bad values and any other field, changing nothing", async () => {
     const t = makeBackend();
     const f = await household(t);
@@ -1582,6 +1592,9 @@ describe("PUT /device/info", () => {
       { keys: ["done", "done"] },
       { keys: "done" },
       { keys: null },
+      { pages: ["now", "week"] },
+      { pages: ["now", "now"] },
+      { pages: "now" },
       { name: "Kitchen" },
       { householdId: f.householdId },
       { tokenHash: "x" },

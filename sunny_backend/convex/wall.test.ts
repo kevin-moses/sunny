@@ -3,7 +3,8 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { SENIOR_SENTENCES } from "./lib/mailTypes";
 import { loadDeviceState } from "./lib/deviceState";
-import { DEFAULT_SCREEN, renderFrame } from "./lib/frame";
+import * as displayFetches from "./lib/displayFetches";
+import { DEFAULT_SCREEN, buildFrameModel, renderFrame } from "./lib/frame";
 import { encodePng } from "./lib/framePng";
 import { DAY_MS, MINUTE_MS } from "./lib/time";
 import type { Wall } from "./lib/wall";
@@ -441,8 +442,38 @@ describe("wall.view and the preview", () => {
   const fetches = (h: Home) =>
     h.t.run(async (ctx) => await ctx.db.query("displayFetches").collect());
 
+  async function reportPages(h: Home): Promise<void> {
+    const { deviceId } = await pairFetchingDisplay(h);
+    await h.t.run(async (ctx) => {
+      await ctx.db.patch(deviceId, { pages: ["now", "today", "know"] });
+    });
+  }
+
+  test("without a report, a display is taken to draw Now and Today alone", async () => {
+    const h = await familyHome();
+    const notes: string[] = [];
+    for (const name of ["Four", "Three", "Two", "One"]) {
+      notes.push(await add(h, name));
+      vi.setSystemTime(Date.now() + 1000);
+    }
+    const numbers: string[] = [];
+    for (const name of ["A", "B", "C", "D", "E"]) numbers.push(await addNumber(h, name));
+    await pairFetchingDisplay(h);
+    const { places } = await view(h);
+    expect(places[notes[0]!]).toBe("page_not_drawn");
+    expect(places[notes[1]!]).toBe("now_page");
+    expect(numbers.map((id) => places[id])).toEqual([
+      "now_page",
+      "now_page",
+      "page_not_drawn",
+      "page_not_drawn",
+      "no_room",
+    ]);
+  });
+
   test("says where each entry is, and what the Now page holds", async () => {
     const h = await familyHome();
+    await reportPages(h);
     const names = ["Four", "Three", "Two", "One"];
     const notes: string[] = [];
     for (const name of names) {
@@ -475,68 +506,126 @@ describe("wall.view and the preview", () => {
     });
   });
 
-  test("a display that never fetched has no check, is not offline and waits for no change", async () => {
+  test("a display that never fetched a frame is not said to show anything", async () => {
     const h = await familyHome();
-    expect((await view(h)).display).toBeNull();
-    await pairFetchingDisplay(h);
+    expect((await view(h)).display).toEqual({ kind: "none" });
+    const { token } = await pairFetchingDisplay(h);
     await add(h, "Elevator is broken");
-    vi.setSystemTime(NOW + DAY_MS);
+    expect((await view(h)).display).toEqual({ kind: "never_fetched", lastCheckedAt: null });
+    await h.t.fetch("/device/state", { headers: { Authorization: `Bearer ${token}` } });
     expect((await view(h)).display).toEqual({
-      lastCheckedAt: null,
-      offline: false,
-      changePending: false,
+      kind: "never_fetched",
+      lastCheckedAt: expect.any(Number),
     });
   });
 
-  test("a change is pending until the next fetch, and turning a page is no change", async () => {
+  test("has a change only once it sends back the tag of a page that holds it", async () => {
     const h = await familyHome();
-    const { fetchPage } = await pairFetchingDisplay(h);
-    const pending = async () => (await view(h)).display!.changePending;
-    expect((await fetchPage("now")).status).toBe(200);
-    expect(await pending()).toBe(false);
+    const { fetchPage, showPage } = await pairFetchingDisplay(h);
+    const kind = async () => (await view(h)).display.kind;
+    const first = (await fetchPage("now")).headers.get("ETag")!;
+    expect(await kind()).toBe("change_pending");
+    expect((await fetchPage("now", first)).status).toBe(304);
+    expect(await kind()).toBe("up_to_date");
     await add(h, "Elevator is broken");
-    expect(await pending()).toBe(true);
-    await fetchPage("know");
-    expect(await pending()).toBe(false);
-    await fetchPage("today");
-    expect(await pending()).toBe(false);
+    expect(await kind()).toBe("change_pending");
+    await showPage("today");
+    expect(await kind()).toBe("change_pending");
+    const second = (await fetchPage("now", first)).headers.get("ETag")!;
+    expect(await kind()).toBe("change_pending");
+    await fetchPage("now", "*");
+    expect(await kind()).toBe("change_pending");
+    await fetchPage("now", second);
+    expect(await kind()).toBe("up_to_date");
   });
 
-  test("a fetch is stored for a new version or after the interval, never for a page alone", async () => {
+  test("a change that is taken back after the display fetched it is pending again", async () => {
     const h = await familyHome();
-    const { fetchPage } = await pairFetchingDisplay(h);
-    await fetchPage("now");
-    const first = await fetches(h);
-    expect(first).toHaveLength(1);
-    vi.setSystemTime(NOW + 20_000);
-    await fetchPage("know");
-    expect(await fetches(h)).toEqual(first);
+    const { fetchPage, showPage } = await pairFetchingDisplay(h);
+    const tag = await showPage("now");
+    const entryId = await add(h, "Elevator is broken");
+    await fetchPage("now", tag);
+    await h.pat.mutation(api.profile.removeEntry, { householdId: h.householdId, entryId });
+    expect((await view(h)).display.kind).toBe("change_pending");
+  });
+
+  test("turning pages and repeated checks write nothing", async () => {
+    const h = await familyHome();
+    const { fetchPage, showPage } = await pairFetchingDisplay(h);
+    const tag = await showPage("now");
+    const before = await fetches(h);
+    expect(before).toHaveLength(1);
+    const patches = vi.spyOn(displayFetches, "recordShown");
+    for (const page of ["today", "now", "know", "today", "now"]) await fetchPage(page);
+    await fetchPage("now", tag);
+    expect(patches).not.toHaveBeenCalled();
+    expect(await fetches(h)).toEqual(before);
+  });
+
+  test("a display that draws the Good to know page must have that page too", async () => {
+    const h = await familyHome();
+    const { token, showPage } = await pairFetchingDisplay(h);
+    const headers = { Authorization: `Bearer ${token}` };
+    const body = JSON.stringify({ pages: ["now", "today", "know"] });
+    await h.t.fetch("/device/info", { method: "PUT", headers, body });
+    await showPage("now");
+    expect((await view(h)).display.kind).toBe("up_to_date");
     await add(h, "Elevator is broken");
-    await fetchPage("know");
-    const [changed] = await fetches(h);
-    expect(changed!.displayVersion).not.toBe(first[0]!.displayVersion);
-    vi.setSystemTime(NOW + 6 * MINUTE_MS);
-    await fetchPage("know");
-    const later = await fetches(h);
-    expect(later).toEqual([{ ...changed!, checkedAt: later[0]!.checkedAt }]);
-    expect(later[0]!.checkedAt).toBeGreaterThanOrEqual(NOW + 6 * MINUTE_MS);
-    expect((await view(h)).display!.lastCheckedAt).toBe(later[0]!.checkedAt);
+    await showPage("now");
+    expect((await view(h)).display.kind).toBe("change_pending");
+    await showPage("know");
+    expect((await view(h)).display.kind).toBe("up_to_date");
   });
 
   test("the display is offline once its last check is more than ten minutes old", async () => {
     const h = await familyHome();
-    const { fetchPage } = await pairFetchingDisplay(h);
-    await fetchPage("now");
-    const checked = (await view(h)).display!.lastCheckedAt!;
-    for (const [after, offline] of [
-      [10 * MINUTE_MS, false],
-      [10 * MINUTE_MS + 1, true],
-    ] as const) {
-      vi.setSystemTime(checked + after);
-      expect((await view(h)).display!.offline).toBe(offline);
+    const { showPage } = await pairFetchingDisplay(h);
+    await showPage("now");
+    const { display } = await view(h);
+    if (display.kind !== "up_to_date") throw new Error("The display did not check");
+    vi.setSystemTime(display.lastCheckedAt + 10 * MINUTE_MS);
+    expect((await view(h)).display).toEqual(display);
+    vi.setSystemTime(display.lastCheckedAt + 10 * MINUTE_MS + 1);
+    expect((await view(h)).display).toEqual({ ...display, kind: "offline", hasLatest: true });
+    await add(h, "Elevator is broken");
+    expect((await view(h)).display).toMatchObject({ kind: "offline", hasLatest: false });
+    await showPage("now");
+    expect((await view(h)).display.kind).toBe("up_to_date");
+  });
+
+  test("an item the font cannot draw takes no slot and is reported", async () => {
+    const h = await familyHome();
+    const lift = await add(h, "\u041b\u0438\u0444\u0442 \u0441\u043b\u043e\u043c\u0430\u043d");
+    const mixed = await add(h, "Call \u041e\u043b\u044f at 3");
+    const olya = await addNumber(h, "\u041e\u043b\u044f");
+    vi.setSystemTime(NOW - MINUTE_MS);
+    for (const name of ["Three", "Two", "One"]) await add(h, `${name} \u2713`);
+    for (const name of ["A", "B"]) await addNumber(h, name);
+    const { places, nowPage } = await view(h);
+    expect([lift, mixed, olya].map((id) => places[id])).toEqual(Array(3).fill("cannot_draw"));
+    expect(nowPage.notes).toHaveLength(3);
+    expect(nowPage.numbers.map(({ name, slot }) => [name, slot])).toEqual([
+      ["A", 1],
+      ["B", 2],
+    ]);
+    const state = await h.t.run(async (ctx) => await loadDeviceState(ctx, h.householdId, NOW));
+    const drawn = buildFrameModel(state, "now");
+    expect(drawn).toMatchObject({ notes: nowPage.notes });
+    expect(drawn).toMatchObject({ numbers: nowPage.numbers.map(({ id: _, ...rest }) => rest) });
+  });
+
+  test("notes that do not fit the Good to know page have no room", async () => {
+    const h = await familyHome();
+    await reportPages(h);
+    const ids = [];
+    for (let i = 0; i < 12; i += 1) {
+      ids.push(await add(h, `Note ${i}`, { details: "Water the garden. ".repeat(8) }));
     }
-    await fetchPage("now");
-    expect((await view(h)).display!.offline).toBe(false);
+    const { places, notes } = await view(h);
+    const byOrder = notes.map(({ id }) => places[id]);
+    expect(byOrder.slice(0, 3)).toEqual(Array(3).fill("now_page"));
+    expect(new Set(byOrder.slice(3))).toEqual(new Set(["no_room"]));
+    expect(ids).toHaveLength(12);
   });
 
   test("removing the display or its token removes the stored fetch", async () => {
@@ -547,10 +636,7 @@ describe("wall.view and the preview", () => {
     expect(await fetches(h)).toHaveLength(1);
     await h.pat.mutation(api.households.revokeDeviceToken, args);
     expect(await fetches(h)).toEqual([]);
-    await h.t.run(
-      async (ctx) =>
-        await ctx.db.insert("displayFetches", { deviceId, displayVersion: "v", checkedAt: NOW }),
-    );
+    await h.t.run(async (ctx) => await ctx.db.insert("displayFetches", { deviceId, shown: {} }));
     await h.pat.mutation(api.households.removeDevice, args);
     expect(await fetches(h)).toEqual([]);
   });
@@ -558,19 +644,19 @@ describe("wall.view and the preview", () => {
   test("counts a display that signs in with a user, and none whose token is gone", async () => {
     const h = await familyHome();
     const { deviceId, display } = await pairDisplay(h);
-    expect((await view(h)).display).not.toBeNull();
+    expect((await view(h)).display.kind).not.toBe("none");
     const { deviceToken } = await display.action(api.deviceApi.issueToken, {});
-    expect((await view(h)).display).not.toBeNull();
+    expect((await view(h)).display.kind).not.toBe("none");
     await h.t.fetch("/device/state", { headers: { Authorization: `Bearer ${deviceToken}` } });
     await display.mutation(api.deviceApi.revokeOwnToken, {});
-    expect((await view(h)).display).toBeNull();
+    expect((await view(h)).display.kind).toBe("none");
     await display.action(api.deviceApi.issueToken, {});
-    expect((await view(h)).display).not.toBeNull();
+    expect((await view(h)).display.kind).not.toBe("none");
     await h.pat.mutation(api.households.revokeDeviceToken, {
       householdId: h.householdId,
       deviceId,
     });
-    expect((await view(h)).display).toBeNull();
+    expect((await view(h)).display.kind).toBe("none");
   });
 
   test("prefers a display that can fetch to a revoked one seen later", async () => {
@@ -587,7 +673,7 @@ describe("wall.view and the preview", () => {
         tokenRevokedAt: NOW,
       });
     });
-    expect((await view(h)).display).toMatchObject({ lastCheckedAt: null });
+    expect((await view(h)).display).toMatchObject({ kind: "never_fetched", lastCheckedAt: null });
   });
 
   test("previews the Now page as the display draws it", async () => {
@@ -631,7 +717,7 @@ describe("wall.view and the preview", () => {
     );
     await h.t.run(async (ctx) => await ctx.db.patch(eventId, { directions }));
     expect(await next()).toBeNull();
-    expect((await view(h)).nowPage.next).toBe("Lunch at 1:00");
+    expect((await view(h)).nowPage.next).toBeNull();
   });
 
   test("refuses strangers, other households' caregivers and the senior's own devices", async () => {

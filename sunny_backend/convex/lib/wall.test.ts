@@ -10,7 +10,6 @@ import {
   plainOrder,
   requireNowPin,
   requireWallSetting,
-  wallPlaces,
 } from "./wall";
 import type { DayPlan, NumberChoice, WallCandidate, WallEntry } from "./wall";
 import { judgementOf } from "./wallQuestions";
@@ -293,30 +292,6 @@ describe("the two numbers on Now", () => {
   it("ignores a pin on a number that is not on the wall today", () => {
     const off = { ...linda, ...pinned(TODAY, null, 9), wall: null };
     expect(pick([sarah, patel, off]).slots).toEqual(["Sarah", "Dr. Patel"]);
-  });
-});
-
-describe("wallPlaces", () => {
-  it("says which page holds each item, and which numbers have no room", () => {
-    const entries = ["A", "B", "C", "D", "E"].map((name) => number(name));
-    const notes = noteCandidates(
-      ["n1", "n2", "n3", "n4"].map((name) => entry(name)),
-      TODAY,
-    );
-    const numbers = activeNumbers(entries, TODAY);
-    const choice = chooseNumbers(numbers, null, TODAY);
-    const places = wallPlaces({ notes, ...placeNumbers(numbers, choice) });
-    expect(Object.fromEntries(places)).toEqual({
-      n1: "now_page",
-      n2: "now_page",
-      n3: "now_page",
-      n4: "good_to_know_page",
-      A: "now_page",
-      B: "now_page",
-      C: "good_to_know_page",
-      D: "good_to_know_page",
-      E: "no_room",
-    });
   });
 });
 

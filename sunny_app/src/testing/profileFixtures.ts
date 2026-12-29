@@ -28,7 +28,7 @@ export function makeNowPage(overrides: Partial<NowPage> = {}): NowPage {
 
 export function makeWallView(overrides: Partial<WallView> = {}): WallView {
   return {
-    display: null,
+    display: { kind: 'none' },
     notes: [],
     numbers: [],
     moreNumbers: [],

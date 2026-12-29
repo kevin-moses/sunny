@@ -22,7 +22,7 @@ export const deviceKey = v.union(...DEVICE_KEYS.map((key) => v.literal(key)));
 export type DeviceKey = Infer<typeof deviceKey>;
 
 export const CAROUSEL_PAGES = ["now", "today", "know"] as const;
-const carouselPage = v.union(...CAROUSEL_PAGES.map((page) => v.literal(page)));
+export const carouselPage = v.union(...CAROUSEL_PAGES.map((page) => v.literal(page)));
 export type CarouselPage = Infer<typeof carouselPage>;
 
 export const DEVICE_VIAS = ["button", "widget", "live_activity", "phone_app"] as const;

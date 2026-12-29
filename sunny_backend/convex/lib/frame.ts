@@ -1,7 +1,16 @@
 import { canonicalJson, fnv1a64 } from "./contentHash";
 import type { DeviceState, ItemType, NextItem, NowTask, TodayRow } from "./deviceState";
 import { nextUpTail } from "./deviceWording";
-import { dueNowTask, taskLead } from "./nowPage";
+import {
+  drawnLabel,
+  drawnLeaving,
+  drawnOrNull,
+  drawnStep,
+  dueNowTask,
+  nowPageOf,
+  taskLead,
+} from "./nowPage";
+import type { NowPage } from "./nowPage";
 import type { LeavingCard } from "./leaving";
 import type { FrameIcon } from "./frameIcons";
 import { drawIcon } from "./frameIcons";
@@ -132,24 +141,11 @@ export type FrameModel = {
   | { page: "know"; notes: FrameNote[]; numbers: FrameNumber[]; moreNumbers: FrameNumber[] }
 );
 
-const TYPE_WORDS: Record<ItemType, string> = {
-  medication: "Medication",
-  appointment: "Appointment",
-  routine: "Routine",
-  checklist: "Checklist",
-  reminder: "Reminder",
-  event: "Event",
-};
-
-function labelOr(text: string, type: ItemType): string {
-  return cleanText(text) || TYPE_WORDS[type];
-}
-
 function taskView(state: DeviceState, task: NowTask): NowView {
-  const label = labelOr(task.label, task.type);
+  const label = drawnLabel(task.label, task.type);
   const lead = taskLead(state, task);
   if (task.steps !== null) {
-    const steps = task.steps.map((s, i) => cleanText(s) || `Step ${i + 1}`);
+    const steps = task.steps.map(drawnStep);
     return {
       kind: "steps",
       tab: `${lead}${TAB_SEPARATOR}${label}`,
@@ -162,21 +158,21 @@ function taskView(state: DeviceState, task: NowTask): NowView {
     tab: `${lead}${TAB_SEPARATOR}${task.time}`,
     label,
     icon: task.overdue ? null : task.icon,
-    pillDescription: task.pillDescription === null ? null : cleanText(task.pillDescription) || null,
+    pillDescription: drawnOrNull(task.pillDescription),
   };
 }
 
-function leavingView({ label, time, leaveAt, driver, place, directions }: LeavingCard): NowView {
+function leavingView(card: LeavingCard): NowView {
+  const { label, time, leaveAt, driver, place, directions } = drawnLeaving(card);
   const outing = directions.length > 0;
-  const name = cleanText(driver ?? "");
   return {
     kind: "leaving",
     tab: `Leave at ${leaveAt}`,
-    title: labelOr(label, "event"),
+    title: label,
     clock: outing ? null : `at ${time}`,
-    driver: name === "" ? null : `${name} is driving`,
-    directions: directions.map((line, i) => `${i + 1}. ${cleanText(line) || `Step ${i + 1}`}`),
-    place: outing ? null : cleanText(place ?? "") || null,
+    driver: driver === null ? null : `${driver} is driving`,
+    directions: directions.map((line, i) => `${i + 1}. ${line}`),
+    place: outing ? null : place,
   };
 }
 
@@ -188,23 +184,17 @@ function nowView(state: DeviceState): NowView {
 }
 
 function nextView(next: NextItem): FrameNext {
-  return { title: labelOr(next.title, next.type), tail: nextUpTail(next.day, next.clock) };
+  return { title: drawnLabel(next.title, next.type), tail: nextUpTail(next.day, next.clock) };
 }
 
 function numberView({ name, phone, slot }: NowNumber): FrameNumber {
-  return { slot, name: cleanText(name) || "Phone", phone: cleanText(phone) };
+  return { slot, name, phone };
 }
 
 function moreNumberViews(numbers: WallNumber[]): FrameNumber[] {
   return numbers
     .slice(0, MORE_NUMBERS)
     .map((number, i) => numberView({ ...number, slot: i === 0 ? 1 : 2 }));
-}
-
-function noteViews(state: DeviceState): FrameNote[] {
-  return state.wall.notes
-    .map(({ line, full }) => ({ line: cleanText(line), full: cleanText(full) }))
-    .filter((note) => /[\p{L}\p{N}]/u.test(note.line));
 }
 
 export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameModel {
@@ -214,12 +204,12 @@ export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameMo
     const nowMark = task === null ? "none" : taskLead(state, task) === "Later" ? "later" : "now";
     const rows = state.rows.map((r): FrameRow => ({
       time: r.time,
-      label: labelOr(r.label, r.type),
+      label: drawnLabel(r.label, r.type),
       mark: r.mark === "now" ? nowMark : r.mark,
     }));
     return { ...header, page, rows, hidden: state.rowsHidden };
   }
-  const notes = noteViews(state);
+  const notes = state.wall.notes.map(({ line, full }) => ({ line, full }));
   const numbers = state.wall.numbers.map(numberView);
   if (page === "know") {
     return {
@@ -238,6 +228,10 @@ export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameMo
     notes: notes.slice(0, NOW_NOTES).map((note) => note.line),
     numbers,
   };
+}
+
+export function modelVersion(model: FrameModel): string {
+  return fnv1a64(canonicalJson({ renderer: FRAME_RENDERER_VERSION, model }));
 }
 
 export type FrameFormat = "png" | "packed";
@@ -643,7 +637,7 @@ function drawNotesHeading(ctx: Ctx, column: Rect): number {
   const heading = r.text("heading");
   const top = column.y + r.u(8);
   drawLine(canvas, "Good to know", heading, column.x, top, "ink");
-  return top + heading.lineHeight + r.u(14);
+  return notesTop(r, column);
 }
 
 function drawNoteLines(ctx: Ctx, notes: string[], column: Rect): void {
@@ -681,20 +675,47 @@ function drawNowNumbers(ctx: Ctx, numbers: FrameNumber[], column: Rect): void {
   drawNumbers(ctx, "Phone numbers", numbers, column, column.y + ctx.r.u(250));
 }
 
-function drawFullNotes(ctx: Ctx, notes: FrameNote[], column: Rect): void {
-  if (notes.length === 0) return;
-  const style = ctx.r.text("note");
-  const top = drawNotesHeading(ctx, column);
+interface PlacedNote {
+  index: number;
+  lines: string[];
+  top: number;
+}
+
+function notesTop(r: Ruler, column: Rect): number {
+  return column.y + r.u(8) + r.text("heading").lineHeight + r.u(14);
+}
+
+function placeFullNotes(r: Ruler, notes: FrameNote[], column: Rect): PlacedNote[] {
+  const style = r.text("note");
   const bottom = column.y + column.h;
   const linesOf = (text: string): string[] => breakLines(text, style, column.w, Infinity).lines;
   const heightOf = (lines: string[]): number => lines.length * style.lineHeight;
-  let y = top;
-  for (const note of notes) {
+  const placed: PlacedNote[] = [];
+  let top = notesTop(r, column);
+  const room = bottom - top;
+  notes.forEach((note, index) => {
+    if (top + style.lineHeight > bottom) return;
     const full = linesOf(note.full);
-    const lines = heightOf(full) > bottom - top ? linesOf(note.line) : full;
-    if (y + heightOf(lines) > bottom) continue;
-    y += drawLines(ctx, lines, style, column.x, y, "ink") + ctx.r.u(16);
+    const lines = heightOf(full) > room ? linesOf(note.line) : full;
+    if (top + heightOf(lines) > bottom) return;
+    placed.push({ index, lines, top });
+    top += heightOf(lines) + r.u(16);
+  });
+  return placed;
+}
+
+function drawFullNotes(ctx: Ctx, notes: FrameNote[], column: Rect): void {
+  if (notes.length === 0) return;
+  drawNotesHeading(ctx, column);
+  for (const { lines, top } of placeFullNotes(ctx.r, notes, column)) {
+    drawLines(ctx, lines, ctx.r.text("note"), column.x, top, "ink");
   }
+}
+
+export function notesOnKnowPage(notes: FrameNote[], screen: Screen): number[] {
+  const r = new Ruler(screen);
+  const { left } = columnsOf(r, pageGeometry(r, screen).body);
+  return placeFullNotes(r, notes, left).map(({ index }) => index);
 }
 
 function drawKnowBody(ctx: Ctx, model: Extract<FrameModel, { page: "know" }>, body: Rect): void {
@@ -816,7 +837,7 @@ export function renderFrame(state: DeviceState, screen: Screen, page: CarouselPa
   return drawFrame(buildFrameModel(state, page), screen);
 }
 
-export function drawsNextUp(state: DeviceState, screen: Screen): boolean {
+function drawsNextUp(state: DeviceState, screen: Screen): boolean {
   if (state.nextUpAfterDue === null) return false;
   const now = nowView(state);
   if (now.kind !== "leaving") return true;
@@ -837,4 +858,13 @@ export function isDrawableScreen(screen: Screen): boolean {
     greys >= 2 &&
     greys <= 256
   );
+}
+
+export function drawnNowPage(state: DeviceState, screen: Screen): NowPage {
+  const page = nowPageOf(state);
+  return drawsNextUp(state, screen) ? page : { ...page, next: null };
+}
+
+export function screenToDraw(screen: Screen | null | undefined): Screen {
+  return screen != null && isDrawableScreen(screen) ? screen : DEFAULT_SCREEN;
 }

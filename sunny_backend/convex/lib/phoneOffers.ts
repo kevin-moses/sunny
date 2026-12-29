@@ -5,13 +5,14 @@ import { memberNames } from "./access";
 import { audit } from "./audit";
 import { canonicalJson } from "./contentHash";
 import { offerText } from "./phoneOfferText";
-import type { OfferFacts, OnDisplay } from "./phoneOfferText";
+import type { OfferFacts, OfferPlace } from "./phoneOfferText";
+import { hasLatest } from "./displayFetches";
 import { entriesInOrder } from "./profileReads";
+import { loadShownWall } from "./shownWall";
+import type { ShownWall } from "./shownWall";
 import { textKey } from "./text";
 import type { PhoneOfferState, PhoneTarget } from "./validators";
 import { entrySnapshotOf } from "./wall";
-import type { WallPlace } from "./wall";
-import { loadNumberPlaces, pairedDisplay } from "./wallData";
 
 type Entry = Doc<"lifeProfileEntries">;
 
@@ -30,8 +31,7 @@ interface OfferReader {
   canEdit: boolean;
   names: ReadonlyMap<string, string>;
   entries: Entry[];
-  hasDisplay: boolean;
-  places: ReadonlyMap<string, WallPlace>;
+  wall: Pick<ShownWall, "display" | "shown" | "places">;
 }
 
 export function isNoteOnWall(entry: Entry): boolean {
@@ -103,20 +103,27 @@ export async function offerReader(
 ): Promise<OfferReader> {
   const names = await memberNames(ctx, householdId);
   if (!offers.some(dependsOnEntry)) {
-    return { canEdit, names, entries: [], hasDisplay: false, places: new Map() };
+    const wall = { display: { kind: "none" }, shown: {}, places: new Map() } as const;
+    return { canEdit, names, entries: [], wall };
   }
-  const [entries, display] = await Promise.all([
+  const [entries, wall] = await Promise.all([
     entriesInOrder(ctx, householdId),
-    pairedDisplay(ctx, householdId),
+    loadShownWall(ctx, householdId, Date.now()),
   ]);
-  const places = await loadNumberPlaces(ctx, householdId, entries, Date.now());
-  return { canEdit, names, entries, hasDisplay: display !== null, places };
+  return { canEdit, names, entries, wall };
 }
 
-function onDisplay(reader: OfferReader, entry: Entry | null): OnDisplay {
-  if (!reader.hasDisplay) return "no_display";
+function placeOf(reader: OfferReader, entry: Entry | null): OfferPlace {
   if (entry === null) return "off_wall";
-  return reader.places.get(entry._id) ?? (entry.wall === undefined ? "off_wall" : "another_day");
+  return (
+    reader.wall.places.get(entry._id) ?? (entry.wall === undefined ? "off_wall" : "another_day")
+  );
+}
+
+function hasPickedUp({ wall }: OfferReader, place: OfferPlace, since: number): boolean {
+  if (place === "now_page") return (wall.shown.now?.provenAt ?? 0) > since;
+  if (place === "good_to_know_page") return (wall.shown.know?.provenAt ?? 0) > since;
+  return hasLatest(wall.display);
 }
 
 function entryOf(reader: OfferReader, offer: Doc<"phoneOffers">): Entry | null {
@@ -144,6 +151,8 @@ function shownState(reader: OfferReader, offer: Doc<"phoneOffers">): OfferFacts[
         kind: "approved",
         by: reader.names.get(state.by) ?? null,
         stillThere: entryOf(reader, offer)?.phone === state.after.phone,
+        pickedUp: hasPickedUp(reader, placeOf(reader, entryOf(reader, offer)), state.at),
+        replacedOnWall: state.before?.phone != null && state.before.wall !== null,
       };
     case "kept":
     case "undone":
@@ -171,7 +180,8 @@ export function showOffer(reader: OfferReader, offer: Doc<"phoneOffers">): Shown
       previousPhone: offer.previousPhone,
       saysChanged: offer.saysChanged,
       senderIsNew: offer.senderIsNew,
-      onDisplay: onDisplay(reader, entryOf(reader, offer)),
+      display: reader.wall.display,
+      place: placeOf(reader, entryOf(reader, offer)),
       state,
     }),
     offer: {

@@ -146,18 +146,35 @@ export async function pairDisplay({ t, householdId, pat }: Home): Promise<{
   return { deviceId, display: t.withIdentity({ subject: "display" }) };
 }
 
-export async function pairFetchingDisplay(h: Home): Promise<{
-  deviceId: Id<"devices">;
-  fetchPage: (page: string) => Promise<Response>;
-}> {
-  const { deviceId, display } = await pairDisplay(h);
+export interface FetchingDisplay {
+  token: string;
+  fetchPage: (page: string, shownTag?: string) => Promise<Response>;
+  showPage: (page: string) => Promise<string>;
+}
+
+export async function fetchingDisplay(t: TestConvex): Promise<FetchingDisplay> {
+  const display = t.withIdentity({ subject: "display" });
   const { deviceToken } = await display.action(api.deviceApi.issueToken, {});
-  const headers = { Authorization: `Bearer ${deviceToken}` };
-  return {
-    deviceId,
-    fetchPage: async (page) =>
-      await h.t.fetch(`/device/frame?page=${page}&format=packed`, { headers }),
+  const fetchPage = async (page: string, shownTag?: string) =>
+    await t.fetch(`/device/frame?page=${page}&format=packed`, {
+      headers: {
+        Authorization: `Bearer ${deviceToken}`,
+        ...(shownTag === undefined ? {} : { "If-None-Match": shownTag }),
+      },
+    });
+  const showPage = async (page: string) => {
+    const tag = (await fetchPage(page)).headers.get("ETag")!;
+    await fetchPage(page, tag);
+    return tag;
   };
+  return { token: deviceToken, fetchPage, showPage };
+}
+
+export async function pairFetchingDisplay(
+  h: Home,
+): Promise<FetchingDisplay & { deviceId: Id<"devices"> }> {
+  const { deviceId } = await pairDisplay(h);
+  return { deviceId, ...(await fetchingDisplay(h.t)) };
 }
 
 export interface ToolResult {

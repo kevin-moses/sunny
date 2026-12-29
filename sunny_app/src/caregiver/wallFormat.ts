@@ -76,11 +76,24 @@ export function dayChoices(today: string, chosen: string | null): DayChoice[] {
   return [...choices, { date: chosen, label: shortDate(chosen) }];
 }
 
-const PLACE_WORDS: Record<WallView['places'][string], string | null> = {
-  now_page: null,
-  good_to_know_page: 'On the Good to know page',
-  no_room: 'Not on the display: it has no room for more numbers',
-};
+type WallPlace = WallView['places'][string];
+
+function placeWords(entry: WallEntry, place: WallPlace | undefined): string | null {
+  switch (place) {
+    case undefined:
+      return 'Not on the display today';
+    case 'now_page':
+      return null;
+    case 'good_to_know_page':
+      return 'On the Good to know page';
+    case 'page_not_drawn':
+      return 'Not on the display: it belongs on the Good to know page. The display cannot show this page yet.';
+    case 'no_room':
+      return `Not on the display: it has no room for more ${entry.phone === null ? 'notes' : 'numbers'}`;
+    case 'cannot_draw':
+      return 'Not on the display: the display cannot draw this';
+  }
+}
 
 export function isPinned(pin: NowPin | null, today: string): boolean {
   return pin !== null && pin.from <= today && (pin.to === null || today <= pin.to);
@@ -108,10 +121,10 @@ export function displayRows(entries: ProfileEntry[], view: WallView): DisplayRow
     onWall.filter((entry) => entry.id === id),
   );
   const waiting = onWall.filter((entry) => !shown.includes(entry));
-  return [...shown, ...waiting].map((entry) => {
-    const place = places[entry.id];
-    return { entry, place: place === undefined ? 'Not on the display today' : PLACE_WORDS[place] };
-  });
+  return [...shown, ...waiting].map((entry) => ({
+    entry,
+    place: placeWords(entry, places[entry.id]),
+  }));
 }
 
 function taskWords(card: Extract<NowPage['card'], { kind: 'task' }>): string[] {
@@ -189,10 +202,10 @@ function calm(text: string): DisplayStatus {
 export function displayStatus(input: DisplayStatusInput): DisplayStatus {
   const { display, pictured, phoneOffline, day, seniorName } = input;
   const subject = displayTitle(seniorName);
-  if (display === null) {
+  if (display.kind === 'none') {
     return calm('No display is paired. Notes and numbers will show once one is.');
   }
-  const { lastCheckedAt, offline, changePending } = display;
+  const { kind, lastCheckedAt } = display;
   if (lastCheckedAt === null) {
     return calm(`${subject} has not connected yet. Notes and numbers will show when it does.`);
   }
@@ -203,15 +216,20 @@ export function displayStatus(input: DisplayStatusInput): DisplayStatus {
       `This phone is offline, so this may be out of date. ${subject} last checked ${checked}.`,
     );
   }
-  if (offline) {
-    const viewer = seniorName === null ? 'it still shows' : `${seniorName} still sees`;
+  if (kind === 'never_fetched') {
+    return calm(
+      `${subject} checked ${checked}, but it has not shown any notes or phone numbers yet.`,
+    );
+  }
+  if (kind === 'offline') {
+    const viewer = seniorName === null ? 'it may still show' : `${seniorName} may still see`;
     return {
       text: `${subject} is offline, so ${viewer} the page from ${time ?? 'earlier'}. It will catch up when it reconnects.`,
       serious: true,
     };
   }
   const lead = pictured ? 'This is the Now page. ' : '';
-  if (changePending) {
+  if (kind === 'change_pending') {
     return calm(
       `${lead}${subject} may not have the latest change yet. It last checked ${checked}.`,
     );

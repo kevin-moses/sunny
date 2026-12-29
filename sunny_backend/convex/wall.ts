@@ -4,18 +4,17 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, query } from "./_generated/server";
 import type { ActionCtx } from "./_generated/server";
 import { loadHousehold, requireCaregiverReader } from "./lib/access";
-import { loadDeviceState } from "./lib/deviceState";
-import { displayStatus, lastFetchOf } from "./lib/displayFetches";
-import type { DisplayStatus } from "./lib/displayFetches";
+import type { DisplayReport } from "./lib/displayFetches";
+import { drawnNowPage } from "./lib/frame";
 import { askJev } from "./lib/jevClient";
 import { jevFailure } from "./lib/jevFailure";
-import { nowPageOf } from "./lib/nowPage";
 import type { NowPage } from "./lib/nowPage";
 import { PROBE_EVERY_MS, enterGate } from "./lib/serviceHolds";
 import { minutes } from "./lib/time";
-import { wallPlaces } from "./lib/wall";
-import type { Wall, WallPlace } from "./lib/wall";
-import { loadJudgedWall, pairedDisplay, rankingOf } from "./lib/wallData";
+import { loadShownWall } from "./lib/shownWall";
+import type { WallPlace } from "./lib/shownWall";
+import type { Wall } from "./lib/wall";
+import { loadJudgedWall, rankingOf } from "./lib/wallData";
 import type { WallRequest } from "./lib/wallQuestions";
 import { judgementFor, refreshWall } from "./lib/wallRefresh";
 import { closeHolds, openHold } from "./serviceHolds";
@@ -23,7 +22,7 @@ import { closeHolds, openHold } from "./serviceHolds";
 const RETRY_AFTER_MS = [minutes(1), minutes(5), minutes(30)];
 
 export interface WallView extends Wall {
-  display: DisplayStatus | null;
+  display: DisplayReport;
   places: Record<string, WallPlace>;
   nowPage: NowPage;
 }
@@ -32,20 +31,12 @@ export const view = query({
   args: { householdId: v.id("households"), minute: v.optional(v.number()) },
   handler: async (ctx, { householdId }): Promise<WallView> => {
     await requireCaregiverReader(ctx, householdId);
-    const now = Date.now();
-    const [device, state] = await Promise.all([
-      pairedDisplay(ctx, householdId),
-      loadDeviceState(ctx, householdId, now),
-    ]);
-    const lastFetch = device === null ? null : await lastFetchOf(ctx, device._id);
+    const { state, screen, display, places } = await loadShownWall(ctx, householdId, Date.now());
     return {
       ...state.wall,
-      display:
-        device === null
-          ? null
-          : displayStatus(device.lastSeenAt, lastFetch, state.displayVersion, now),
-      places: Object.fromEntries(wallPlaces(state.wall)),
-      nowPage: nowPageOf(state),
+      display,
+      places: Object.fromEntries(places),
+      nowPage: drawnNowPage(state, screen),
     };
   },
 });

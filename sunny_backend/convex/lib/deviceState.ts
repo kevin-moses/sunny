@@ -536,6 +536,7 @@ interface WallDay {
   day: DeviceDay;
   leaving: OccurrenceJson | null;
   wall: Wall;
+  undrawable: string[];
 }
 
 async function loadWallDay(
@@ -550,15 +551,8 @@ async function loadWallDay(
   ]);
   const leaving = leavingEvent(day.events, day.entries, day.timezone, now);
   const sources = wallSources(rows, day.notes, ranking, day);
-  return { day, leaving, wall: wallFrom(sources, dayPlan(todayItems(day), leaving, now)) };
-}
-
-export async function loadWall(
-  ctx: QueryCtx,
-  householdId: Id<"households">,
-  now: number,
-): Promise<Wall> {
-  return (await loadWallDay(ctx, householdId, now)).wall;
+  const wall = wallFrom(sources, dayPlan(todayItems(day), leaving, now));
+  return { day, leaving, wall, undrawable: sources.undrawable };
 }
 
 function deviceStateInput({ day, leaving, wall }: WallDay, now: number): DeviceStateInput {
@@ -578,10 +572,22 @@ function deviceStateInput({ day, leaving, wall }: WallDay, now: number): DeviceS
   };
 }
 
+export async function loadWallState(
+  ctx: QueryCtx,
+  householdId: Id<"households">,
+  now: number,
+): Promise<{ state: DeviceState; undrawable: string[] }> {
+  const wallDay = await loadWallDay(ctx, householdId, now);
+  return {
+    state: buildDeviceState(deviceStateInput(wallDay, now), now),
+    undrawable: wallDay.undrawable,
+  };
+}
+
 export async function loadDeviceState(
   ctx: QueryCtx,
   householdId: Id<"households">,
   now: number,
 ): Promise<DeviceState> {
-  return buildDeviceState(deviceStateInput(await loadWallDay(ctx, householdId, now), now), now);
+  return (await loadWallState(ctx, householdId, now)).state;
 }

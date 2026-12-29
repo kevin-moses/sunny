@@ -19,7 +19,7 @@ import {
 } from "./mailMocks.helpers";
 import type { JevSays, MailHousehold, RawEmail } from "./mailMocks.helpers";
 import { clinic, setup, threadAsPat, useTriageClock } from "./mailTriage.helpers";
-import { createHousehold } from "./testing.helpers";
+import { createHousehold, fetchingDisplay } from "./testing.helpers";
 
 vi.mock("./lib/google", async (original) =>
   (await import("./googleMocks.helpers")).googleMock(await original()),
@@ -100,6 +100,7 @@ async function decisions(h: MailHousehold): Promise<[string, string | undefined,
 describe("making an offer", () => {
   test("posts the offer with the sender's full address and changes nothing", async () => {
     const { h, entryId } = await offered({}, QUIET);
+    await (await fetchingDisplay(h.t)).showPage("now");
     const post = await offerPost(h);
     expect(post).toMatchObject({
       kind: "mail",
@@ -177,13 +178,18 @@ describe("making an offer", () => {
   test.each([
     [
       { phone: OLD },
-      `The number Sunny has now is ${OLD}, and the display does not show it today.\nUsing it also puts it on the display.`,
+      `The number Sunny has now is ${OLD}. The display does not show it today.\nUsing it also adds it to the numbers for the display.`,
       true,
     ],
-    [{}, "Sunny has no number for Dr. Patel.\nUsing it also puts it on the display.", false],
+    [
+      {},
+      "Sunny has no number for Dr. Patel.\nUsing it also adds it to the numbers for the display.",
+      false,
+    ],
   ])("says truthfully what the display has now: %j", async (fields, says, replaces) => {
     const h = await setup();
     await addPatel(h, fields);
+    await (await fetchingDisplay(h.t)).showPage("now");
     await triageEmail(h, patelMail(), { phones: { [NEW]: { who: "Dr. Patel" } } });
     const post = await offerPost(h);
     expect(post.body).toContain(`An email gives a number for Dr. Patel: ${NEW}. ${says}`);
@@ -239,7 +245,9 @@ describe("making an offer", () => {
     expect(await rows(h, "lifeProfileEntries")).toMatchObject([
       { category: "place", name: "Eye doctor", phone: NEW, wall: { show: "always" } },
     ]);
-    expect((await offerPost(h)).body).toContain(`Added ${NEW} on the display. Pat approved it.`);
+    expect((await offerPost(h)).body).toContain(
+      `Added ${NEW}. The display has not shown any phone numbers yet. Pat approved it.`,
+    );
     expect(await undo(h, offerId)).toEqual({ state: "undone", refused: null });
     expect(await rows(h, "lifeProfileEntries")).toEqual([]);
   });
@@ -425,14 +433,42 @@ describe("deciding", () => {
       nowPin: { from: "2026-11-18", to: null },
     });
     const before = await entryOf(h, entryId);
+    const display = await fetchingDisplay(h.t);
+    await display.showPage("now");
     expect(await decide(h, offerId, true, "max")).toEqual({ state: "approved", refused: null });
     expect(await entryOf(h, entryId)).toEqual({ ...before, phone: NEW });
+    expect((await offerPost(h)).body).toContain("The display has not picked it up yet.");
+    vi.setSystemTime(NOW + MINUTE_MS);
+    await display.showPage("now");
     const post = await offerPost(h);
     expect(post.body).toMatch(
       new RegExp(`\\nChanged to ${NEW} on the display\\. \\S+ approved it\\.$`),
     );
     expect(post.phoneOffer).toMatchObject({ action: "undo" });
     expect(await decisions(h)).toEqual([["phone_offer_approved", "max", "caregiver"]]);
+  });
+
+  test("an offline display is said to show the old number until it proves the new one", async () => {
+    const { h, offerId } = await offered();
+    const display = await fetchingDisplay(h.t);
+    await display.showPage("now");
+    vi.setSystemTime(NOW + 20 * MINUTE_MS);
+    expect((await offerPost(h)).body).toContain(`The display shows ${OLD}.`);
+    await decide(h, offerId, true);
+    expect((await offerPost(h)).body).toContain(
+      `Changed to ${NEW}. The display is offline and may still show ${OLD}.`,
+    );
+    vi.setSystemTime(NOW + 21 * MINUTE_MS);
+    await display.showPage("now");
+    expect((await offerPost(h)).body).toContain(`Changed to ${NEW} on the display.`);
+    await as(h, "pat").mutation(api.profile.addEntry, {
+      householdId: h.householdId,
+      category: "other",
+      name: "The elevator is broken",
+      wall: { show: "always" },
+    });
+    vi.setSystemTime(NOW + 60 * MINUTE_MS);
+    expect((await offerPost(h)).body).toContain(`Changed to ${NEW} on the display.`);
   });
 
   test("a number that was not on the wall goes on it and is never pinned", async () => {

@@ -1,6 +1,8 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { householdDevices, loadHousehold } from "./access";
+import { householdDevices } from "./access";
+import { lastFetchOf } from "./displayFetches";
+import { drawableText } from "./frameText";
 import { SENIOR_SENTENCES } from "./mailTypes";
 import type { LeavingEvent } from "./leaving";
 import { householdOccurrences } from "./occurrences";
@@ -17,15 +19,16 @@ import {
   phoneOnEntryOf,
   placeNumbers,
   plainOrder,
-  wallPlaces,
 } from "./wall";
-import type { DayPlan, NumberChoice, Wall, WallCandidate, WallEntry, WallPlace } from "./wall";
+import type { DayPlan, NumberChoice, NumberEntry, Wall, WallCandidate, WallEntry } from "./wall";
 import { MIN_JUDGED_NOTES, noteKey } from "./wallQuestions";
 
 interface WallSources {
   today: string;
   entries: WallEntry[];
   notes: WallCandidate[];
+  numbers: NumberEntry[];
+  undrawable: string[];
   ranking: Doc<"wallRankings"> | null;
 }
 
@@ -112,6 +115,16 @@ function dayLabels({ occurrences, tasks }: TodayItems): string[] {
   return [...new Set(labels)].sort();
 }
 
+function drawnNote(note: WallCandidate): WallCandidate[] {
+  const [line, full] = [drawableText(note.line), drawableText(note.full)];
+  return line === null || full === null ? [] : [{ ...note, line, full }];
+}
+
+function drawnNumber(number: NumberEntry): NumberEntry[] {
+  const name = drawableText(number.name);
+  return name === null ? [] : [{ ...number, name }];
+}
+
 export function wallSources(
   rows: Doc<"lifeProfileEntries">[],
   seniorNotes: SeniorNoteView[],
@@ -119,8 +132,17 @@ export function wallSources(
   { timezone, today }: { timezone: string; today: string },
 ): WallSources {
   const entries = rows.map(wallEntry);
-  const notes = [...noteCandidates(entries, today), ...mailNotes(seniorNotes, timezone)];
-  return { today, entries, notes: plainOrder(notes), ranking };
+  const wanted = {
+    notes: [...noteCandidates(entries, today), ...mailNotes(seniorNotes, timezone)],
+    numbers: activeNumbers(entries, today),
+  };
+  const notes = plainOrder(wanted.notes.flatMap(drawnNote));
+  const numbers = wanted.numbers.flatMap(drawnNumber);
+  const drawn = new Set<string>([...notes, ...numbers].map(({ id }) => id));
+  const undrawable = [...wanted.notes, ...wanted.numbers]
+    .map(({ id }): string => id)
+    .filter((id) => !drawn.has(id));
+  return { today, entries, notes, numbers, undrawable, ranking };
 }
 
 async function loadTodayItems(
@@ -162,14 +184,10 @@ export async function loadJudgedWall(
   return { ...sources, labels };
 }
 
-type NumberSources = Pick<WallSources, "entries" | "ranking" | "today">;
+type NumberSources = Pick<WallSources, "numbers" | "ranking" | "today">;
 
-export function numberChoice({ entries, ranking, today }: NumberSources): NumberChoice {
-  return chooseNumbers(activeNumbers(entries, today), ranking, today);
-}
-
-function numbersFrom(sources: NumberSources): Pick<Wall, "numbers" | "moreNumbers"> {
-  return placeNumbers(activeNumbers(sources.entries, sources.today), numberChoice(sources));
+export function numberChoice({ numbers, ranking, today }: NumberSources): NumberChoice {
+  return chooseNumbers(numbers, ranking, today);
 }
 
 export function wallFrom(sources: WallSources, plan: DayPlan): Wall {
@@ -180,22 +198,8 @@ export function wallFrom(sources: WallSources, plan: DayPlan): Wall {
   const ordered = orderNotes(notes, (note) => scores.get(noteKey(note)) ?? null, entries, plan);
   return {
     notes: ordered.map(({ id, line, full }) => ({ id, line, full })),
-    ...numbersFrom(sources),
+    ...placeNumbers(sources.numbers, numberChoice(sources)),
   };
-}
-
-export async function loadNumberPlaces(
-  ctx: QueryCtx,
-  householdId: Id<"households">,
-  rows: Doc<"lifeProfileEntries">[],
-  now: number,
-): Promise<Map<string, WallPlace>> {
-  const [{ timezone }, ranking] = await Promise.all([
-    loadHousehold(ctx, householdId),
-    rankingOf(ctx, householdId),
-  ]);
-  const sources = { entries: rows.map(wallEntry), ranking, today: localDate(now, timezone) };
-  return wallPlaces({ notes: [], ...numbersFrom(sources) });
 }
 
 function canFetch(device: Doc<"devices">): boolean {
@@ -203,16 +207,28 @@ function canFetch(device: Doc<"devices">): boolean {
   return device.tokenHash !== undefined || neverHadAToken;
 }
 
+export interface PairedDisplay {
+  device: Doc<"devices">;
+  fetched: Doc<"displayFetches"> | null;
+}
+
+function isLikelier(a: PairedDisplay, b: PairedDisplay): boolean {
+  if ((a.fetched === null) !== (b.fetched === null)) return a.fetched !== null;
+  return (a.device.lastSeenAt ?? 0) > (b.device.lastSeenAt ?? 0);
+}
+
 export async function pairedDisplay(
   ctx: QueryCtx,
   householdId: Id<"households">,
-): Promise<Doc<"devices"> | null> {
+): Promise<PairedDisplay | null> {
   const devices = await householdDevices(ctx, householdId);
-  return devices
-    .filter((device) => device.kind === "home_display" && canFetch(device))
-    .reduce<Doc<"devices"> | null>(
-      (latest, device) =>
-        latest === null || (device.lastSeenAt ?? 0) > (latest.lastSeenAt ?? 0) ? device : latest,
-      null,
-    );
+  const displays = await Promise.all(
+    devices
+      .filter((device) => device.kind === "home_display" && canFetch(device))
+      .map(async (device) => ({ device, fetched: await lastFetchOf(ctx, device._id) })),
+  );
+  return displays.reduce<PairedDisplay | null>(
+    (best, display) => (best === null || isLikelier(display, best) ? display : best),
+    null,
+  );
 }

@@ -13,15 +13,16 @@ import {
   type DisplayStatusInput,
   type NowPage,
   type WallSetting,
+  type WallView,
 } from '../wallFormat';
 
 const MONDAY = '2026-11-09';
 const NOW = Date.parse('2026-11-09T15:00:00Z');
 const NEW_YORK = { timezone: 'America/New_York', localDate: MONDAY };
 
-function status(lastCheckedAt: number | null, overrides: Partial<DisplayStatusInput> = {}) {
+function status(lastCheckedAt: number, overrides: Partial<DisplayStatusInput> = {}) {
   return displayStatus({
-    display: { lastCheckedAt, offline: false, changePending: false },
+    display: { kind: 'up_to_date', lastCheckedAt },
     pictured: true,
     phoneOffline: false,
     day: NEW_YORK,
@@ -125,19 +126,36 @@ describe('displayRows', () => {
   });
 });
 
+describe('displayRows: items the display does not show', () => {
+  it.each<[WallView['places'][string], string | null, string]>([
+    [
+      'page_not_drawn',
+      null,
+      'it belongs on the Good to know page. The display cannot show this page yet.',
+    ],
+    ['no_room', null, 'it has no room for more notes'],
+    ['no_room', '555-0100', 'it has no room for more numbers'],
+    ['cannot_draw', null, 'the display cannot draw this'],
+  ])('%s with phone %s', (place, phone, words) => {
+    const entry = makeEntry('a', { phone, wall: { show: 'always' } });
+    const view = makeWallView({ places: { [entry.id]: place } });
+    expect(displayRows([entry], view)).toEqual([{ entry, place: `Not on the display: ${words}` }]);
+  });
+});
+
 describe('displayStatus', () => {
   const past = (lastCheckedAt: number) => ({
-    display: { lastCheckedAt, offline: true, changePending: true },
+    display: { kind: 'offline' as const, lastCheckedAt, hasLatest: false },
   });
-  const at = (iso: string): string => status(null, past(Date.parse(iso))).text;
+  const at = (iso: string): string => status(NOW, past(Date.parse(iso))).text;
 
-  it('is calm while the display checks, and offline wins over a pending change', () => {
+  it('is calm while the display checks, and serious once it is offline', () => {
     expect(status(NOW - 10 * 60_000)).toEqual({
       text: "This is the Now page. Ruth's display checked at 9:50 AM.",
       serious: false,
     });
-    expect(status(null, past(NOW - 10 * 60_000))).toEqual({
-      text: "Ruth's display is offline, so Ruth still sees the page from 9:50 AM. It will catch up when it reconnects.",
+    expect(status(NOW, past(NOW - 10 * 60_000))).toEqual({
+      text: "Ruth's display is offline, so Ruth may still see the page from 9:50 AM. It will catch up when it reconnects.",
       serious: true,
     });
   });
@@ -150,21 +168,26 @@ describe('displayStatus', () => {
   });
 
   it('blames this phone, not the display, when the phone is offline', () => {
-    expect(status(null, { ...past(NOW - 60 * 60_000), phoneOffline: true })).toEqual({
+    expect(status(NOW, { ...past(NOW - 60 * 60_000), phoneOffline: true })).toEqual({
       text: "This phone is offline, so this may be out of date. Ruth's display last checked at 9:00 AM.",
       serious: false,
     });
   });
 
   it('claims nothing about a display that never checked', () => {
-    expect(status(null).text).toBe(
+    const never = (lastCheckedAt: number | null): string =>
+      status(NOW, { display: { kind: 'never_fetched', lastCheckedAt } }).text;
+    expect(never(null)).toBe(
       "Ruth's display has not connected yet. Notes and numbers will show when it does.",
+    );
+    expect(never(NOW)).toBe(
+      "Ruth's display checked at 10:00 AM, but it has not shown any notes or phone numbers yet.",
     );
   });
 
   it('reads well without a name', () => {
-    expect(status(null, { ...past(NOW - 60 * 60_000), seniorName: null }).text).toBe(
-      'The display is offline, so it still shows the page from 9:00 AM. It will catch up when it reconnects.',
+    expect(status(NOW, { ...past(NOW - 60 * 60_000), seniorName: null }).text).toBe(
+      'The display is offline, so it may still show the page from 9:00 AM. It will catch up when it reconnects.',
     );
   });
 });

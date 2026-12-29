@@ -60,7 +60,7 @@ export interface NumberChoice {
   slots: (EntryId | null)[];
 }
 
-type NumberEntry = WallEntry & { phone: string };
+export type NumberEntry = WallEntry & { phone: string };
 
 export function cleanPhone(value: string | null | undefined): string | undefined {
   const phone = value?.trim() ?? "";
@@ -313,18 +313,6 @@ export function placeNumbers(
     numbers: [...inSlot(1), ...inSlot(2)],
     moreNumbers: numbers.filter((n) => !slots.includes(n.id)).map(numberView),
   };
-}
-
-export type WallPlace = "now_page" | "good_to_know_page" | "no_room";
-
-export function wallPlaces({ notes, numbers, moreNumbers }: Wall): Map<string, WallPlace> {
-  return new Map<string, WallPlace>([
-    ...notes.map(({ id }, i) => [id, i < NOW_NOTES ? "now_page" : "good_to_know_page"] as const),
-    ...numbers.map(({ id }) => [id, "now_page"] as const),
-    ...moreNumbers.map(
-      ({ id }, i) => [id, i < MORE_NUMBERS ? "good_to_know_page" : "no_room"] as const,
-    ),
-  ]);
 }
 
 export function isBareWall(wall: Wall): boolean {

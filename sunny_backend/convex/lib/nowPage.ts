@@ -1,5 +1,6 @@
-import type { DeviceState, NowTask } from "./deviceState";
+import type { DeviceState, ItemType, NowTask } from "./deviceState";
 import { nextUpTail } from "./deviceWording";
+import { cleanText } from "./frameText";
 import type { LeavingCard } from "./leaving";
 import type { TaskStep } from "./taskSteps";
 import { NOW_NOTES } from "./wall";
@@ -38,23 +39,64 @@ export function taskLead(state: DeviceState, task: NowTask): NowLead {
   return task.overdue ? "Still to do" : "Now";
 }
 
+const TYPE_WORDS: Record<ItemType, string> = {
+  medication: "Medication",
+  appointment: "Appointment",
+  routine: "Routine",
+  checklist: "Checklist",
+  reminder: "Reminder",
+  event: "Event",
+};
+
+export function drawnLabel(text: string, type: ItemType): string {
+  return cleanText(text) || TYPE_WORDS[type];
+}
+
+export function drawnStep(text: string, index: number): string {
+  return cleanText(text) || `Step ${index + 1}`;
+}
+
+export function drawnOrNull(text: string | null): string | null {
+  return cleanText(text ?? "") || null;
+}
+
+export function drawnLeaving(card: LeavingCard): LeavingCard {
+  return {
+    ...card,
+    label: drawnLabel(card.label, "event"),
+    driver: drawnOrNull(card.driver),
+    place: drawnOrNull(card.place),
+    directions: card.directions.map(drawnStep),
+  };
+}
+
 function cardOf(state: DeviceState): NowPageCard {
   const task = dueNowTask(state);
   if (task !== null) {
-    const { label, time, pillDescription, step } = task;
-    return { kind: "task", lead: taskLead(state, task), label, time, pillDescription, step };
+    const { label, type, time, pillDescription, step } = task;
+    return {
+      kind: "task",
+      lead: taskLead(state, task),
+      label: drawnLabel(label, type),
+      time,
+      pillDescription: drawnOrNull(pillDescription),
+      step: step === null ? null : { ...step, text: drawnStep(step.text, step.index) },
+    };
   }
-  if (state.leaving !== null) return { kind: "leaving", ...state.leaving };
+  if (state.leaving !== null) return { kind: "leaving", ...drawnLeaving(state.leaving) };
   return { kind: "clear", allDone: state.now.allDone };
 }
 
 export function nowPageOf(state: DeviceState): NowPage {
   const next = state.nextUpAfterDue;
   return {
-    header: state.header,
-    date: state.fullDate,
+    header: cleanText(state.header),
+    date: cleanText(state.fullDate),
     card: cardOf(state),
-    next: next === null ? null : `${next.title}${nextUpTail(next.day, next.clock)}`,
+    next:
+      next === null
+        ? null
+        : `${drawnLabel(next.title, next.type)}${nextUpTail(next.day, next.clock)}`,
     notes: state.wall.notes.slice(0, NOW_NOTES).map(({ line }) => line),
     numbers: state.wall.numbers,
   };

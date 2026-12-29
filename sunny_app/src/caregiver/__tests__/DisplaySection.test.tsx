@@ -72,7 +72,7 @@ const PLUMBER = makeEntry('plumber', {
 });
 const LIBRARY = makeEntry('library', { category: 'place', name: 'Library' });
 
-const CHECKED = { lastCheckedAt: NOW - MINUTE, offline: false, changePending: false };
+const CHECKED = { kind: 'up_to_date' as const, lastCheckedAt: NOW - MINUTE };
 
 const PAGE = makeNowPage({
   card: {
@@ -229,17 +229,17 @@ describe('the display section of the About tab', () => {
 
     it('says the display is offline in the serious colour', async () => {
       view = wallView({
-        display: { lastCheckedAt: NOW - 115 * MINUTE, offline: true, changePending: true },
+        display: { kind: 'offline', lastCheckedAt: NOW - 115 * MINUTE, hasLatest: false },
       });
       const r = await render();
       const line =
-        "Ruth's display is offline, so Ruth still sees the page from 8:05 AM. It will catch up when it reconnects.";
+        "Ruth's display is offline, so Ruth may still see the page from 8:05 AM. It will catch up when it reconnects.";
       const status = r.root.findAllByType(Text).find((t) => t.props.children === line)!;
       expect(StyleSheet.flatten(status.props.style).color).toBe('#DB1B06');
     });
 
     it('shows no picture and says no display is paired', async () => {
-      view = wallView({ display: null });
+      view = wallView({ display: { kind: 'none' } });
       const r = await render();
       expect(r.root.findAllByType(Image)).toHaveLength(0);
       expect(mockAction).not.toHaveBeenCalled();
@@ -250,7 +250,7 @@ describe('the display section of the About tab', () => {
     });
 
     it('says a change may not have arrived until the display checks again', async () => {
-      view = wallView({ display: { ...CHECKED, changePending: true } });
+      view = wallView({ display: { ...CHECKED, kind: 'change_pending' } });
       const r = await render();
       expect(textsIn(r.root)).toContain(
         "This is the Now page. Ruth's display may not have the latest change yet. It last checked at 9:59 AM.",

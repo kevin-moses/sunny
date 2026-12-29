@@ -545,18 +545,6 @@ describe("notes and phone numbers", () => {
     expect(ends[0]).not.toEqual(ends[1]);
   });
 
-  it("ignores a note with nothing drawable and names a number with no drawable name", () => {
-    const state = withWall({
-      notes: [fixtureNote("x", "\u{1F48A}"), ...USUAL_WALL.notes],
-      numbers: [inSlot(1, fixtureNumber("\u{1F48A}", "911"))],
-      moreNumbers: [],
-    });
-    expect(buildFrameModel(state, "now")).toMatchObject({
-      notes: ["The elevator is broken.", "A package comes today.", "The trash goes out tonight."],
-      numbers: [{ slot: 1, name: "Phone", phone: "911" }],
-    });
-  });
-
   it("gives Now a new ETag only for the notes and numbers it draws", () => {
     const tag = (wall: Wall): string =>
       frameEtag(buildFrameModel(withWall(wall), "now"), DEFAULT_SCREEN, "packed");

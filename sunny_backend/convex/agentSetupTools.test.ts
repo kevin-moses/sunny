@@ -11,6 +11,7 @@ import {
   createHousehold,
   insertRequest,
   makeBackend,
+  pairFetchingDisplay,
   runTool,
   type TestConvex,
 } from "./testing.helpers";
@@ -168,6 +169,7 @@ describe("add_knowledge", () => {
     expect(note).toMatchObject({
       wall: { show: "until", date: "2030-01-04" },
       display_today: "now_page",
+      display_status: "none",
     });
     const places = [];
     for (const name of ["Sarah", "Linda", "Pharmacy", "Super", "Neighbor"]) {
@@ -180,13 +182,7 @@ describe("add_knowledge", () => {
       });
       places.push(number.display_today);
     }
-    expect(places).toEqual([
-      "now_page",
-      "now_page",
-      "good_to_know_page",
-      "good_to_know_page",
-      "no_room",
-    ]);
+    expect(places).toEqual(["now_page", "now_page", "page_not_drawn", "page_not_drawn", "no_room"]);
     const later = await added(t, home, {
       kind: "profile",
       category: "other",
@@ -229,6 +225,36 @@ describe("add_knowledge", () => {
     expect(cleared).not.toHaveProperty("wall");
     expect(cleared).not.toHaveProperty("display_today");
     expect((await rows(t, "lifeProfileEntries"))[0]).not.toHaveProperty("wall");
+  });
+
+  test("says whether the display has a change, also for an item taken off it", async () => {
+    const { t, home } = await makeWorld();
+    const { showPage } = await pairFetchingDisplay({
+      t,
+      householdId: home,
+      pat: t.withIdentity({ subject: "pat" }),
+    });
+    const note = { kind: "profile", category: "other", name: "Trash", wall: { show: "always" } };
+    expect(await added(t, home, note)).toMatchObject({ display_status: "never_fetched" });
+    await showPage("now");
+    const stored = await added(t, home, { ...note, name: "The elevator is broken" });
+    expect(stored).toMatchObject({ display_today: "now_page", display_status: "change_pending" });
+    await showPage("now");
+    const statuses = async () => {
+      const { profile } = await ok(t, home, "get_knowledge", {});
+      return (profile as { display_status?: string }[]).map((entry) => entry.display_status);
+    };
+    expect(await statuses()).toEqual(["up_to_date", "up_to_date"]);
+    vi.setSystemTime(NOW + 20 * 60_000);
+    expect(await statuses()).toEqual(["offline_up_to_date", "offline_up_to_date"]);
+    const input = { kind: "profile", knowledge_id: stored.knowledge_id };
+    const hidden = await ok(t, home, "update_knowledge", { ...input, changes: { wall: null } });
+    expect(hidden.stored).toMatchObject({ display_status: "offline_change_pending" });
+    expect(hidden.stored).not.toHaveProperty("display_today");
+    await ok(t, home, "update_knowledge", { ...input, changes: { wall: { show: "always" } } });
+    const removed = await ok(t, home, "remove_knowledge", input);
+    expect(removed.removed).toMatchObject({ display_status: "offline_change_pending" });
+    expect(removed.removed).not.toHaveProperty("display_today");
   });
 
   test("a number can become a note in one change", async () => {

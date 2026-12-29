@@ -114,23 +114,44 @@ const SUBSTITUTIONS = new Map<string, string>([
   ["\u0167", "t"],
 ]);
 
-export function cleanText(text: string): string {
+const PRINTABLE_ASCII = /^[ -~]*$/;
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+interface Cleaned {
+  text: string;
+  isWhole: boolean;
+}
+
+function clean(text: string): Cleaned {
+  if (PRINTABLE_ASCII.test(text)) return { text: oneLine(text), isWhole: true };
   const { glyphs } = face("regular");
   const drawable = (ch: string): boolean => glyphs.has(ch.codePointAt(0)!);
   let out = "";
+  let isWhole = true;
   for (const ch of text.normalize("NFC")) {
     const written = SUBSTITUTIONS.get(ch);
     if (written !== undefined) out += written;
     else if (/\s/.test(ch)) out += " ";
     else if (drawable(ch)) out += ch;
     else {
-      out += Array.from(ch.normalize("NFKD"))
+      const parts = Array.from(ch.normalize("NFKD"))
         .map((part) => SUBSTITUTIONS.get(part) ?? part)
-        .filter((part) => !/\p{M}/u.test(part) && Array.from(part).every(drawable))
-        .join("");
+        .filter((part) => !/\p{M}/u.test(part));
+      const drawn = parts.filter((part) => Array.from(part).every(drawable));
+      if (drawn.length < parts.length && LETTER_OR_DIGIT.test(ch)) isWhole = false;
+      out += drawn.join("");
     }
   }
-  return oneLine(out);
+  return { text: oneLine(out), isWhole };
+}
+
+export function cleanText(text: string): string {
+  return clean(text).text;
+}
+
+export function drawableText(text: string): string | null {
+  const { text: drawn, isWhole } = clean(text);
+  return isWhole && LETTER_OR_DIGIT.test(drawn) ? drawn : null;
 }
 
 interface Walk {

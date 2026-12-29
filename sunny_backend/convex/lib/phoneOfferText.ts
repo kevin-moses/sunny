@@ -1,7 +1,17 @@
 import { UNKNOWN_AUTHOR } from "./agentHistory";
-import type { WallPlace } from "./wall";
+import { hasLatest } from "./displayFetches";
+import type { DisplayReport } from "./displayFetches";
+import type { WallPlace } from "./shownWall";
 
-export type OnDisplay = WallPlace | "another_day" | "off_wall" | "no_display";
+export type OfferPlace = WallPlace | "another_day" | "off_wall";
+
+interface Approved {
+  kind: "approved";
+  by: string | null;
+  stillThere: boolean;
+  pickedUp: boolean;
+  replacedOnWall: boolean;
+}
 
 export interface OfferFacts {
   name: string;
@@ -10,10 +20,11 @@ export interface OfferFacts {
   previousPhone: string | null;
   saysChanged: boolean;
   senderIsNew: boolean;
-  onDisplay: OnDisplay;
+  display: DisplayReport;
+  place: OfferPlace;
   state:
     | { kind: "pending" }
-    | { kind: "approved"; by: string | null; stillThere: boolean }
+    | Approved
     | { kind: "kept" | "undone"; by: string | null }
     | { kind: "superseded"; because: "newer_offer" | "entry_changed" };
 }
@@ -22,8 +33,21 @@ const CHECK_BY_CALLING = "Not sure? Call the number you have now and ask.";
 const CHECK_ON_PAPER = "Not sure? Check it against a letter or an appointment card first.";
 const NEW_SENDER = "This address was new to Sunny when the email came.";
 
-function isDrawn(place: OnDisplay): boolean {
-  return place === "now_page" || place === "good_to_know_page";
+function whyNotDrawn(place: OfferPlace): string | null {
+  switch (place) {
+    case "now_page":
+    case "good_to_know_page":
+      return null;
+    case "page_not_drawn":
+      return "The display cannot show the page it is on yet.";
+    case "no_room":
+      return "The display has no room for it today.";
+    case "cannot_draw":
+      return "The display cannot draw this contact's name.";
+    case "another_day":
+    case "off_wall":
+      return "The display does not show it today.";
+  }
 }
 
 function whatEmailSays({ name, isNewContact, phone, saysChanged }: OfferFacts): string {
@@ -33,46 +57,58 @@ function whatEmailSays({ name, isNewContact, phone, saysChanged }: OfferFacts): 
     : `An email gives a number for ${name}: ${phone}.`;
 }
 
-function numberNow({ name, isNewContact, previousPhone, onDisplay }: OfferFacts): string {
+function numberNow(facts: OfferFacts): string {
+  const { name, isNewContact, previousPhone, display, place } = facts;
   if (isNewContact) return "Sunny has no contact with that name.";
   if (previousPhone === null) return `Sunny has no number for ${name}.`;
-  if (isDrawn(onDisplay)) return `The display shows ${previousPhone}.`;
-  if (onDisplay === "no_display") return `The number Sunny has now is ${previousPhone}.`;
-  return `The number Sunny has now is ${previousPhone}, and the display does not show it today.`;
+  const has = `The number Sunny has now is ${previousPhone}.`;
+  if (!hasLatest(display)) return has;
+  const notDrawn = whyNotDrawn(place);
+  return notDrawn === null ? `The display shows ${previousPhone}.` : `${has} ${notDrawn}`;
 }
 
-function usingItLine(place: OnDisplay): string[] {
-  if (place === "off_wall") return ["Using it also puts it on the display."];
-  if (place === "no_display") return ["No display is connected. One connected later can show it."];
-  return [];
+function usingItLines({ display, place }: OfferFacts): string[] {
+  return [
+    ...(place === "off_wall" ? ["Using it also adds it to the numbers for the display."] : []),
+    ...(display.kind === "none"
+      ? ["No display is connected. One connected later can show it."]
+      : []),
+    ...(display.kind === "never_fetched"
+      ? ["The display that is connected has not shown any phone numbers yet."]
+      : []),
+  ];
 }
 
 function pendingText(facts: OfferFacts): string {
   return [
     `${whatEmailSays(facts)} ${numberNow(facts)}`,
-    ...usingItLine(facts.onDisplay),
+    ...usingItLines(facts),
     ...(facts.senderIsNew ? [NEW_SENDER] : []),
     facts.previousPhone === null ? CHECK_ON_PAPER : CHECK_BY_CALLING,
   ].join("\n");
 }
 
-function whereItShows(place: OnDisplay): string {
-  switch (place) {
-    case "now_page":
-      return " on the display.";
-    case "good_to_know_page":
-      return " on the display, on the Good to know page.";
-    case "no_room":
-      return ". The display has no room for it today.";
-    case "another_day":
-    case "off_wall":
-      return ". The display does not show it today.";
-    case "no_display":
-      return ". No display is connected.";
+function whereItShows(
+  { previousPhone, display, place }: OfferFacts,
+  { pickedUp, replacedOnWall }: Approved,
+): string {
+  if (display.kind === "none") return ". No display is connected.";
+  if (display.kind === "never_fetched") return ". The display has not shown any phone numbers yet.";
+  if (display.kind === "offline" && !pickedUp && replacedOnWall) {
+    return `. The display is offline and may still show ${previousPhone}.`;
   }
+  const notDrawn = whyNotDrawn(place);
+  if (notDrawn !== null) return `. ${notDrawn}`;
+  if (!pickedUp) {
+    return display.kind === "offline"
+      ? ". The display is offline and does not show it yet."
+      : ". The display has not picked it up yet.";
+  }
+  return place === "now_page" ? " on the display." : " on the display, on the Good to know page.";
 }
 
-function outcome({ phone, previousPhone, onDisplay, state }: OfferFacts): string | null {
+function outcome(facts: OfferFacts): string | null {
+  const { phone, previousPhone, state } = facts;
   switch (state.kind) {
     case "pending":
       return null;
@@ -80,7 +116,7 @@ function outcome({ phone, previousPhone, onDisplay, state }: OfferFacts): string
       const who = `${state.by ?? UNKNOWN_AUTHOR} approved it.`;
       const verb = previousPhone === null ? "Added" : "Changed to";
       return state.stillThere
-        ? `${verb} ${phone}${whereItShows(onDisplay)} ${who}`
+        ? `${verb} ${phone}${whereItShows(facts, state)} ${who}`
         : `${who} The number was changed again after that.`;
     }
     case "kept":

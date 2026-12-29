@@ -20,6 +20,7 @@ import {
   agentRequestStatus,
   confirmVia,
   deliveryChannel,
+  carouselPage,
   deviceKey,
   deviceKind,
   deviceScreen,
@@ -47,6 +48,8 @@ import {
   wallSetting,
 } from "./lib/validators";
 import { serviceHoldRow } from "./lib/serviceHolds";
+
+const shownPage = v.object({ provenAt: v.number(), version: v.optional(v.string()) });
 
 export default defineSchema({
   households: defineTable({
@@ -108,6 +111,7 @@ export default defineSchema({
     tokenRevokedAt: v.optional(v.number()),
     screen: v.optional(deviceScreen),
     keys: v.optional(v.array(deviceKey)),
+    pages: v.optional(v.array(carouselPage)),
     firmware: v.optional(v.string()),
   })
     .index("by_user", ["userId"])
@@ -116,8 +120,7 @@ export default defineSchema({
 
   displayFetches: defineTable({
     deviceId: v.id("devices"),
-    displayVersion: v.string(),
-    checkedAt: v.number(),
+    shown: v.object({ now: v.optional(shownPage), know: v.optional(shownPage) }),
   }).index("by_device", ["deviceId"]),
 
   pushTokens: defineTable({
