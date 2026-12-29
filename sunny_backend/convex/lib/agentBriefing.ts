@@ -185,6 +185,16 @@ async function caregiversText(ctx: QueryCtx, household: Doc<"households">): Prom
   return text || "(none)";
 }
 
+function leavingText({ leaveAt, driver, directions }: Doc<"events">): string {
+  return [
+    ...(leaveAt === undefined ? [] : [`leave_at ${leaveAt}`]),
+    ...(driver === undefined ? [] : [`driver ${JSON.stringify(driver)}`]),
+    ...(directions === undefined ? [] : [`directions ${JSON.stringify(directions)}`]),
+  ]
+    .map((part) => `, ${part}`)
+    .join("");
+}
+
 export async function buildBriefing(
   ctx: QueryCtx,
   householdId: Id<"households">,
@@ -194,7 +204,8 @@ export async function buildBriefing(
   const { household, weekday, week } = await householdWeek(ctx, householdId, now);
   const member = requestedBy === null ? null : await findMember(ctx, householdId, requestedBy);
   const events = week.map(
-    (o) => `- ${o.localDate} ${o.event.startTime} ${o.event.title} (event_id ${o.event._id})`,
+    ({ localDate: date, event }) =>
+      `- ${date} ${event.startTime} ${event.title}${leavingText(event)} (event_id ${event._id})`,
   );
   return [
     "Household briefing (from Sunny's records):",

@@ -11,7 +11,8 @@ import type { SetupToolName } from "./agentSetupTools";
 import { isAnytimeTask } from "./anytime";
 import { ALERT_MINUTES, alertsCaregivers } from "./escalation";
 import { appError, type AppErrorData } from "./errors";
-import type { OccurrenceJson } from "./occurrences";
+import { MAX_DIRECTION, MAX_DIRECTIONS, MAX_DRIVER } from "./eventLimits";
+import type { EventWithNext, OccurrenceJson } from "./occurrences";
 import { isAsNeededTask } from "./taskDraft";
 import { booleanField, changesOf, idField, stringField } from "./toolInput";
 import type { ToolContext, ToolHandler } from "./toolInput";
@@ -49,9 +50,23 @@ const EVENT_FIELDS = {
   place: { type: "string", description: "Optional place or address." },
   visitor_name: {
     type: "string",
-    description: "Optional person involved (visitor, driver, doctor).",
+    description: "Optional person involved (visitor, doctor). Who drives goes in driver.",
   },
   notes: { type: "string", description: "Optional notes for caregivers." },
+  leave_at: {
+    type: "string",
+    description:
+      "Optional local time to leave for the event, 24-hour HH:MM, before start_time on the same day. From an hour before it until the event starts, the wall display shows when to leave. Without it the display shows no driver or directions. A repeating event uses it on every date. Changing start_time removes it unless the same call sends a new one.",
+  },
+  driver: {
+    type: "string",
+    description: `Optional name of who drives the senior, ${MAX_DRIVER} characters at most, only the name: "Sarah" is shown as "Sarah is driving".`,
+  },
+  directions: {
+    type: "array",
+    items: { type: "string" },
+    description: `Optional steps to get there, in order, in the caregiver's words: ${MAX_DIRECTIONS} at most, each ${MAX_DIRECTION} characters at most, without numbers in front. With directions the display leaves out the start time and the address. Replaces the whole list on update.`,
+  },
   repeat_weekdays: {
     type: "array",
     items: { type: "string", enum: WEEKDAY_CODES },
@@ -221,7 +236,7 @@ export const AGENT_TOOLS: NonNullable<Anthropic.Beta.Agents.AgentCreateParams["t
     type: "custom",
     name: "update_event",
     description:
-      "Change an existing event. Send only the fields that change. To make a repeating event one-off, send repeat_weekdays as an empty list.",
+      "Change an existing event. Send only the fields that change. To make a repeating event one-off, send repeat_weekdays as an empty list. null clears an optional field (leave_at, driver, directions, place).",
     input_schema: {
       type: "object",
       properties: {
@@ -325,6 +340,15 @@ export function toEventChanges(fields: Record<string, unknown>): EventChanges {
       case "place":
       case "notes":
         out[key] = stringField(value, key, true);
+        break;
+      case "leave_at":
+        out.leaveAt = stringField(value, key, true);
+        break;
+      case "driver":
+        out.driver = stringField(value, key, true);
+        break;
+      case "directions":
+        out.directions = value === null ? null : stringListField(value, key);
         break;
       case "visitor_name":
         out.visitorName = stringField(value, key, true);
@@ -544,6 +568,9 @@ function occurrenceForModel(o: OccurrenceJson): Record<string, unknown> {
     place: o.place,
     visitor_name: o.visitorName,
     notes: o.notes,
+    leave_at: o.leaveAt,
+    driver: o.driver,
+    directions: o.directions,
     repeat_weekdays: weekdayCodes(o.repeatDays),
     repeat_until: o.repeatUntil,
     created_via: o.createdVia,
@@ -552,6 +579,21 @@ function occurrenceForModel(o: OccurrenceJson): Record<string, unknown> {
     starts_at: o.startsAt,
     ends_at: o.endsAt,
   };
+}
+
+function leaveCardNote(event: EventWithNext, removedLeaveAt: string | null): object {
+  if (removedLeaveAt !== null) {
+    return {
+      leave_note: `The start time changed, so the old leave time ${removedLeaveAt} was removed and the display will not show when to leave. Tell the caregiver and ask for the new leave time.`,
+    };
+  }
+  if (event.leaveAt === null && (event.driver !== null || event.directions !== null)) {
+    return {
+      leave_note:
+        "The display shows the driver and directions only when leave_at is set. Ask the caregiver when the senior should leave.",
+    };
+  }
+  return {};
 }
 
 type ToolName =
@@ -605,12 +647,22 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
     const to = stringField(input.to_date, "to_date");
     return (await listOccurrencesCore(ctx, householdId, from, to)).map(occurrenceForModel);
   },
-  add_event: async (ctx, { householdId, actor, now }, input) =>
-    await addEventCore(ctx, actor, householdId, toAddEventArgs(input), now),
+  add_event: async (ctx, { householdId, actor, now }, input) => {
+    const event = await addEventCore(ctx, actor, householdId, toAddEventArgs(input), now);
+    return { ...event, ...leaveCardNote(event, null) };
+  },
   update_event: async (ctx, { householdId, actor, now }, input) => {
     const eventId = idOf(ctx, "events", input);
     const changes = toEventChanges(changesOf(input));
-    return await updateEventCore(ctx, actor, householdId, eventId, changes, now);
+    const { removedLeaveAt, ...event } = await updateEventCore(
+      ctx,
+      actor,
+      householdId,
+      eventId,
+      changes,
+      now,
+    );
+    return { ...event, ...leaveCardNote(event, removedLeaveAt) };
   },
   cancel_event: async (ctx, { householdId, actor, now }, input) =>
     await cancelEventCore(ctx, actor, householdId, idOf(ctx, "events", input), now),
