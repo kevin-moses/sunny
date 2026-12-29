@@ -9,6 +9,7 @@ import type { CreateTaskArgs, TaskChanges } from "../tasks";
 import { SETUP_TOOL_HANDLERS, SETUP_TOOLS } from "./agentSetupTools";
 import type { SetupToolName } from "./agentSetupTools";
 import { isAnytimeTask } from "./anytime";
+import { requireCaregiverNumbers } from "./caregiverNumbers";
 import { ALERT_MINUTES, alertsCaregivers } from "./escalation";
 import { appError, type AppErrorData } from "./errors";
 import { MAX_DIRECTION, MAX_DIRECTIONS, MAX_DRIVER } from "./eventLimits";
@@ -582,6 +583,14 @@ function occurrenceForModel(o: OccurrenceJson): Record<string, unknown> {
   };
 }
 
+function leaveCardTexts({
+  place,
+  driver,
+  directions,
+}: Pick<EventChanges, "place" | "driver" | "directions">): string[] {
+  return [place, driver, ...(directions ?? [])].filter((text) => typeof text === "string");
+}
+
 function removedPlanNotes({ leaveAt, directions }: LeavePlan): string[] {
   return [
     ...(leaveAt === undefined
@@ -660,13 +669,22 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
     const to = stringField(input.to_date, "to_date");
     return (await listOccurrencesCore(ctx, householdId, from, to)).map(occurrenceForModel);
   },
-  add_event: async (ctx, { householdId, actor, now }, input) => {
-    const event = await addEventCore(ctx, actor, householdId, toAddEventArgs(input), now);
+  add_event: async (ctx, toolCtx, input) => {
+    const { householdId, actor, now } = toolCtx;
+    const args = toAddEventArgs(input);
+    await requireCaregiverNumbers(ctx, toolCtx, { texts: leaveCardTexts(args), alreadyShown: [] });
+    const event = await addEventCore(ctx, actor, householdId, args, now);
     return { ...event, ...leaveCardNote(event, {}) };
   },
-  update_event: async (ctx, { householdId, actor, now }, input) => {
+  update_event: async (ctx, toolCtx, input) => {
+    const { householdId, actor, now } = toolCtx;
     const eventId = idOf(ctx, "events", input);
     const changes = toEventChanges(changesOf(input));
+    const current = await ctx.db.get(eventId);
+    await requireCaregiverNumbers(ctx, toolCtx, {
+      texts: leaveCardTexts(changes),
+      alreadyShown: current?.householdId === householdId ? leaveCardTexts(current) : [],
+    });
     const { removedPlan, ...event } = await updateEventCore(
       ctx,
       actor,

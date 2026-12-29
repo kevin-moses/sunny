@@ -1,5 +1,6 @@
 const DIALLING = /[\p{Nd}\s\p{Cf}\p{Pd}\u2212.()/+_~*\u00b7\u2022]+/gu;
 const FOREIGN_START = /^(?:\+|0[01])/;
+export const MAX_NATIONAL_DIGITS = 11;
 const MAX_PREFIX_DIGITS = 5;
 const THROUGH_LAST_DIGIT = /^.*\p{Nd}/su;
 
@@ -91,20 +92,31 @@ export function numberRuns(text: string): NumberRun[] {
     });
 }
 
-function withoutCountryCode(digits: string): string {
-  return digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
-}
-
 export function digitsOf(text: string): string {
   return text.replace(/\P{Nd}/gu, "");
 }
 
-export function keyOf(digits: string, extension: string | null): string {
-  const base = withoutCountryCode(digits);
+function hasCountryCode(digits: string): boolean {
+  return digits.length === MAX_NATIONAL_DIGITS && digits.startsWith("1");
+}
+
+export function isNationalLength(digits: string): boolean {
+  return digits.length === MAX_NATIONAL_DIGITS - 1 || hasCountryCode(digits);
+}
+
+export function keyOf(number: string, extension: string | null): string {
+  const digits = digitsOf(number);
+  const national = hasCountryCode(digits);
+  const foreign = /^[\s(]*\+/.test(number) && !national;
+  const base = national ? digits.slice(1) : foreign ? `+${digits}` : digits;
   return extension === null ? base : `${base} ext ${extension}`;
+}
+
+export function runKey({ text, extension }: Pick<NumberRun, "text" | "extension">): string {
+  return keyOf(text, extension);
 }
 
 export function phoneKey(phone: string): string {
   const { base, digits } = STORED_EXTENSION.exec(phone)?.groups ?? {};
-  return keyOf(digitsOf(base ?? phone), digits ?? null);
+  return keyOf(base ?? phone, digits ?? null);
 }

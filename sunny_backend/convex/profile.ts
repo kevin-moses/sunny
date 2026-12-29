@@ -198,7 +198,7 @@ function entryKey(row: Pick<Doc<"lifeProfileEntries">, "category" | "name">): st
   return `${row.category}:${textKey(row.name)}`;
 }
 
-type EntryContent = Pick<
+export type EntryContent = Pick<
   Doc<"lifeProfileEntries">,
   "category" | "name" | "details" | "phone" | "wall" | "nowPin"
 >;
@@ -322,6 +322,18 @@ export const addEntry = mutation({
   },
 });
 
+export function entryAfter(entry: EntryContent, changes: EntryChanges, now: number): EntryContent {
+  return {
+    category: changes.category ?? entry.category,
+    name: changes.name === undefined ? entry.name : singleLine(changes.name, MAX_NAME, "Name"),
+    details:
+      changes.details === undefined
+        ? entry.details
+        : optionalLine(changes.details, MAX_DETAILS, "Details"),
+    ...onWallAfter(entry, changes, now),
+  };
+}
+
 export async function updateEntryCore(
   ctx: MutationCtx,
   actor: Actor,
@@ -331,15 +343,7 @@ export async function updateEntryCore(
 ): Promise<Doc<"lifeProfileEntries">> {
   const entry = await loadOwned(ctx, householdId, entryId, "Entry");
   const now = Date.now();
-  const next = {
-    category: changes.category ?? entry.category,
-    name: changes.name === undefined ? entry.name : singleLine(changes.name, MAX_NAME, "Name"),
-    details:
-      changes.details === undefined
-        ? entry.details
-        : optionalLine(changes.details, MAX_DETAILS, "Details"),
-    ...onWallAfter(entry, changes, now),
-  };
+  const next = entryAfter(entry, changes, now);
   const repinned = next.nowPin?.pinnedAt !== entry.nowPin?.pinnedAt;
   if (sameContent(entry, next) && !repinned) return entry;
   rejectDuplicate(

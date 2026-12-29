@@ -6,6 +6,7 @@ import {
   addFactCore,
   addTopicCore,
   correctFactCore,
+  entryAfter,
   entryView,
   listMemoryCore,
   listTopicsCore,
@@ -16,8 +17,9 @@ import {
   updateTopicCore,
   verifyFactCore,
 } from "../profile";
-import type { AddResult, EntryChanges } from "../profile";
+import type { AddResult, EntryChanges, EntryContent } from "../profile";
 import { householdCaregivers, loadHousehold } from "./access";
+import { requireCaregiverNumbers } from "./caregiverNumbers";
 import { isReachableMember } from "./delivery";
 import { loadWall } from "./deviceState";
 import { appError } from "./errors";
@@ -36,7 +38,7 @@ import {
 import type { ToolContext, ToolHandler } from "./toolInput";
 import { LIFE_CATEGORIES } from "./validators";
 import type { LifeCategory, NowPin, WallSetting } from "./validators";
-import { wallPlaces } from "./wall";
+import { cleanPhone, wallPlaces } from "./wall";
 import type { WallPlace } from "./wall";
 
 const KNOWLEDGE_KINDS = ["profile", "topic", "fact"] as const;
@@ -95,7 +97,7 @@ const KNOWLEDGE_FIELDS = {
   phone: {
     type: "string",
     description:
-      'profile only: the phone number exactly as the caregiver wrote it, e.g. "718-555-0142" or "718-555-0142 ext 12". Never guess or complete a number. null removes it on update.',
+      'profile only: the phone number exactly as the caregiver wrote it, e.g. "718-555-0142" or "718-555-0142 ext 12". Never guess or complete a number. A new number is refused unless a caregiver typed it in this chat in the last 24 hours or another profile item has it as its phone; the same holds for a phone number inside a note for the display. null removes it on update.',
   },
   wall: {
     type: "object",
@@ -291,6 +293,16 @@ async function displayPlaces(
   return wallPlaces(await loadWall(ctx, householdId, now));
 }
 
+function wallTexts({
+  name,
+  details,
+  phone,
+  wall,
+}: Pick<EntryContent, "name" | "details" | "phone" | "wall">): string[] {
+  if (wall === undefined) return [];
+  return phone === undefined && details !== undefined ? [name, details] : [name];
+}
+
 function topicForModel(topic: Doc<"sensitiveTopics">): Record<string, unknown> {
   return { kind: "topic", knowledge_id: topic._id, topic: topic.topic, guidance: topic.guidance };
 }
@@ -323,14 +335,20 @@ async function addKnowledge(
   rejectUnknownKeys(fields, ADD_KEYS[kind]);
   if (kind === "profile") {
     const details = fields.details ?? undefined;
-    const result = await addEntryCore(ctx, actor, householdId, {
+    const entry = {
       category: categoryField(fields.category),
       name: stringField(fields.name, "name"),
       details: optionalString(details, "details"),
       phone: optionalString(fields.phone ?? undefined, "phone"),
       wall: clearable(fields.wall, wallField) ?? undefined,
       nowPin: clearable(fields.now_pin, nowPinField) ?? undefined,
+    };
+    await requireCaregiverNumbers(ctx, toolCtx, {
+      phone: cleanPhone(entry.phone),
+      texts: wallTexts(entry),
+      alreadyShown: [],
     });
+    const result = await addEntryCore(ctx, actor, householdId, entry);
     const places = await displayPlaces(ctx, toolCtx, [result.row]);
     return { status: addStatus(result), stored: entryForModel(result.row, places) };
   }
@@ -366,6 +384,15 @@ async function updateKnowledge(
     mapped.wall = clearable(changes.wall, wallField);
     mapped.nowPin = clearable(changes.now_pin, nowPinField);
     const id = knowledgeId(ctx, "profile", input);
+    const current = await ctx.db.get(id);
+    if (current?.householdId === householdId) {
+      const next = entryAfter(current, mapped, toolCtx.now);
+      await requireCaregiverNumbers(ctx, toolCtx, {
+        phone: next.phone === current.phone ? undefined : next.phone,
+        texts: wallTexts(next),
+        alreadyShown: wallTexts(current),
+      });
+    }
     const entry = await updateEntryCore(ctx, actor, householdId, id, mapped);
     return entryForModel(entry, await displayPlaces(ctx, toolCtx, [entry]));
   }

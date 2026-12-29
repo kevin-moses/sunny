@@ -157,6 +157,7 @@ describe("add_knowledge", () => {
 
   test("a note and numbers go on the display, and the result says which page has them", async () => {
     const { t, home } = await makeWorld();
+    await insertRequest(t, home, { requestedBy: "pat", message: "It is 718-555-0142" });
     const note = await added(t, home, {
       kind: "profile",
       category: "other",
@@ -197,6 +198,7 @@ describe("add_knowledge", () => {
 
   test("a number is stored off the display until a change puts it there, pins it and clears it", async () => {
     const { t, home } = await makeWorld();
+    await insertRequest(t, home, { requestedBy: "pat", message: "It is 718-555-0142" });
     const stored = await added(t, home, {
       kind: "profile",
       category: "person",
@@ -231,6 +233,7 @@ describe("add_knowledge", () => {
 
   test("a number can become a note in one change", async () => {
     const { t, home } = await makeWorld();
+    await insertRequest(t, home, { requestedBy: "pat", message: "It is 718-555-0142" });
     const stored = await added(t, home, {
       kind: "profile",
       category: "other",
