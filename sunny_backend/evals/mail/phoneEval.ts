@@ -2,10 +2,15 @@ import { validate } from "convex-helpers/validators";
 import { v } from "convex/values";
 import type { Infer } from "convex/values";
 import type { Id } from "../../convex/_generated/dataModel";
-import type { AskJev, JevReply, PhoneJevState } from "../../convex/lib/jevClient";
+import type { AskJev, JevReply } from "../../convex/lib/jevClient";
 import { NO_USAGE } from "../../convex/lib/mailTypes";
 import type { ParsedEmail } from "../../convex/lib/mailTypes";
-import { judgePhones, phoneQuestions } from "../../convex/lib/phoneJudge";
+import {
+  SOMEONE_ELSE,
+  contactLabel,
+  judgePhones,
+  phoneQuestions,
+} from "../../convex/lib/phoneJudge";
 import type { PhoneContact } from "../../convex/lib/phoneJudge";
 import { ownWords, phoneCandidates } from "../../convex/lib/phoneNumbers";
 import { lifeCategory, mailSender } from "../../convex/lib/validators";
@@ -73,7 +78,7 @@ export function candidatesOf(c: PhoneCase): string[] {
   return phoneCandidates(ownWords(c.text));
 }
 
-export async function runPhoneCase(c: PhoneCase, ask: AskJev<PhoneJevState>): Promise<PhoneResult> {
+export async function runPhoneCase(c: PhoneCase, ask: AskJev): Promise<PhoneResult> {
   const phones = candidatesOf(c);
   if (phones.length === 0) return { rule: "no-candidates", offer: null };
   const { rule, offer } = await judgePhones(emailOf(c), phones, contactsOf(c), ask);
@@ -87,7 +92,7 @@ export async function runPhoneCase(c: PhoneCase, ask: AskJev<PhoneJevState>): Pr
   };
 }
 
-export function truthfulAsk(c: PhoneCase): AskJev<PhoneJevState> {
+export function truthfulAsk(c: PhoneCase): AskJev {
   const phones = candidatesOf(c);
   return async ({ model, questions }): Promise<JevReply> => {
     const expected = Object.keys(phoneQuestions(phones, contactsOf(c)));
@@ -96,7 +101,7 @@ export function truthfulAsk(c: PhoneCase): AskJev<PhoneJevState> {
       const truth = c.truth[phone];
       if (truth === undefined) throw new Error(`${c.id} does not say whose number ${phone} is`);
       const at = c.contacts.findIndex((contact) => contact.name === truth.who);
-      const choice = at === -1 ? "someone_else" : `contact_${at + 1}`;
+      const choice = at === -1 ? SOMEONE_ELSE : contactLabel(at);
       return [
         [`who_${i + 1}`, { choice, probability: 0.95 }],
         [`for_calls_${i + 1}`, truth.calls ? 0.95 : 0.05],

@@ -14,7 +14,7 @@ import { followOutsideChange } from "./movedEvent";
 import type { MailEffectRecord } from "./validators";
 import { refreshWall } from "./wallRefresh";
 
-const MAIL_AGENT: Actor = { kind: "agent" };
+export const MAIL_AGENT: Actor = { kind: "agent" };
 const SENIOR_NOTE_TITLE = "Sunny";
 
 const rateLimiter = new RateLimiter(components.rateLimiter, {

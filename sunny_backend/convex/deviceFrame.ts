@@ -17,7 +17,6 @@ import type { DeviceState } from "./lib/deviceState";
 import {
   DEFAULT_SCREEN,
   DRAWABLE_SCREEN,
-  FRAME_PAGES,
   buildFrameModel,
   drawFrame,
   frameEtag,
@@ -27,7 +26,7 @@ import type { FrameFormat } from "./lib/frame";
 import { encodePacked } from "./lib/framePacked";
 import { encodePng } from "./lib/framePng";
 import { NO_STORE, errorResponse } from "./lib/httpResponse";
-import { carouselPage } from "./lib/validators";
+import { CAROUSEL_PAGES, carouselPage } from "./lib/validators";
 import type { CarouselPage, DeviceScreen } from "./lib/validators";
 import { pairedDisplay } from "./lib/wallData";
 
@@ -112,8 +111,8 @@ function parseFrameQuery(url: URL): { page: CarouselPage; format: FrameFormat } 
   const formats = params.getAll("format");
   const page = pages[0] as CarouselPage;
   const format = formats[0] as FrameFormat;
-  if (pages.length !== 1 || !FRAME_PAGES.includes(page)) {
-    return `page must be one of ${FRAME_PAGES.join(", ")}`;
+  if (pages.length !== 1 || !CAROUSEL_PAGES.includes(page)) {
+    return `page must be one of ${CAROUSEL_PAGES.join(", ")}`;
   }
   if (formats.length !== 1 || !Object.hasOwn(FRAME_CONTENT_TYPES, format)) {
     return "format must be one of png, packed";

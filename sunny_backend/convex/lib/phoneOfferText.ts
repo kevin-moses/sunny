@@ -1,3 +1,4 @@
+import { UNKNOWN_AUTHOR } from "./agentHistory";
 import type { WallPlace } from "./wall";
 
 export type OnDisplay = WallPlace | "another_day" | "off_wall" | "no_display";
@@ -76,7 +77,7 @@ function outcome({ phone, previousPhone, onDisplay, state }: OfferFacts): string
     case "pending":
       return null;
     case "approved": {
-      const who = `${state.by ?? "A caregiver"} approved it.`;
+      const who = `${state.by ?? UNKNOWN_AUTHOR} approved it.`;
       const verb = previousPhone === null ? "Added" : "Changed to";
       return state.stillThere
         ? `${verb} ${phone}${whereItShows(onDisplay)} ${who}`
@@ -84,12 +85,12 @@ function outcome({ phone, previousPhone, onDisplay, state }: OfferFacts): string
     }
     case "kept":
       return previousPhone === null
-        ? `${state.by ?? "A caregiver"} chose not to use it.`
-        : `${state.by ?? "A caregiver"} kept ${previousPhone}.`;
+        ? `${state.by ?? UNKNOWN_AUTHOR} chose not to use it.`
+        : `${state.by ?? UNKNOWN_AUTHOR} kept ${previousPhone}.`;
     case "undone":
       return previousPhone === null
-        ? `${phone} was removed again. ${state.by ?? "A caregiver"} undid it.`
-        : `Changed back to ${previousPhone}. ${state.by ?? "A caregiver"} undid it.`;
+        ? `${phone} was removed again. ${state.by ?? UNKNOWN_AUTHOR} undid it.`
+        : `Changed back to ${previousPhone}. ${state.by ?? UNKNOWN_AUTHOR} undid it.`;
     case "superseded":
       return state.because === "newer_offer"
         ? "This no longer applies, because a newer email gives another number."

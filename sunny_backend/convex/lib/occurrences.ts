@@ -1,8 +1,19 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { loadHousehold } from "./access";
 import { appError } from "./errors";
-import { addDays, daysBetween, isoWeekday, localDate, minutes, zonedInstant } from "./time";
+import {
+  addDays,
+  daysBetween,
+  isoWeekday,
+  localDate,
+  minutes,
+  weekdayName,
+  zonedInstant,
+} from "./time";
 import type { ActorKind } from "./validators";
+
+export const WEEK_DAYS = 7;
 
 const NEXT_OCCURRENCE_HORIZON_DAYS = 400;
 
@@ -138,6 +149,29 @@ export async function householdOccurrences(
   to: string,
 ): Promise<Occurrence[]> {
   return expandOccurrences(await liveEvents(ctx, householdId), timezone, from, to);
+}
+
+interface HouseholdWeek {
+  household: Doc<"households">;
+  today: string;
+  weekday: string;
+  week: Occurrence[];
+}
+
+export async function householdWeek(
+  ctx: QueryCtx,
+  householdId: Id<"households">,
+  now: number,
+): Promise<HouseholdWeek> {
+  const household = await loadHousehold(ctx, householdId);
+  const today = localDate(now, household.timezone);
+  const week = expandOccurrences(
+    await liveEvents(ctx, householdId),
+    household.timezone,
+    today,
+    addDays(today, WEEK_DAYS),
+  );
+  return { household, today, weekday: weekdayName(today), week };
 }
 
 export function eventWithNext(event: Doc<"events">, timezone: string, now: number): EventWithNext {

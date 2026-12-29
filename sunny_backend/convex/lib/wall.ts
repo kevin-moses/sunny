@@ -1,28 +1,25 @@
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import { appError } from "./errors";
 import { isLocalDate } from "./time";
-import type { LifeCategory, NowPin, StoredNowPin, WallSetting } from "./validators";
+import type { LifeCategory, NowPin, PhoneOnEntry, WallSetting } from "./validators";
 
-export const NOW_NUMBERS = 2;
+const NOW_NUMBERS = 2;
 
 export const NOW_NOTES = 3;
 
 export const MORE_NUMBERS = 2;
 
-const MAX_PHONE_LENGTH = 32;
+export const MAX_PHONE_LENGTH = 32;
 const PHONE_DIGITS = { min: 3, max: 15 };
 const PHONE_SHAPE = /^[\d +\-().]+(?:(?:ext\.?|x) *\d+)?$/i;
 
 type EntryId = Id<"lifeProfileEntries">;
 
-export interface WallEntry {
+export interface WallEntry extends PhoneOnEntry {
   id: EntryId;
   category: LifeCategory;
   name: string;
   details: string | null;
-  phone: string | null;
-  wall: WallSetting | null;
-  nowPin: StoredNowPin | null;
   createdAt: number;
 }
 
@@ -88,6 +85,16 @@ export function cleanPhone(value: string | null | undefined): string | undefined
   return phone;
 }
 
+export function phoneOnEntryOf(
+  entry: Pick<Doc<"lifeProfileEntries">, "phone" | "wall" | "nowPin">,
+): PhoneOnEntry {
+  return {
+    phone: entry.phone ?? null,
+    wall: entry.wall ?? null,
+    nowPin: entry.nowPin ?? null,
+  };
+}
+
 function requireDate(date: string, label: string): void {
   if (!isLocalDate(date)) throw appError("invalid", `${label} must be a real date, YYYY-MM-DD`);
 }
@@ -117,7 +124,7 @@ export function isShownOn(wall: WallSetting | null, today: string): boolean {
   }
 }
 
-function isPinnedOn(pin: StoredNowPin | null, today: string): boolean {
+function isPinnedOn(pin: PhoneOnEntry["nowPin"], today: string): boolean {
   return pin !== null && pin.from <= today && (pin.to === null || today <= pin.to);
 }
 

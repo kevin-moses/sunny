@@ -5,9 +5,9 @@ import { action, internalAction, internalMutation, query } from "./_generated/se
 import type { ActionCtx } from "./_generated/server";
 import { loadHousehold, requireCaregiverReader } from "./lib/access";
 import { askJev } from "./lib/jevClient";
+import { jevFailure } from "./lib/jevFailure";
 import { leavingCard, loadLeavingEvent } from "./lib/leaving";
 import type { LeavingCard } from "./lib/leaving";
-import { mailFailure } from "./lib/mailFailure";
 import { PROBE_EVERY_MS, enterGate } from "./lib/serviceHolds";
 import { minutes } from "./lib/time";
 import type { CarouselPage } from "./lib/validators";
@@ -133,7 +133,7 @@ async function settleFailure(
   since: number,
   e: unknown,
 ): Promise<JudgeOutcome> {
-  const cause = mailFailure(e);
+  const cause = jevFailure(e) ?? "retry";
   if (cause === "jev_hold") {
     await openHold(ctx, "jev", String(e), since);
     return await waitForJev(ctx, job);

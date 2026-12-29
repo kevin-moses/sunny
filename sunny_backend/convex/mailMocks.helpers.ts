@@ -7,6 +7,7 @@ import { JEV_MODEL } from "./lib/jevClient";
 import type { Flag } from "./lib/jevQuestions";
 import type { AppointmentKind } from "./lib/mailTypes";
 import { isJsonObject } from "./lib/http";
+import { SOMEONE_ELSE } from "./lib/phoneJudge";
 import { MONTH_NAMES, weekdayName } from "./lib/time";
 import { createFamilyHousehold } from "./testing.helpers";
 import type { TestConvex } from "./testing.helpers";
@@ -86,7 +87,7 @@ export interface JevSays {
   phones?: Record<string, PhoneSays>;
 }
 
-export interface PhoneSays {
+interface PhoneSays {
   who: string;
   notForCalls?: boolean;
   changed?: boolean;
@@ -129,7 +130,7 @@ function phoneAnswer(says: JevSays, name: string, q: WireQuestion): unknown {
       Object.entries(q.criteria ?? {}).find(
         ([, describes]) => said !== undefined && String(describes).startsWith(said.who),
       ) ?? [];
-    const choice = label ?? "someone_else";
+    const choice = label ?? SOMEONE_ELSE;
     return { type: "choice", choice, confidence: 0.9, probabilities: { [choice]: 0.95 } };
   }
   const yes = name.startsWith("changed_") ? said?.changed : said && !said.notForCalls;

@@ -26,7 +26,7 @@ import { cleanOptional, oneLine, requireMaxLength, requireNonBlank, textKey } fr
 import { localDate, localTime } from "./lib/time";
 import { lifeCategory, nowPin, wallSetting } from "./lib/validators";
 import type { LifeCategory, NowPin, StoredNowPin, WallSetting } from "./lib/validators";
-import { cleanPhone, requireNowPin, requireWallSetting } from "./lib/wall";
+import { cleanPhone, phoneOnEntryOf, requireNowPin, requireWallSetting } from "./lib/wall";
 import { refreshWall } from "./lib/wallRefresh";
 
 export const MAX_NAME = 120;
@@ -214,8 +214,7 @@ function entryContent(entry: EntryContent): Omit<EntryView, "id"> {
     category: entry.category,
     name: entry.name,
     details: entry.details ?? null,
-    phone: entry.phone ?? null,
-    wall: entry.wall ?? null,
+    ...phoneOnEntryOf(entry),
     nowPin: pinView(entry.nowPin),
   };
 }

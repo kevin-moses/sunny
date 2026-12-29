@@ -6,7 +6,7 @@ import { dateLabel, weekdayName } from "./time";
 import type { WallSetting } from "./validators";
 import type { WallCandidate } from "./wall";
 
-export const MAX_JUDGED_NOTES = 30;
+const MAX_JUDGED_NOTES = 30;
 
 const MIN_JUDGED_NOTES = 2;
 

@@ -1,6 +1,5 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { householdWeek } from "../calendar";
 import { ANYTIME, compareDayOrder, isAnytimeInstance } from "./anytime";
 import { isDoneState } from "./confirmRule";
 import { canonicalJson, fnv1a64 } from "./contentHash";
@@ -11,7 +10,7 @@ import { escalationSteps, isOpenState, isSnoozed, upcomingPromptTimes } from "./
 import type { EscalationStep, PromptTiming } from "./escalation";
 import { leavingCard, leavingEvent } from "./leaving";
 import type { LeavingCard, LeavingEvent } from "./leaving";
-import { occurrenceJson } from "./occurrences";
+import { householdWeek, occurrenceJson } from "./occurrences";
 import type { OccurrenceJson } from "./occurrences";
 import {
   DAY_MS,

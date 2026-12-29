@@ -1,6 +1,6 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { loadHousehold } from "./access";
+import { householdDevices, loadHousehold } from "./access";
 import { SENIOR_SENTENCES } from "./mailTypes";
 import { loadLeavingEvent } from "./leaving";
 import { householdOccurrences } from "./occurrences";
@@ -12,6 +12,7 @@ import {
   chooseNumbers,
   noteCandidates,
   orderNotes,
+  phoneOnEntryOf,
   placeNumbers,
   plainOrder,
 } from "./wall";
@@ -33,15 +34,13 @@ const WALL_NEWS: ReadonlySet<string> = new Set([
   SENIOR_SENTENCES.package_coming,
 ]);
 
-export function wallEntry(row: Doc<"lifeProfileEntries">): WallEntry {
+function wallEntry(row: Doc<"lifeProfileEntries">): WallEntry {
   return {
     id: row._id,
     category: row.category,
     name: row.name,
     details: row.details ?? null,
-    phone: row.phone ?? null,
-    wall: row.wall ?? null,
-    nowPin: row.nowPin ?? null,
+    ...phoneOnEntryOf(row),
     createdAt: row._creationTime,
   };
 }
@@ -175,10 +174,7 @@ export async function pairedDisplay(
   ctx: QueryCtx,
   householdId: Id<"households">,
 ): Promise<Doc<"devices"> | null> {
-  const devices = await ctx.db
-    .query("devices")
-    .withIndex("by_household", (q) => q.eq("householdId", householdId))
-    .collect();
+  const devices = await householdDevices(ctx, householdId);
   return devices
     .filter((device) => device.kind === "home_display" && canFetch(device))
     .reduce<Doc<"devices"> | null>(

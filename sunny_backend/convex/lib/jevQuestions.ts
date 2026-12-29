@@ -294,6 +294,13 @@ function bodyOf(text: string): Record<string, string> {
   return cutNote === null ? { body } : { body, body_cut: cutNote };
 }
 
+export function emailHeader({
+  sender,
+  subject,
+}: Pick<ParsedEmail, "sender" | "subject">): Record<string, string> {
+  return { sender_name: sender.name, sender_address: sender.address, subject };
+}
+
 export function judgeState(email: ParsedEmail): MailJevState {
   const invitation =
     email.ics === null
@@ -304,9 +311,7 @@ export function judgeState(email: ParsedEmail): MailJevState {
         };
   return {
     email: {
-      sender_name: email.sender.name,
-      sender_address: email.sender.address,
-      subject: email.subject,
+      ...emailHeader(email),
       ...bodyOf(email.text),
       ...invitation,
     },

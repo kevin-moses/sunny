@@ -5,7 +5,6 @@ import { frameDoneTarget } from "./deviceState";
 import {
   DEFAULT_SCREEN,
   DRAWABLE_SCREEN,
-  FRAME_PAGES,
   FRAME_RENDERER_VERSION,
   buildFrameModel,
   drawFrame,
@@ -35,6 +34,7 @@ import { decodePacked, readPackedHeader } from "./framePackedDecoder.helpers";
 import { encodePng } from "./framePng";
 import { Path } from "./frameRaster";
 import { breakLines, cleanText, clipAtWord, fitText, measure } from "./frameText";
+import { CAROUSEL_PAGES } from "./validators";
 import { isBareWall } from "./wall";
 import type { Wall } from "./wall";
 
@@ -144,7 +144,7 @@ describe("goldens", () => {
   const preview = process.env.FRAME_PREVIEW_DIR;
   for (const { name, state } of FRAME_CASES) {
     for (const screen of FRAME_SCREENS) {
-      for (const page of FRAME_PAGES) {
+      for (const page of CAROUSEL_PAGES) {
         if (page === "know" && isBareWall(state.wall)) continue;
         const file = goldenName(name, page, screen);
         it(`${file} matches its golden`, () => {
@@ -260,7 +260,7 @@ describe("the wall display's rules", () => {
       nextUp: early.nextUpAfterDue,
       rows: early.rows.map((r) => ({ ...r, mark: "none" })),
     };
-    for (const page of FRAME_PAGES) {
+    for (const page of CAROUSEL_PAGES) {
       expectSameFrame(
         renderFrame(early, DEFAULT_SCREEN, page),
         renderFrame(plain, DEFAULT_SCREEN, page),
@@ -735,7 +735,7 @@ describe("packed format", () => {
   it("round-trips every golden case through the decoder", () => {
     for (const { state } of FRAME_CASES) {
       for (const screen of FRAME_SCREENS) {
-        for (const page of FRAME_PAGES) {
+        for (const page of CAROUSEL_PAGES) {
           const frame = renderFrame(state, screen, page);
           expectSameFrame(decodePacked(encodePacked(frame)), frame);
         }
@@ -987,7 +987,7 @@ describe("screens", () => {
     ];
     for (const screen of screens) {
       for (const { state } of FRAME_CASES) {
-        for (const page of FRAME_PAGES) {
+        for (const page of CAROUSEL_PAGES) {
           const frame = renderFrame(state, screen, page);
           expect(frame.levels.length).toBe(screen.width * screen.height);
           expect(Math.max(...frame.levels.subarray(0, 1000))).toBe(screen.greys - 1);

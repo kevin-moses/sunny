@@ -11,12 +11,12 @@ import {
   canUndo,
   entryNamed,
   isNoteOnWall,
-  phoneOnEntryOf,
   setOfferState,
   targetIsUnchanged,
 } from "./lib/phoneOffers";
 import { entriesInOrder } from "./lib/profileReads";
 import type { PhoneOfferState } from "./lib/validators";
+import { phoneOnEntryOf } from "./lib/wall";
 import { addEntryCore, removeEntryCore, updateEntryCore } from "./profile";
 
 const MAX_CONTACTS = 40;
@@ -25,7 +25,7 @@ const NO_LONGER_APPLIES =
   "This number can no longer be used from here, because the contact was changed after the email came. Nothing was changed.";
 const NOTHING_TO_UNDO = "The contact was changed after this, so it cannot be undone here.";
 
-export interface OfferAnswer {
+interface OfferAnswer {
   state: PhoneOfferState["kind"];
   refused: string | null;
 }

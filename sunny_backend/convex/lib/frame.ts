@@ -6,9 +6,8 @@ import type { FrameIcon } from "./frameIcons";
 import { drawIcon } from "./frameIcons";
 import { Canvas } from "./frameRaster";
 import type { Frame, Paint, Screen } from "./frameRaster";
-import { breakLines, cleanText, clipAtWord, drawLine, fitText, measure } from "./frameText";
+import { breakLines, cleanText, clipAtWord, drawLine, fitText, measure, scaled } from "./frameText";
 import type { FaceName, Lines, TextStyle } from "./frameText";
-import { CAROUSEL_PAGES } from "./validators";
 import type { CarouselPage } from "./validators";
 import { MORE_NUMBERS, NOW_NOTES } from "./wall";
 import type { NowNumber, WallNumber } from "./wall";
@@ -16,8 +15,6 @@ import type { NowNumber, WallNumber } from "./wall";
 export type { Frame, Screen } from "./frameRaster";
 
 export const FRAME_RENDERER_VERSION = 5;
-
-export const FRAME_PAGES: readonly CarouselPage[] = CAROUSEL_PAGES;
 
 export const DEFAULT_SCREEN: Screen = { width: 960, height: 680, greys: 4 };
 
@@ -87,7 +84,7 @@ export type NowView =
     }
   | LeavingView;
 
-export interface LeavingView {
+interface LeavingView {
   kind: "leaving";
   tab: string;
   title: string;
@@ -108,13 +105,13 @@ export interface FrameRow {
   mark: TodayRow["mark"] | "later";
 }
 
-export interface FrameNumber {
+interface FrameNumber {
   slot: 1 | 2;
   name: string;
   phone: string;
 }
 
-export interface FrameNote {
+interface FrameNote {
   line: string;
   full: string;
 }
@@ -388,7 +385,7 @@ function fitTitle(
   const floor = Math.min(1, MIN_TEXT_PX / style.size);
   for (let step = 0; ; step += 1) {
     const scale = Math.max(floor, minScale - step * 0.05);
-    const sized = { ...style, size: style.size * scale, lineHeight: style.lineHeight * scale };
+    const sized = scaled(style, scale);
     const lines = Math.max(1, Math.min(maxLines, Math.floor(maxHeight / sized.lineHeight)));
     const broken = breakLines(text, sized, maxWidth, lines);
     const fits = broken.lines.length * sized.lineHeight <= maxHeight;
@@ -494,10 +491,6 @@ interface LeavingBlock extends Lines {
   style: TextStyle;
   gap: number;
   mustFit: boolean;
-}
-
-function scaled(style: TextStyle, scale: number): TextStyle {
-  return { ...style, size: style.size * scale, lineHeight: style.lineHeight * scale };
 }
 
 function visitTitle(

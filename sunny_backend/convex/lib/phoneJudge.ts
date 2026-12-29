@@ -1,9 +1,10 @@
 import type { ChoiceQuestion, NoulQuestion } from "@typesafe-ai/sdk";
 import { firstMatch } from "./firstMatch";
 import { JEV_MODEL } from "./jevClient";
-import type { AskJev, PhoneJevState } from "./jevClient";
-import { level, oneOf, sure } from "./jevConfidence";
+import type { AskJev, MailJevState } from "./jevClient";
+import { level, oneOf, pickOf, probabilityOf, sure } from "./jevConfidence";
 import type { Level } from "./jevConfidence";
+import { emailHeader } from "./jevQuestions";
 import { SAFETY_FLAGS } from "./mailJudge";
 import type { AppointmentKind, JevAnswers, ParsedEmail, Triaged } from "./mailTypes";
 import { dialledDigits, ownWords, phoneCandidates } from "./phoneNumbers";
@@ -29,9 +30,9 @@ interface PhoneRow {
   decide: (usable: PhoneReading[]) => PhoneOutcome | null;
 }
 
-const SOMEONE_ELSE = "someone_else";
+export const SOMEONE_ELSE = "someone_else";
 
-export const OFFICE_NAMES: Record<AppointmentKind, string | null> = {
+const OFFICE_NAMES: Record<AppointmentKind, string | null> = {
   doctor_visit: "Doctor's office",
   dentist: "Dentist",
   eye_doctor: "Eye doctor",
@@ -95,7 +96,7 @@ function describeContact({ target, category }: PhoneContact): string {
     : `${target.name}, ${CONTACT_KINDS[category]}`;
 }
 
-function contactLabel(at: number): string {
+export function contactLabel(at: number): string {
   return `contact_${at + 1}`;
 }
 
@@ -139,33 +140,20 @@ export function phoneQuestions(
   );
 }
 
-export function phoneState(email: ParsedEmail): PhoneJevState {
+export function phoneState(email: ParsedEmail): MailJevState {
   return {
-    email: {
-      sender_name: email.sender.name,
-      sender_address: email.sender.address,
-      subject: email.subject,
-      body: ownWords(email.text),
-    },
+    email: { ...emailHeader(email), body: ownWords(email.text) },
   };
 }
 
-function probabilityOf(answers: JevAnswers, name: string): number {
-  const answer = answers[name];
-  if (typeof answer !== "number") throw new Error(`Jev gave no probability for ${name}`);
-  return answer;
-}
-
-export function readPhoneAnswers(
+function readPhoneAnswers(
   answers: JevAnswers,
   phones: string[],
   contacts: PhoneContact[],
 ): PhoneReading[] {
   const labels = contacts.map((_, i) => contactLabel(i));
   return phones.map((phone, i) => {
-    const pick = answers[`who_${i + 1}`];
-    if (typeof pick !== "object") throw new Error(`Jev made no choice for who_${i + 1}`);
-    const label = oneOf(labels, sure(pick));
+    const label = oneOf(labels, sure(pickOf(answers, `who_${i + 1}`)));
     return {
       phone,
       contact: label === null ? null : (contacts[labels.indexOf(label)] ?? null),
@@ -193,7 +181,7 @@ function isCurrentNumber({ phone, contact }: PhoneReading): boolean {
   );
 }
 
-export const PHONE_TABLE: PhoneRow[] = [
+const PHONE_TABLE: PhoneRow[] = [
   { id: "no-number-to-call", decide: (usable) => (usable.length === 0 ? "none" : null) },
   {
     id: "several-contacts",
@@ -229,7 +217,7 @@ export async function judgePhones(
   email: ParsedEmail,
   phones: string[],
   contacts: PhoneContact[],
-  ask: AskJev<PhoneJevState>,
+  ask: AskJev,
 ): Promise<PhoneFinding> {
   const reply = await ask({
     model: JEV_MODEL,

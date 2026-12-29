@@ -7,44 +7,39 @@ import { actorUserId, loadHousehold, requireEditor, requireReader } from "./lib/
 import type { Actor } from "./lib/access";
 import { audit } from "./lib/audit";
 import { queueEventSync } from "./lib/calendarSync";
+import { dayPlanChanged } from "./lib/dayPlanChanged";
 import { appError } from "./lib/errors";
 import { MAX_DRIVER, MAX_EVENT_MINUTES, MAX_EVENT_PLACE, MAX_EVENT_TITLE } from "./lib/eventLimits";
 import { cleanDirections, requireLeaveAt } from "./lib/leaving";
 import {
+  WEEK_DAYS,
   assertEventNotPast,
   eventJson,
   eventWithNext,
-  expandOccurrences,
   householdOccurrences,
-  liveEvents,
+  householdWeek,
   occurrenceJson,
 } from "./lib/occurrences";
-import type { EventJson, EventWithNext, Occurrence, OccurrenceJson } from "./lib/occurrences";
+import type { EventJson, EventWithNext, OccurrenceJson } from "./lib/occurrences";
 import {
-  addDays,
   dateLabel,
   daysBetween,
   isLocalDate,
   isLocalTime,
-  localDate,
   localDateTime,
   localTime,
   minutes,
   partOfDay,
-  weekdayName,
 } from "./lib/time";
 import { cleanOptional, normalizeWeekdays, oneLine, requireNonBlank } from "./lib/text";
 import { todayInstances } from "./lib/today";
 import { upcomingTasks } from "./lib/upcomingTasks";
-import { wallDayPlanChanged } from "./lib/wallRefresh";
-import { requestWidgetRefresh } from "./lib/widgetRefresh";
 
 const MAX_LABEL = 80;
 const MAX_VISITOR = 120;
 const MAX_NOTES = 2000;
 const REPEAT_DAYS_MESSAGE = "Repeat days must be weekdays 1 (Monday) to 7 (Sunday)";
 const MAX_LIST_RANGE_DAYS = 92;
-const WEEK_DAYS = 7;
 const DEFAULT_DURATION_MINUTES = 30;
 
 const EVENT_FIELD_KEYS = [
@@ -226,12 +221,11 @@ export async function addEventCore(
   const event = (await ctx.db.get(id))!;
   await auditEvent(ctx, actor, "insert", event);
   await queueEventSync(ctx, id);
-  await requestWidgetRefresh(ctx, actor, householdId);
-  await wallDayPlanChanged(ctx, householdId);
+  await dayPlanChanged(ctx, actor, householdId);
   return eventWithNext(event, household.timezone, now);
 }
 
-export interface UpdatedEvent extends EventWithNext {
+interface UpdatedEvent extends EventWithNext {
   removedLeaveAt: string | null;
 }
 
@@ -277,8 +271,7 @@ export async function updateEventCore(
   await auditEvent(ctx, actor, "update", event, removedLeaveAt);
   if (EVENT_FIELD_KEYS.some((k) => JSON.stringify(current[k]) !== JSON.stringify(event[k]))) {
     await queueEventSync(ctx, eventId);
-    await requestWidgetRefresh(ctx, actor, householdId);
-    await wallDayPlanChanged(ctx, householdId);
+    await dayPlanChanged(ctx, actor, householdId);
   }
   return { ...eventWithNext(event, household.timezone, now), removedLeaveAt };
 }
@@ -295,8 +288,7 @@ export async function cancelEventCore(
   const event = (await ctx.db.get(eventId))!;
   await auditEvent(ctx, actor, "cancel", event);
   await queueEventSync(ctx, eventId);
-  await requestWidgetRefresh(ctx, actor, householdId);
-  await wallDayPlanChanged(ctx, householdId);
+  await dayPlanChanged(ctx, actor, householdId);
   return eventJson(event);
 }
 
@@ -313,29 +305,6 @@ export async function listOccurrencesCore(
   const household = await loadHousehold(ctx, householdId);
   const occurrences = await householdOccurrences(ctx, householdId, household.timezone, from, to);
   return occurrences.map(occurrenceJson);
-}
-
-export interface HouseholdWeek {
-  household: Doc<"households">;
-  today: string;
-  weekday: string;
-  week: Occurrence[];
-}
-
-export async function householdWeek(
-  ctx: QueryCtx,
-  householdId: Id<"households">,
-  now: number,
-): Promise<HouseholdWeek> {
-  const household = await loadHousehold(ctx, householdId);
-  const today = localDate(now, household.timezone);
-  const week = expandOccurrences(
-    await liveEvents(ctx, householdId),
-    household.timezone,
-    today,
-    addDays(today, WEEK_DAYS),
-  );
-  return { household, today, weekday: weekdayName(today), week };
 }
 
 export const addEvent = mutation({

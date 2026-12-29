@@ -1,12 +1,12 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { householdWeek } from "../calendar";
 import { listTasksCore } from "../tasks";
 import { isAsNeededTask } from "./taskDraft";
 import { findMember, householdCaregivers } from "./access";
 import { isAnytimeTask } from "./anytime";
 import { domainOf } from "./mailParse";
 import { appointmentTitle } from "./mailTypes";
+import { householdWeek } from "./occurrences";
 import { joinLines } from "./text";
 import { DAY_MS, addDays, localDate, localDateTime, localTime, weekdayCodes } from "./time";
 import { targetIsUnchanged } from "./phoneOffers";

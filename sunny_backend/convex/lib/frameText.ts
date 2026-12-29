@@ -28,6 +28,10 @@ export interface TextStyle {
   lineHeight: number;
 }
 
+export function scaled(style: TextStyle, scale: number): TextStyle {
+  return { ...style, size: style.size * scale, lineHeight: style.lineHeight * scale };
+}
+
 const faces = new Map<FaceName, Face>();
 
 function face(name: FaceName): Face {
@@ -254,7 +258,7 @@ export function fitText(
 ): { style: TextStyle } & Lines {
   for (let step = 0; ; step += 1) {
     const scale = Math.max(minScale, 1 - step * 0.05);
-    const sized = { ...style, size: style.size * scale, lineHeight: style.lineHeight * scale };
+    const sized = scaled(style, scale);
     const broken = breakLines(text, sized, maxWidth, maxLines);
     if (!broken.truncated || scale <= minScale || step >= 20) return { style: sized, ...broken };
   }

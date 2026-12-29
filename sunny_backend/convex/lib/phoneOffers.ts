@@ -8,8 +8,8 @@ import { offerText } from "./phoneOfferText";
 import type { OfferFacts, OnDisplay } from "./phoneOfferText";
 import { entriesInOrder } from "./profileReads";
 import { textKey } from "./text";
-import type { PhoneOfferState, PhoneOnEntry, PhoneTarget } from "./validators";
-import { wallPlaces } from "./wall";
+import type { PhoneOfferState, PhoneTarget } from "./validators";
+import { phoneOnEntryOf, wallPlaces } from "./wall";
 import { loadWall, pairedDisplay } from "./wallData";
 
 type Entry = Doc<"lifeProfileEntries">;
@@ -31,14 +31,6 @@ export interface OfferReader {
   entries: Entry[];
   hasDisplay: boolean;
   places: ReturnType<typeof wallPlaces>;
-}
-
-export function phoneOnEntryOf(entry: Entry): PhoneOnEntry {
-  return {
-    phone: entry.phone ?? null,
-    wall: entry.wall ?? null,
-    nowPin: entry.nowPin ?? null,
-  };
 }
 
 export function isNoteOnWall(entry: Entry): boolean {

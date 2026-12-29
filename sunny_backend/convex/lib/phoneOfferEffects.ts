@@ -1,8 +1,7 @@
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import type { Actor } from "./access";
 import { postMail } from "./chatPosts";
-import { pushEscalation } from "./mailEffects";
+import { MAIL_AGENT, pushEscalation } from "./mailEffects";
 import { isStale } from "./mailPolicy";
 import type { MailHeader } from "./mailTypes";
 import { offerNotice } from "./phoneOfferText";
@@ -14,7 +13,6 @@ import type { MailEffectRecord, PhoneFinding } from "./validators";
 
 export const MAX_OFFERS_PER_DAY = 3;
 const NEW_SENDER_MS = 7 * DAY_MS;
-const MAIL_AGENT: Actor = { kind: "agent" };
 
 interface OfferScope {
   ctx: MutationCtx;

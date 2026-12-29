@@ -4,12 +4,12 @@ import { updateEventCore } from "../calendar";
 import type { EventChanges } from "../calendar";
 import type { Actor } from "./access";
 import { postNotice } from "./chatPosts";
+import { when } from "./mailProse";
 import type { EventJson } from "./occurrences";
-import { dateLabel, formatTime12, weekdayName } from "./time";
+import { formatTime12 } from "./time";
 
 function leaveTimeRemovedNotice(event: EventJson, removed: string): string {
-  const when = `${weekdayName(event.startsOn)}, ${dateLabel(event.startsOn)} at ${formatTime12(event.startTime)}`;
-  return `${event.title} is now on ${when}, so Sunny removed its old leave time, ${formatTime12(removed)}. The display won't show when to leave until you tell Sunny the new time.`;
+  return `${event.title} is now on ${when(event.startsOn, event.startTime)}, so Sunny removed its old leave time, ${formatTime12(removed)}. The display won't show when to leave until you tell Sunny the new time.`;
 }
 
 export async function followOutsideChange(

@@ -1,8 +1,8 @@
 import { firstMatch } from "./firstMatch";
 import { JEV_MODEL } from "./jevClient";
 import type { AskJev } from "./jevClient";
-import { level, oneOf, sure } from "./jevConfidence";
-import type { Level, Picked } from "./jevConfidence";
+import { level, oneOf, pickOf, probabilityOf, sure } from "./jevConfidence";
+import type { Level } from "./jevConfidence";
 import { FLAGS, flagsIn, judgeQuestions, judgeState } from "./jevQuestions";
 import type { Flag, SlotName } from "./jevQuestions";
 import { resolveSlot } from "./mailDates";
@@ -387,18 +387,6 @@ export function decide(readings: Readings): Decision & { rule: string } {
   const matched = firstMatch(TRUTH_TABLE, (row) => row.decide(readings));
   if (matched === null) throw new Error("The mail truth table has no matching row");
   return { ...matched.result, rule: matched.rule };
-}
-
-function probabilityOf(answers: JevAnswers, name: string): number {
-  const answer = answers[name];
-  if (typeof answer === "number") return answer;
-  throw new Error(`No Noul answer for ${name}`);
-}
-
-function pickOf(answers: JevAnswers, name: string): Picked {
-  const answer = answers[name];
-  if (typeof answer === "object") return answer;
-  throw new Error(`No Choice answer for ${name}`);
 }
 
 function slotPicks(answers: JevAnswers, slot: SlotName): SlotPicks {
