@@ -173,6 +173,95 @@ describe("add_knowledge", () => {
     });
   });
 
+  test("a note and numbers go on the display, and the result says which page has them", async () => {
+    const { t, home } = await makeWorld();
+    const note = await added(t, home, {
+      kind: "profile",
+      category: "other",
+      name: "The elevator is broken",
+      details: "Use the stairs until Friday",
+      wall: { show: "until", date: "2030-01-04" },
+    });
+    expect(note).toMatchObject({
+      wall: { show: "until", date: "2030-01-04" },
+      display_today: "now_page",
+    });
+    const places = [];
+    for (const name of ["Sarah", "Linda", "Pharmacy", "Super", "Neighbor"]) {
+      const number = await added(t, home, {
+        kind: "profile",
+        category: "person",
+        name,
+        phone: "718-555-0142",
+        wall: { show: "always" },
+      });
+      places.push(number.display_today);
+    }
+    expect(places).toEqual([
+      "now_page",
+      "now_page",
+      "good_to_know_page",
+      "good_to_know_page",
+      "no_room",
+    ]);
+    const later = await added(t, home, {
+      kind: "profile",
+      category: "other",
+      name: "Trash day",
+      wall: { show: "on", date: "2031-01-04" },
+    });
+    expect(later.display_today).toBe("not_today");
+  });
+
+  test("a number is stored off the display until a change puts it there, pins it and clears it", async () => {
+    const { t, home } = await makeWorld();
+    const stored = await added(t, home, {
+      kind: "profile",
+      category: "person",
+      name: "Sarah",
+      phone: "718-555-0142",
+    });
+    expect(stored).toMatchObject({ phone: "718-555-0142" });
+    expect(stored).not.toHaveProperty("wall");
+    const update = async (changes: Record<string, unknown>) =>
+      objectOf(
+        (
+          await ok(t, home, "update_knowledge", {
+            kind: "profile",
+            knowledge_id: stored.knowledge_id,
+            changes,
+          })
+        ).stored,
+      );
+    const now_pin = { from: "2020-01-01", to: null };
+    expect(await update({ wall: { show: "always" }, now_pin })).toMatchObject({
+      wall: { show: "always" },
+      now_pin,
+      display_today: "now_page",
+    });
+    expect(await update({ now_pin: null })).not.toHaveProperty("now_pin");
+    const cleared = await update({ phone: null, wall: null });
+    expect(cleared).not.toHaveProperty("phone");
+    expect(cleared).not.toHaveProperty("wall");
+  });
+
+  test.each([
+    [{ wall: "always" }, "wall must be an object"],
+    [{ wall: { show: "sometimes" } }, "wall.show"],
+    [{ wall: { show: "until" } }, "wall.date"],
+    [{ wall: { show: "always", date: "2030-01-01" } }, "takes no date"],
+    [{ wall: { show: "on", date: "Friday" } }, "real date"],
+    [{ phone: "ask Sarah" }, "digits"],
+    [{ now_pin: { from: "2030-01-01", to: null } }, "Only a phone number"],
+  ])("refuses the display fields %j", async (fields, message) => {
+    const { t, home } = await makeWorld();
+    const input = { kind: "profile", category: "person", name: "Sarah", ...fields };
+    const result = await tool(t, home, "add_knowledge", input);
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain(message);
+    expect(await rows(t, "lifeProfileEntries")).toEqual([]);
+  });
+
   test("an existing entry is reported, unchanged, as already stored the same or differently", async () => {
     const { t, home } = await makeWorld();
     await ok(t, home, "add_knowledge", {
