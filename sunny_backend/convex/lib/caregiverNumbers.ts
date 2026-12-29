@@ -7,7 +7,6 @@ import { EDITOR_ROLES, householdCaregivers } from "./access";
 import { appError } from "./errors";
 import { numbersSaid, phoneKeysIn, unknownNumber } from "./numbersSaid";
 import type { UnknownNumber } from "./numbersSaid";
-import { liveEvents } from "./occurrences";
 import { phoneKey } from "./phoneRuns";
 import { entriesInOrder } from "./profileReads";
 import { DAY_MS } from "./time";
@@ -78,16 +77,14 @@ async function recentMessages(
 }
 
 async function storedNumbers(ctx: MutationCtx, householdId: Id<"households">): Promise<string[]> {
-  const [entries, events, tasks] = await Promise.all([
+  const [entries, tasks] = await Promise.all([
     entriesInOrder(ctx, householdId),
-    liveEvents(ctx, householdId),
     listTasksCore(ctx, householdId),
   ]);
   return [
     ...entries.flatMap(({ phone }) => (phone === undefined ? [] : [phoneKey(phone)])),
     ...[
       ...entries.map(({ name, details, phone }) => present([name, details, phone])),
-      ...events.map(eventTexts),
       ...tasks.filter((task) => task.createdByKind === "caregiver").map(taskTexts),
     ].flatMap(phoneKeysIn),
   ];
@@ -107,7 +104,7 @@ async function knownNumbers(
 
 function whatToType({ number, extension }: UnknownNumber): string {
   if (extension === null) {
-    return `Nothing was stored, because no caregiver wrote ${number} in this chat in the last 24 hours and it is not in the profile, an event or a task. A number from a remembered fact, an email or the senior does not count. Ask the caregiver to type the whole number here, with the area code, for example 212-555-0100, or 212-555-0100 ext 12 if it has an extension.`;
+    return `Nothing was stored, because no caregiver wrote ${number} in this chat in the last 24 hours and it is not in the profile or a task. A number from a remembered fact, the calendar, an email or the senior does not count. Ask the caregiver to type the whole number here, with the area code, for example 212-555-0100, or 212-555-0100 ext 12 if it has an extension.`;
   }
   return `Nothing was stored, because a caregiver wrote ${number} but not extension ${extension}. If it is an extension, ask the caregiver to type the whole number here as "${number} ext ${extension}". If it is a menu choice, store ${number} alone and put "press ${extension}" in the text.`;
 }

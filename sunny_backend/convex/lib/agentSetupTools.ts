@@ -98,7 +98,7 @@ const KNOWLEDGE_FIELDS = {
   phone: {
     type: "string",
     description:
-      'profile only: the phone number exactly as the caregiver wrote it, e.g. "718-555-0142" or "718-555-0142 ext 12". Never guess or complete a number. A new number is refused unless a caregiver typed it in this chat in the last 24 hours or a profile item, an event or a task already has it; the same holds for a phone number inside any other text. A menu choice ("press 2") is not an extension: put it in details. null removes it on update.',
+      'profile only: the phone number exactly as the caregiver wrote it, e.g. "718-555-0142" or "718-555-0142 ext 12". Never guess or complete a number. A new number is refused unless a caregiver typed it in this chat in the last 24 hours or a profile item or a task already has it; the same holds for a phone number inside any other text. A menu choice ("press 2") is not an extension: put it in details. null removes it on update.',
   },
   wall: {
     type: "object",
