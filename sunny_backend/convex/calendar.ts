@@ -8,7 +8,8 @@ import type { Actor } from "./lib/access";
 import { audit } from "./lib/audit";
 import { queueEventSync } from "./lib/calendarSync";
 import { appError } from "./lib/errors";
-import { MAX_EVENT_MINUTES, MAX_EVENT_PLACE, MAX_EVENT_TITLE } from "./lib/eventLimits";
+import { MAX_DRIVER, MAX_EVENT_MINUTES, MAX_EVENT_PLACE, MAX_EVENT_TITLE } from "./lib/eventLimits";
+import { cleanDirections, requireLeaveAt } from "./lib/leaving";
 import {
   assertEventNotPast,
   eventJson,
@@ -32,7 +33,7 @@ import {
   partOfDay,
   weekdayName,
 } from "./lib/time";
-import { cleanOptional, normalizeWeekdays, requireNonBlank } from "./lib/text";
+import { cleanOptional, normalizeWeekdays, oneLine, requireNonBlank } from "./lib/text";
 import { todayInstances } from "./lib/today";
 import { upcomingTasks } from "./lib/upcomingTasks";
 import { wallDayPlanChanged } from "./lib/wallRefresh";
@@ -68,6 +69,9 @@ const addEventFields = {
   notes: v.optional(v.string()),
   visitorName: v.optional(v.string()),
   label: v.optional(v.string()),
+  leaveAt: v.optional(v.string()),
+  driver: v.optional(v.string()),
+  directions: v.optional(v.array(v.string())),
   repeatDays: v.optional(v.array(v.number())),
   repeatUntil: v.optional(v.string()),
 };
@@ -83,6 +87,9 @@ export const eventChanges = v.object({
   place: v.optional(v.union(v.null(), v.string())),
   notes: v.optional(v.union(v.null(), v.string())),
   visitorName: v.optional(v.union(v.null(), v.string())),
+  leaveAt: v.optional(v.union(v.null(), v.string())),
+  driver: v.optional(v.union(v.null(), v.string())),
+  directions: v.optional(v.union(v.null(), v.array(v.string()))),
   repeatDays: v.optional(v.union(v.null(), v.array(v.number()))),
   repeatUntil: v.optional(v.union(v.null(), v.string())),
 });
@@ -98,8 +105,15 @@ interface EventFields {
   place: string | undefined;
   visitorName: string | undefined;
   notes: string | undefined;
+  leaveAt: string | undefined;
+  driver: string | undefined;
+  directions: string[] | undefined;
   repeatDays: number[] | undefined;
   repeatUntil: string | undefined;
+}
+
+function cleanDriver(driver: string | undefined): string | undefined {
+  return cleanOptional(oneLine(driver ?? ""), MAX_DRIVER, "Driver");
 }
 
 function normalizeFields(raw: EventFields): EventFields {
@@ -136,6 +150,9 @@ function normalizeFields(raw: EventFields): EventFields {
     place: cleanOptional(raw.place, MAX_EVENT_PLACE, "Place"),
     visitorName: cleanOptional(raw.visitorName, MAX_VISITOR, "Visitor name"),
     notes: cleanOptional(raw.notes, MAX_NOTES, "Notes"),
+    leaveAt: requireLeaveAt(raw.leaveAt, raw.startTime),
+    driver: cleanDriver(raw.driver),
+    directions: cleanDirections(raw.directions),
     repeatDays,
     repeatUntil,
   };
@@ -158,6 +175,7 @@ async function auditEvent(
   actor: Actor,
   action: string,
   event: Doc<"events">,
+  removedLeaveAt: string | null = null,
 ): Promise<void> {
   await audit(ctx, {
     householdId: event.householdId,
@@ -170,6 +188,7 @@ async function auditEvent(
       startsOn: event.startsOn,
       startTime: event.startTime,
       createdVia: event.createdVia,
+      ...(removedLeaveAt === null ? {} : { removedLeaveAt }),
     },
   });
 }
@@ -191,6 +210,9 @@ export async function addEventCore(
     place: args.place,
     visitorName: args.visitorName,
     notes: args.notes,
+    leaveAt: args.leaveAt,
+    driver: args.driver,
+    directions: args.directions,
     repeatDays: args.repeatDays,
     repeatUntil: args.repeatUntil,
   });
@@ -209,6 +231,10 @@ export async function addEventCore(
   return eventWithNext(event, household.timezone, now);
 }
 
+export interface UpdatedEvent extends EventWithNext {
+  removedLeaveAt: string | null;
+}
+
 export async function updateEventCore(
   ctx: MutationCtx,
   actor: Actor,
@@ -216,20 +242,26 @@ export async function updateEventCore(
   eventId: Id<"events">,
   changes: EventChanges,
   now: number,
-): Promise<EventWithNext> {
+): Promise<UpdatedEvent> {
   const household = await loadHousehold(ctx, householdId);
   const current = await loadLiveEvent(ctx, householdId, eventId);
   const pick = <T>(change: T | null | undefined, existing: T | undefined): T | undefined =>
     change === undefined ? existing : (change ?? undefined);
+  const startTime = changes.startTime ?? current.startTime;
+  const leaveTimeIsStale = startTime !== current.startTime && changes.leaveAt === undefined;
+  const removedLeaveAt = leaveTimeIsStale ? (current.leaveAt ?? null) : null;
   const fields = normalizeFields({
     title: changes.title ?? current.title,
     label: pick(changes.label, current.label),
     startsOn: changes.onDate ?? current.startsOn,
-    startTime: changes.startTime ?? current.startTime,
+    startTime,
     durationMinutes: pick(changes.durationMinutes, current.durationMinutes),
     place: pick(changes.place, current.place),
     visitorName: pick(changes.visitorName, current.visitorName),
     notes: pick(changes.notes, current.notes),
+    leaveAt: leaveTimeIsStale ? undefined : pick(changes.leaveAt, current.leaveAt),
+    driver: pick(changes.driver, current.driver),
+    directions: pick(changes.directions, current.directions),
     repeatDays: pick(changes.repeatDays, current.repeatDays),
     repeatUntil: pick(changes.repeatUntil, current.repeatUntil),
   });
@@ -242,13 +274,13 @@ export async function updateEventCore(
   if (reschedules) assertEventNotPast(fields, household.timezone, now);
   await ctx.db.patch(eventId, fields);
   const event = (await ctx.db.get(eventId))!;
-  await auditEvent(ctx, actor, "update", event);
+  await auditEvent(ctx, actor, "update", event, removedLeaveAt);
   if (EVENT_FIELD_KEYS.some((k) => JSON.stringify(current[k]) !== JSON.stringify(event[k]))) {
     await queueEventSync(ctx, eventId);
     await requestWidgetRefresh(ctx, actor, householdId);
     await wallDayPlanChanged(ctx, householdId);
   }
-  return eventWithNext(event, household.timezone, now);
+  return { ...eventWithNext(event, household.timezone, now), removedLeaveAt };
 }
 
 export async function cancelEventCore(

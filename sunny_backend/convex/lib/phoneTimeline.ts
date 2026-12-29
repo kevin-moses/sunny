@@ -5,7 +5,6 @@ import { canonicalJson, fnv1a64 } from "./contentHash";
 import {
   buildAgenda,
   doneTarget,
-  isDue,
   loadDeviceDay,
   nowCard,
   pickNext,
@@ -13,6 +12,7 @@ import {
 } from "./deviceState";
 import type { DayEvent, DeviceDay } from "./deviceState";
 import { taskIcon } from "./deviceWording";
+import { isDue } from "./dueTask";
 import { isOpenState } from "./escalation";
 import { stepIndex } from "./taskSteps";
 import type { TaskStep } from "./taskSteps";

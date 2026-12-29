@@ -1,6 +1,7 @@
 import { buildDeviceState } from "./deviceState";
 import type { DayTask } from "./today";
 import type { CueInput, DayEvent, DeviceState, DeviceStateInput } from "./deviceState";
+import { MAX_DIRECTION, MAX_DIRECTIONS, MAX_DRIVER } from "./eventLimits";
 import { DEFAULT_SCREEN } from "./frame";
 import { taskStep } from "./taskSteps";
 import { MINUTE_MS, zonedInstant } from "./time";
@@ -60,8 +61,20 @@ export function fixtureEvent(
     visitorName,
     localDate,
     startsAt,
+    place: null,
+    leaveAt: null,
+    driver: null,
+    directions: null,
     endsAt: minutes === null ? null : startsAt + minutes * MINUTE_MS,
   } as DayEvent;
+}
+
+export function leavingAt(
+  leaveAt: string,
+  event: DayEvent,
+  details: Partial<Pick<DayEvent, "driver" | "place" | "directions">> = {},
+): DayEvent {
+  return { ...event, leaveAt, ...details };
 }
 
 function cue(entry: DayTask): CueInput {
@@ -189,6 +202,38 @@ export function stepsState(index: number): DeviceState {
   });
 }
 
+export const MALL = leavingAt(
+  "13:15",
+  fixtureEvent("mall", "14:00", "Meet Linda at Kings Plaza", "Linda"),
+  {
+    directions: [
+      "Walk to Flatbush Avenue.",
+      "Take the B41 bus. The sign says Kings Plaza.",
+      "Get off at the last stop.",
+    ],
+  },
+);
+
+export const PATEL = leavingAt("10:15", fixtureEvent("patel", "11:00", "Dr. Patel", null), {
+  driver: "Sarah",
+  place: "45 Main Street, third floor",
+});
+
+const LUNCH = fixtureTask("lunch", "12:30", "Lunch", { type: "reminder" });
+const EVENING_PILLS = fixtureTask("pills-pm", "18:00", "Evening pills", PILLS);
+
+export function longest(length: number): string {
+  return LONGEST.repeat(8)
+    .slice(0, length - 1)
+    .trim()
+    .padEnd(length, "s");
+}
+
+const LONGEST_OUTING = {
+  driver: longest(MAX_DRIVER),
+  directions: Array.from({ length: MAX_DIRECTIONS }, () => longest(MAX_DIRECTION)),
+};
+
 export const FRAME_CASES: { name: string; state: DeviceState }[] = [
   { name: "due", state: dayState("08:10", usualDay({ am: "due" })) },
   {
@@ -293,6 +338,42 @@ export const FRAME_CASES: { name: string; state: DeviceState }[] = [
   {
     name: "wall-longest",
     state: dayState("08:10", { ...usualDay({ am: "due" }), wall: LONGEST_WALL }),
+  },
+  {
+    name: "leave-outing",
+    state: dayState("12:40", { tasks: [EVENING_PILLS], eventsToday: [MALL], wall: USUAL_WALL }),
+  },
+  {
+    name: "leave-short-outing",
+    state: dayState("12:40", {
+      tasks: [EVENING_PILLS],
+      eventsToday: [
+        { ...MALL, label: "The mall", directions: ["Take the B12 bus.", "Get off at the mall."] },
+      ],
+      wall: USUAL_WALL,
+    }),
+  },
+  {
+    name: "leave-visit",
+    state: dayState("09:30", { tasks: [LUNCH], eventsToday: [PATEL], wall: USUAL_WALL }),
+  },
+  {
+    name: "leave-longest-outing",
+    state: dayState("12:40", {
+      tasks: [EVENING_PILLS],
+      eventsToday: [{ ...MALL, ...LONGEST_OUTING, label: longest(200) }],
+      wall: LONGEST_WALL,
+    }),
+  },
+  {
+    name: "leave-longest-visit",
+    state: dayState("09:30", {
+      tasks: [LUNCH],
+      eventsToday: [
+        { ...PATEL, driver: longest(MAX_DRIVER), place: longest(300), label: longest(200) },
+      ],
+      wall: LONGEST_WALL,
+    }),
   },
   { name: "steps", state: stepsState(0) },
   {

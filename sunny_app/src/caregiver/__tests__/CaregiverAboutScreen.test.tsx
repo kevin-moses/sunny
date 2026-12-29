@@ -35,7 +35,7 @@ const mockCall = callMutation as unknown as jest.Mock<(...a: unknown[]) => Promi
 const CREATED = { id: 'x', created: true, same: true, confirmed: false };
 
 const DATA: Record<string, unknown> = {
-  'wall:view': { display: null, notes: [], numbers: [], moreNumbers: [] },
+  'wall:view': { display: null, notes: [], numbers: [], moreNumbers: [], leaving: null },
   'profile:listEntries': [
     {
       id: 'e1',

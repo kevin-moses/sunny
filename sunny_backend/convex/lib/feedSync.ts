@@ -1,9 +1,10 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { addEventCore, cancelEventCore, updateEventCore } from "../calendar";
+import { addEventCore, cancelEventCore } from "../calendar";
 import type { EventChanges } from "../calendar";
 import { loadHousehold } from "./access";
 import type { Actor } from "./access";
+import { followOutsideChange } from "./movedEvent";
 import { appointmentIdentity, similarTitles } from "./eventTitles";
 import { eventWithNext, liveEvents, occurrenceDates } from "./occurrences";
 import { audit } from "./audit";
@@ -172,7 +173,8 @@ async function followEntry(
   if (Object.keys(changes).length === 0) return false;
   const event = await ctx.db.get(link.eventId);
   if (!event || event.deletedAt !== undefined || event.repeatDays !== undefined) return false;
-  await updateEventCore(ctx, CALENDAR_AGENT, link.householdId, event._id, changes, now);
+  const household = await loadHousehold(ctx, link.householdId);
+  await followOutsideChange(ctx, CALENDAR_AGENT, household, event._id, changes, now);
   return true;
 }
 

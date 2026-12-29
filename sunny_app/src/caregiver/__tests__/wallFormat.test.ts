@@ -1,5 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
+import { buildAgenda } from '../../day/format';
+import { eventIdOf, makeDay, makeEvent } from '../../testing/dayFixtures';
 import type { ProfileEntry } from '../aboutFormat';
 import {
   dayChoices,
@@ -7,6 +9,8 @@ import {
   DISPLAY_OFFLINE_AFTER_MS,
   displayStatus,
   isPinned,
+  nowPageContent,
+  pictureLabel,
   pinLabel,
   whenLabel,
   type DisplayStatusInput,
@@ -18,7 +22,13 @@ const MONDAY = '2026-11-09';
 const NOW = Date.parse('2026-11-09T15:00:00Z');
 const NEW_YORK = { timezone: 'America/New_York', localDate: MONDAY };
 
-const NO_WALL: WallView = { display: null, notes: [], numbers: [], moreNumbers: [] };
+const NO_WALL: WallView = {
+  display: null,
+  notes: [],
+  numbers: [],
+  moreNumbers: [],
+  leaving: null,
+};
 
 function status(lastCheckedAt: number | null, overrides: Partial<DisplayStatusInput> = {}) {
   return displayStatus({
@@ -113,6 +123,7 @@ describe('displayRows', () => {
         { ...numbers[1]!, slot: 2 },
       ],
       moreNumbers: numbers.slice(2),
+      leaving: null,
     });
     const noRoom = 'Not on the display: it has no room for more numbers';
     expect(rows.map(({ entry, place }) => [entry.id, place])).toEqual([
@@ -160,6 +171,47 @@ describe('displayStatus', () => {
   it('reads well without a name', () => {
     expect(status(NOW - 60 * 60_000, { seniorName: null }).text).toBe(
       'The display is offline, so it still shows the page from 9:00 AM. It will catch up when it reconnects.',
+    );
+  });
+});
+
+describe('the Now page while an event is on the left card', () => {
+  const visit = makeEvent({ label: 'Dr. Patel', startTime: '14:00' });
+  const lunch = makeEvent({ eventId: eventIdOf('lunch'), label: 'Lunch', startTime: '15:00' });
+  const leaving: NonNullable<WallView['leaving']> = {
+    eventId: visit.eventId,
+    localDate: visit.localDate,
+    label: 'Dr. Patel',
+    time: '2:00',
+    leaveAt: '1:15',
+    driver: 'Sarah',
+    place: '45 Main Street',
+    directions: [],
+  };
+  const words = (view: WallView, day = makeDay({ eventsToday: [visit, lunch], tasks: [] })) =>
+    pictureLabel(nowPageContent(day, buildAgenda(day), view));
+
+  it('describes a visit and names what comes after it as next', () => {
+    const label = words({ ...NO_WALL, leaving });
+    expect(label).toContain(
+      'Leave at 1:15: Dr. Patel at 2:00. Sarah is driving. 45 Main Street. Next up: Lunch',
+    );
+    expect(words(NO_WALL)).toContain('Next up: Dr. Patel');
+  });
+
+  it('describes the steps of an outing without its time or address', () => {
+    const outing = { ...leaving, driver: null, directions: ['Take the B12 bus.', 'Get off.'] };
+    expect(words({ ...NO_WALL, leaving: outing })).toContain(
+      'Leave at 1:15: Dr. Patel. 1. Take the B12 bus. 2. Get off. Next up',
+    );
+  });
+
+  it('changes the content that the picture is drawn for', () => {
+    const day = makeDay({ eventsToday: [visit], tasks: [] });
+    const key = (view: WallView) => JSON.stringify(nowPageContent(day, buildAgenda(day), view));
+    expect(key({ ...NO_WALL, leaving })).not.toBe(key(NO_WALL));
+    expect(key({ ...NO_WALL, leaving: { ...leaving, driver: 'Tom' } })).not.toBe(
+      key({ ...NO_WALL, leaving }),
     );
   });
 });

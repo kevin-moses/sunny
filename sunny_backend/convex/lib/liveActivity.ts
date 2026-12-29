@@ -5,7 +5,7 @@ import { loadHousehold } from "./access";
 import { liveActivityStartMessage, seconds, utf8Length } from "./apnsPayload";
 import { isDoneState } from "./confirmRule";
 import { canonicalJson } from "./contentHash";
-import { isDue } from "./deviceState";
+import { isDue } from "./dueTask";
 import { taskCards, timelineTask } from "./phoneTimeline";
 import { minutes } from "./time";
 import type {

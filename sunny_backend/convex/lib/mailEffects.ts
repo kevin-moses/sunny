@@ -2,7 +2,7 @@ import { HOUR, RateLimiter } from "@convex-dev/rate-limiter";
 import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { addEventCore, updateEventCore } from "../calendar";
+import { addEventCore } from "../calendar";
 import type { Actor } from "./access";
 import { postMail } from "./chatPosts";
 import { insertNotification, pushToCaregivers } from "./delivery";
@@ -10,6 +10,7 @@ import { linkOf } from "./mailFacts";
 import { linkDomain } from "./mailLinks";
 import { appointmentTitle } from "./mailTypes";
 import type { MailEffect, PolicyFacts } from "./mailTypes";
+import { followOutsideChange } from "./movedEvent";
 import type { MailEffectRecord } from "./validators";
 import { refreshWall } from "./wallRefresh";
 
@@ -113,10 +114,10 @@ const HANDLERS: Handlers = {
   reschedule_event: async (scope, effect) => {
     const event = eventOf(scope, effect.eventId);
     const { date, time, durationMinutes } = effect.appointment;
-    await updateEventCore(
+    await followOutsideChange(
       scope.ctx,
       MAIL_AGENT,
-      scope.household._id,
+      scope.household,
       event._id,
       {
         onDate: date,

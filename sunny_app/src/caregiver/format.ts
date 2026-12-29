@@ -258,16 +258,26 @@ function taskRow(task: DayTask, options: { id: string; userId: string | null }):
   };
 }
 
+function leavingDetail({ leaveAt, driver, directions }: EventOccurrence): string | null {
+  const parts = [
+    ...(leaveAt === null ? [] : [`Leave at ${displayTime(leaveAt)}`]),
+    ...(driver === null ? [] : [`${driver} is driving`]),
+    ...(directions ?? []).map((step, i) => `${i + 1}. ${step.replace(/\.$/, '')}`),
+  ];
+  return parts.length === 0 ? null : `${parts.join('. ')}.`;
+}
+
 function eventRow(event: EventOccurrence, id: string): EventRowData {
   const time = displayTime(event.startTime);
   const label = eventDetails(event, event.label);
+  const detail = leavingDetail(event);
   return {
     kind: 'event',
     id,
     time,
     label,
-    detail: null,
-    accessibilityLabel: spokenLabel({ time, label, status: '', detail: null, note: null }),
+    detail,
+    accessibilityLabel: spokenLabel({ time, label, status: '', detail, note: null }),
   };
 }
 

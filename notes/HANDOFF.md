@@ -43,6 +43,7 @@ The entry points are all in `convex/`. The code has no comments, so the contract
 | Scheduler tick (expand, open and close windows, escalation; a window that closes before any caregiver was alerted alerts them as it closes) | `scheduler.ts`, `lib/schedule.ts`, `crons.ts` |
 | Multi-step tasks: current step per instance, Done advances, undo of an advance, step text in prompts | `lib/taskSteps.ts`, `instances.ts` |
 | Calendar events, occurrences, day view (`calendar.dayView`) | `calendar.ts`, `lib/occurrences.ts`, `lib/today.ts`, `lib/eventNotices.ts` |
+| When to leave for an event: the window, the limits, which event the card shows, and what happens when an event moves | `lib/leaving.ts`, `lib/eventLimits.ts`, `lib/movedEvent.ts` (moves from a calendar or an email), `calendar.ts` `updateEventCore`; drawn by `lib/frame.ts`. Rules in `notes/SCHEMA.md` |
 | Time zones | `lib/time.ts` |
 | Google Calendar connect (browser-bound flow: `GET /google/start`, cookie, PKCE), push, sweepers | `googleOauth.ts` (the flow, shared with Gmail), `lib/oauthFlow.ts`, `googleCalendar.ts`, `calendarPush.ts`, `calendarFanOut.ts`, `lib/calendarSync.ts`, `lib/google.ts`, `lib/googleEvent.ts`, `lib/secretBox.ts` |
 | Calendar links: the senior's iCloud calendar copied into events every 15 minutes. Rules in `notes/AGENT_RUNTIME.md`, section Calendar links | `calendarFeeds.ts`, `lib/feedSync.ts`, `lib/icalFeed.ts` |
@@ -370,6 +371,13 @@ The card, the Today rows and the type come from the iPad's design (`sunny_app/sr
 - An event that is over is dimmed (the state marks it `past`).
 
 The Now card says nothing about keys, whatever keys the device reports. Next up is one line at the bottom of the card. When it is too wide, the title is cut at a word and the time stays whole. Without a next item the task text may use that space.
+
+The left card shows a due task first, then the event in the state's `leaving`, then the clear card. The leaving card has two forms:
+
+- With directions: the title, the driver if there is one, and the numbered steps. The start time and the address are left out.
+- Without directions: the title with the start time ("Dr. Patel at 2:00"), the driver and the address.
+
+Next up is drawn only when the card's text fits above it at full size. Without Next up, the text shrinks to as little as 60% to fit. The title is cut at two lines (one when space is short) and the address at three. At the limits of `lib/eventLimits.ts` the steps, the driver and the start time are drawn whole on both of our screens. On a much smaller screen they can be cut.
 
 The two phone numbers are drawn at the same coordinates on the Now and the Good to know pages, with or without notes. A number that is too wide is drawn smaller and never cut. On the Now page a note is one line, cut at a word. The Good to know page draws only whole notes: one with no room left is skipped, and one too long for the whole column is drawn as its one line.
 

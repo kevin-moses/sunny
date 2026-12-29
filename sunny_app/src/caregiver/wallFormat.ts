@@ -11,7 +11,7 @@ import {
   parseLocalDate,
   weekdayName,
 } from '../day/localDate';
-import type { AgendaItem, DayViewData } from '../day/types';
+import type { AgendaItem, DayViewData, EventOccurrence } from '../day/types';
 import { nextItem, nowCard, type NowCard } from '../display/model';
 import type {
   MORE_NUMBERS as BACKEND_MORE_NUMBERS,
@@ -138,8 +138,12 @@ export function wallContentKey({ notes, numbers, moreNumbers }: WallView): strin
   return JSON.stringify([notes, numbers, moreNumbers]);
 }
 
-function cardContent(card: NowCard) {
-  if (card.kind === 'clear') return { kind: card.kind, allDone: card.allDone };
+function cardContent(card: NowCard, leaving: WallView['leaving']) {
+  if (card.kind === 'clear') {
+    return leaving === null
+      ? { kind: card.kind, allDone: card.allDone }
+      : { kind: 'leaving' as const, ...leaving };
+  }
   const { type, displayLabel, scheduledTime, pillDescription, step, snoozed } = card.task;
   return {
     kind: card.kind,
@@ -155,11 +159,18 @@ function cardContent(card: NowCard) {
 
 export function nowPageContent(day: DayViewData, agenda: AgendaItem[], view: WallView) {
   const card = nowCard(day);
-  const next = nextItem(day, agenda, card.kind === 'task' ? card.task.instanceId : null);
+  const onCard = card.kind === 'clear' ? view.leaving : null;
+  const isAhead = (event: EventOccurrence): boolean =>
+    event.eventId !== onCard?.eventId || event.localDate !== onCard.localDate;
+  const next = nextItem(
+    { ...day, upcoming: day.upcoming.filter(isAhead) },
+    agenda.filter((item) => item.kind !== 'event' || isAhead(item.event)),
+    card.kind === 'task' ? card.task.instanceId : null,
+  );
   return {
     header: day.header,
     date: day.localDate,
-    card: cardContent(card),
+    card: cardContent(card, onCard),
     next: next === null ? null : `${next.title}, ${next.when}`,
     notes: view.notes.slice(0, NOW_NOTES).map(({ line }) => line),
     numbers: view.numbers.map(({ name, phone, slot }) => ({ name, phone, slot })),
@@ -168,8 +179,19 @@ export function nowPageContent(day: DayViewData, agenda: AgendaItem[], view: Wal
 
 export type NowPageContent = ReturnType<typeof nowPageContent>;
 
+function leavingWords(card: Extract<NowPageContent['card'], { kind: 'leaving' }>): string {
+  const outing = card.directions.length > 0;
+  return [
+    `Leave at ${card.leaveAt}: ${card.label}${outing ? '' : ` at ${card.time}`}`,
+    ...(card.driver === null ? [] : [`${card.driver} is driving`]),
+    ...card.directions.map((step, i) => `${i + 1}. ${step.replace(/\.$/, '')}`),
+    ...(outing || card.place === null ? [] : [card.place]),
+  ].join('. ');
+}
+
 function cardWords(card: NowPageContent['card']): string {
   if (card.kind === 'clear') return card.allDone ? 'Everything is done' : 'Nothing to do right now';
+  if (card.kind === 'leaving') return leavingWords(card);
   return `${card.lead}: ${card.label}, ${displayTime(card.time)}`;
 }
 

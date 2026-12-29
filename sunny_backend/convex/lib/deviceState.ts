@@ -6,9 +6,11 @@ import { isDoneState } from "./confirmRule";
 import { canonicalJson, fnv1a64 } from "./contentHash";
 import { clockTime, cueSpeech, fullDate, relativeDayName, taskIcon } from "./deviceWording";
 import type { DeviceIcon } from "./deviceWording";
-import { isDueEntry } from "./dueTask";
+import { isDue } from "./dueTask";
 import { escalationSteps, isOpenState, isSnoozed, upcomingPromptTimes } from "./escalation";
 import type { EscalationStep, PromptTiming } from "./escalation";
+import { leavingCard, leavingEvent } from "./leaving";
+import type { LeavingCard, LeavingEvent } from "./leaving";
 import { occurrenceJson } from "./occurrences";
 import type { OccurrenceJson } from "./occurrences";
 import {
@@ -53,10 +55,7 @@ function deviceTuning(wall: Wall): DeviceTuning {
   };
 }
 
-export type DayEvent = Pick<
-  OccurrenceJson,
-  "eventId" | "label" | "startTime" | "visitorName" | "localDate" | "startsAt" | "endsAt"
->;
+export type DayEvent = LeavingEvent & Pick<OccurrenceJson, "visitorName" | "endsAt">;
 
 export const EVENT_DEFAULT_MS = 60 * MINUTE_MS;
 
@@ -159,6 +158,7 @@ export interface DeviceState {
   dateLabel: string;
   fullDate: string;
   now: NowCard;
+  leaving: LeavingCard | null;
   done: DoneTarget | null;
   nextUp: NextItem | null;
   nextUpAfterDue: NextItem | null;
@@ -182,10 +182,6 @@ function taskMark(task: DayTask, nowTaskId: string | null): TodayRow["mark"] {
   if (task.instanceId === nowTaskId) return "now";
   if (isDoneState(task.state)) return "done";
   return isMissed(task) ? "missed" : "none";
-}
-
-export function isDue(task: Pick<DayTask, "state" | "scheduledTime">): boolean {
-  return isDueEntry(task) && !isAnytimeInstance(task);
 }
 
 export function doneTarget<T extends DayTask>(tasks: T[]): T | null {
@@ -383,6 +379,10 @@ function utcOffsetMinutes(now: number, timezone: string): number {
   return Math.round(offsetAt(now, timezone) / MINUTE_MS);
 }
 
+function withoutEvent(events: DayEvent[], left: DayEvent | null): DayEvent[] {
+  return events.filter((e) => e !== left);
+}
+
 export function buildDeviceState(input: DeviceStateInput, now: number): DeviceState {
   const { timezone } = input;
   const today = localDate(now, timezone);
@@ -393,6 +393,9 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
   const { rows, hidden } = todayRows(agenda, nowTaskId, MAX_TODAY_ROWS, now);
   const dueTaskId = target !== null && isDue(target) ? target.instanceId : null;
   const label = dateLabel(today);
+  const { eventsToday, upcoming } = input;
+  const leaving = leavingEvent([...eventsToday, ...upcoming], input.tasks, timezone, now);
+  const afterLeaving = buildAgenda(input.tasks, withoutEvent(eventsToday, leaving));
   const content = {
     seniorPreferredName: input.seniorPreferredName,
     timezone,
@@ -402,6 +405,7 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
     dateLabel: label,
     fullDate: fullDate(label, today),
     now: nowCard(input.tasks, target, input.eventsToday, time),
+    leaving: leavingCard(leaving),
     done:
       target === null
         ? null
@@ -411,7 +415,7 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
             step: stepIndex(target.step),
           },
     nextUp: nextItem(agenda, input.upcoming, today, time, nowTaskId),
-    nextUpAfterDue: nextItem(agenda, input.upcoming, today, time, dueTaskId),
+    nextUpAfterDue: nextItem(afterLeaving, withoutEvent(upcoming, leaving), today, time, dueTaskId),
     rows,
     rowsHidden: hidden,
     cues: cueList(input.cueInputs, now),
@@ -425,6 +429,7 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
     fullDate: content.fullDate,
     header: content.header,
     now: content.now,
+    leaving: content.leaving,
     done: content.done,
     nextUp: content.nextUp,
     nextUpAfterDue: content.nextUpAfterDue,

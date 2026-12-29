@@ -1,6 +1,7 @@
 import { canonicalJson, fnv1a64 } from "./contentHash";
 import type { DeviceState, ItemType, NextItem, NowTask, TodayRow } from "./deviceState";
 import { nextUpTail } from "./deviceWording";
+import type { LeavingCard } from "./leaving";
 import type { FrameIcon } from "./frameIcons";
 import { drawIcon } from "./frameIcons";
 import { Canvas } from "./frameRaster";
@@ -14,7 +15,7 @@ import type { NowNumber, WallNumber } from "./wall";
 
 export type { Frame, Screen } from "./frameRaster";
 
-export const FRAME_RENDERER_VERSION = 4;
+export const FRAME_RENDERER_VERSION = 5;
 
 export const FRAME_PAGES: readonly CarouselPage[] = CAROUSEL_PAGES;
 
@@ -28,6 +29,8 @@ const TAB_SEPARATOR = "  ·  ";
 
 const MAX_PROGRESS_BOXES = 5;
 
+const LEAVING_SCALE = { step: 0.05, smallest: 0.6 };
+
 const STRIP_LEAD = "Going out?";
 const STRIP_ITEMS = "Wallet · Keys · Glasses · Phone";
 
@@ -40,6 +43,9 @@ const STYLES = {
   taskTitle: ["extraBold", 72, 110],
   stepTitle: ["extraBold", 64, 110],
   clearTitle: ["extraBold", 56, 115],
+  outingTitle: ["extraBold", 56, 107],
+  direction: ["semiBold", 36, 120],
+  driver: ["bold", 40, 120],
   taskDetail: ["regular", 40, 120],
   stepCounter: ["bold", 34, 120],
   nextLine: ["extraBold", 40, 120],
@@ -78,7 +84,18 @@ export type NowView =
       tab: string;
       steps: string[];
       step: number;
-    };
+    }
+  | LeavingView;
+
+export interface LeavingView {
+  kind: "leaving";
+  tab: string;
+  title: string;
+  clock: string | null;
+  driver: string | null;
+  directions: string[];
+  place: string | null;
+}
 
 export interface FrameNext {
   title: string;
@@ -160,6 +177,27 @@ function taskView(state: DeviceState, task: NowTask): NowView {
   };
 }
 
+function leavingView({ label, time, leaveAt, driver, place, directions }: LeavingCard): NowView {
+  const outing = directions.length > 0;
+  const name = cleanText(driver ?? "");
+  return {
+    kind: "leaving",
+    tab: `Leave at ${leaveAt}`,
+    title: labelOr(label, "event"),
+    clock: outing ? null : `at ${time}`,
+    driver: name === "" ? null : `${name} is driving`,
+    directions: directions.map((line, i) => `${i + 1}. ${cleanText(line) || `Step ${i + 1}`}`),
+    place: outing ? null : cleanText(place ?? "") || null,
+  };
+}
+
+function nowView(state: DeviceState): NowView {
+  const task = dueNowTask(state);
+  if (task !== null) return taskView(state, task);
+  if (state.leaving !== null) return leavingView(state.leaving);
+  return { kind: "clear", allDone: state.now.allDone };
+}
+
 function nextView(next: NextItem): FrameNext {
   return { title: labelOr(next.title, next.type), tail: nextUpTail(next.day, next.clock) };
 }
@@ -206,7 +244,7 @@ export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameMo
   return {
     ...header,
     page,
-    now: task !== null ? taskView(state, task) : { kind: "clear", allDone: state.now.allDone },
+    now: nowView(state),
     next: state.nextUpAfterDue === null ? null : nextView(state.nextUpAfterDue),
     notes: notes.slice(0, NOW_NOTES).map((note) => note.line),
     numbers,
@@ -452,6 +490,109 @@ function drawClearContent(ctx: Ctx, allDone: boolean, area: Rect): void {
   drawLines(ctx, breakLines(text, style, area.w, lines).lines, style, area.x, y, "ink");
 }
 
+interface LeavingBlock extends Lines {
+  style: TextStyle;
+  gap: number;
+  mustFit: boolean;
+}
+
+function scaled(style: TextStyle, scale: number): TextStyle {
+  return { ...style, size: style.size * scale, lineHeight: style.lineHeight * scale };
+}
+
+function visitTitle(
+  title: string,
+  clock: string,
+  style: TextStyle,
+  width: number,
+  maxLines: number,
+): Lines {
+  const name = breakLines(title, style, width, maxLines);
+  const last = `${name.lines.at(-1) ?? ""} ${clock}`;
+  const lines =
+    measure(last, style) <= width ? [...name.lines.slice(0, -1), last] : [...name.lines, clock];
+  return { lines, truncated: name.truncated };
+}
+
+function leavingBlocks(
+  r: Ruler,
+  card: LeavingView,
+  width: number,
+  scale: number,
+  titleLines: number,
+  mostLines: number,
+): LeavingBlock[] {
+  const styleOf = (name: StyleName): TextStyle => scaled(r.text(name), scale);
+  const gap = r.u(card.clock === null ? 14 : 8) * scale;
+  const block = (text: string, style: TextStyle, maxLines: number): LeavingBlock => ({
+    style,
+    gap,
+    mustFit: true,
+    ...breakLines(text, style, width, maxLines),
+  });
+  const titleStyle = styleOf(card.clock === null ? "outingTitle" : "stepTitle");
+  const title: LeavingBlock =
+    card.clock === null
+      ? { ...fitText(card.title, titleStyle, 0.7, width, titleLines), gap: 0, mustFit: false }
+      : {
+          style: titleStyle,
+          gap: 0,
+          mustFit: false,
+          ...visitTitle(card.title, card.clock, titleStyle, width, titleLines),
+        };
+  return [
+    title,
+    ...(card.driver === null ? [] : [block(card.driver, styleOf("driver"), mostLines)]),
+    ...card.directions.map((line) => block(line, styleOf("direction"), mostLines)),
+    ...(card.place === null
+      ? []
+      : [{ ...block(card.place, styleOf("taskDetail"), Math.min(3, mostLines)), mustFit: false }]),
+  ];
+}
+
+function blocksHeight(blocks: LeavingBlock[]): number {
+  return blocks.reduce((sum, b) => sum + b.gap + b.lines.length * b.style.lineHeight, 0);
+}
+
+function fitLeaving(
+  r: Ruler,
+  card: LeavingView,
+  area: Rect,
+  minScale: number,
+  titleLines: number,
+): LeavingBlock[] | null {
+  for (let step = 0; ; step += 1) {
+    const scale = Math.max(minScale, 1 - step * LEAVING_SCALE.step);
+    const blocks = leavingBlocks(r, card, area.w, scale, titleLines, Infinity);
+    const whole = blocks.every((b) => !b.mustFit || !b.truncated);
+    if (whole && blocksHeight(blocks) <= area.h) return blocks;
+    if (scale === minScale) return null;
+  }
+}
+
+function drawLeavingBody(ctx: Ctx, card: LeavingView, next: FrameNext | null, inner: Rect): void {
+  const { r } = ctx;
+  const areaWith = (item: FrameNext | null): Rect => {
+    const area = contentArea(r, inner, item);
+    if (card.clock === null) return area;
+    return { ...area, y: area.y - r.u(12), h: area.h + r.u(16) };
+  };
+  const beside = next === null ? null : fitLeaving(r, card, areaWith(next), 1, 2);
+  const floor = Math.max(LEAVING_SCALE.smallest, MIN_TEXT_PX / r.text("direction").size);
+  const area = areaWith(null);
+  const blocks =
+    beside ??
+    fitLeaving(r, card, area, floor, 2) ??
+    fitLeaving(r, card, area, floor, 1) ??
+    leavingBlocks(r, card, area.w, floor, 1, 1);
+  let y = area.y;
+  for (const { lines, style, gap } of blocks) {
+    y += gap;
+    y += drawLines(ctx, lines, style, area.x, y, "ink");
+  }
+  if (next !== null && beside !== null) drawNextBlock(ctx, next, inner);
+}
+
 function drawTab(
   ctx: Ctx,
   text: string,
@@ -483,11 +624,14 @@ function drawNowBody(ctx: Ctx, model: Extract<FrameModel, { page: "now" }>, body
   drawTab(ctx, model.now.kind === "clear" ? "Now" : model.now.tab, body.x, body.y, 8, 20, box.w);
   canvas.strokeRect(box.x, box.y, box.w, box.h, border, "ink");
   const { now, next } = model;
-  const area = contentArea(r, inner, next);
-  if (now.kind === "clear") drawClearContent(ctx, now.allDone, area);
-  else if (now.kind === "steps") drawStepContent(ctx, now, area);
-  else drawTaskContent(ctx, now, area);
-  if (next !== null) drawNextBlock(ctx, next, inner);
+  if (now.kind === "leaving") drawLeavingBody(ctx, now, next, inner);
+  else {
+    const area = contentArea(r, inner, next);
+    if (now.kind === "clear") drawClearContent(ctx, now.allDone, area);
+    else if (now.kind === "steps") drawStepContent(ctx, now, area);
+    else drawTaskContent(ctx, now, area);
+    if (next !== null) drawNextBlock(ctx, next, inner);
+  }
   const { right } = columnsOf(r, body);
   drawNoteLines(ctx, model.notes, right);
   drawNowNumbers(ctx, model.numbers, right);

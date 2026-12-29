@@ -30,6 +30,9 @@ export interface EventJson {
   place: string | null;
   visitorName: string | null;
   notes: string | null;
+  leaveAt: string | null;
+  driver: string | null;
+  directions: string[] | null;
   repeatDays: number[] | null;
   repeatUntil: string | null;
   createdVia: ActorKind;
@@ -57,6 +60,9 @@ export function eventJson(event: Doc<"events">): EventJson {
     place: event.place ?? null,
     visitorName: event.visitorName ?? null,
     notes: event.notes ?? null,
+    leaveAt: event.leaveAt ?? null,
+    driver: event.driver ?? null,
+    directions: event.directions ?? null,
     repeatDays: event.repeatDays ?? null,
     repeatUntil: event.repeatUntil ?? null,
     createdVia: event.createdVia,

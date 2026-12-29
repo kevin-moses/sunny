@@ -55,6 +55,7 @@ function makeEvent(overrides: Partial<Record<keyof DayEvent, unknown>> = {}): Da
     label: "Sarah visits",
     startTime: "14:00",
     visitorName: "Sarah",
+    leaveAt: null,
     localDate: "2026-11-07",
     ...overrides,
   } as DayEvent;
@@ -633,6 +634,7 @@ describe("the state's shape", () => {
         "dateLabel",
         "fullDate",
         "now",
+        "leaving",
         "done",
         "nextUp",
         "nextUpAfterDue",

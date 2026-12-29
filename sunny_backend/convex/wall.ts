@@ -5,6 +5,8 @@ import { action, internalAction, internalMutation, query } from "./_generated/se
 import type { ActionCtx } from "./_generated/server";
 import { loadHousehold, requireCaregiverReader } from "./lib/access";
 import { askJev } from "./lib/jevClient";
+import { leavingCard, loadLeavingEvent } from "./lib/leaving";
+import type { LeavingCard } from "./lib/leaving";
 import { mailFailure } from "./lib/mailFailure";
 import { PROBE_EVERY_MS, enterGate } from "./lib/serviceHolds";
 import { minutes } from "./lib/time";
@@ -28,6 +30,7 @@ export interface WallView {
   notes: WallNote[];
   numbers: NowNumber[];
   moreNumbers: WallNumber[];
+  leaving: LeavingCard | null;
 }
 
 function displayView(device: Doc<"devices">): WallDisplay {
@@ -43,11 +46,18 @@ export const view = query({
   args: { householdId: v.id("households"), minute: v.optional(v.number()) },
   handler: async (ctx, { householdId }): Promise<WallView> => {
     await requireCaregiverReader(ctx, householdId);
-    const [device, wall] = await Promise.all([
+    const now = Date.now();
+    const household = await loadHousehold(ctx, householdId);
+    const [device, wall, leaving] = await Promise.all([
       pairedDisplay(ctx, householdId),
-      loadWall(ctx, householdId, Date.now()),
+      loadWall(ctx, householdId, now),
+      loadLeavingEvent(ctx, household, now),
     ]);
-    return { display: device === null ? null : displayView(device), ...wall };
+    return {
+      display: device === null ? null : displayView(device),
+      ...wall,
+      leaving: leavingCard(leaving),
+    };
   },
 });
 

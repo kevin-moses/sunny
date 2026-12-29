@@ -2,6 +2,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { loadHousehold } from "./access";
 import { SENIOR_SENTENCES } from "./mailTypes";
+import { loadLeavingEvent } from "./leaving";
 import { householdOccurrences } from "./occurrences";
 import { entriesInOrder } from "./profileReads";
 import { activeSeniorNotes } from "./seniorNotes";
@@ -78,13 +79,19 @@ function distinct(texts: string[]): string[] {
   return [...new Set(texts)].sort();
 }
 
+function visitWords(event: Pick<Doc<"events">, "title" | "label" | "visitorName">): string {
+  return [event.title, event.label, event.visitorName].filter((t) => t !== undefined).join(" / ");
+}
+
 async function dayPlan(
   ctx: QueryCtx,
   household: Doc<"households">,
   today: string,
+  now: number,
 ): Promise<DayPlan> {
-  const [occurrences, instances] = await Promise.all([
+  const [occurrences, leaving, instances] = await Promise.all([
     householdOccurrences(ctx, household._id, household.timezone, today, today),
+    loadLeavingEvent(ctx, household, now),
     ctx.db
       .query("taskInstances")
       .withIndex("by_household_date", (q) =>
@@ -101,13 +108,17 @@ async function dayPlan(
       ...tasks.map((task) => task.displayLabel),
     ]),
     appointments: [
-      ...events.map((event) =>
-        [event.title, event.label, event.visitorName].filter((t) => t !== undefined).join(" / "),
-      ),
+      ...events.map(visitWords),
       ...tasks
         .filter((task) => task.type === "appointment")
         .map((task) => `${task.title} / ${task.displayLabel}`),
     ],
+    shownVisits: occurrences
+      .filter(
+        ({ event, startsAt }) =>
+          event._id === leaving?.eventId || (event.leaveAt !== undefined && startsAt <= now),
+      )
+      .map(({ event }) => visitWords(event)),
   };
 }
 
@@ -125,7 +136,9 @@ export async function loadWallSources(
   const entries = rows.map(wallEntry);
   const notes = plainOrder([...noteCandidates(entries, today), ...news]);
   const plan =
-    notes.length > 1 ? await dayPlan(ctx, household, today) : { labels: [], appointments: [] };
+    notes.length > 1
+      ? await dayPlan(ctx, household, today, now)
+      : { labels: [], appointments: [], shownVisits: [] };
   return { today, entries, notes, plan, ranking };
 }
 

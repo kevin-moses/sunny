@@ -252,6 +252,24 @@ describe("an appointment email", () => {
     });
   });
 
+  test("a reschedule removes the leave time a caregiver set and tells them in chat", async () => {
+    const h = await setup();
+    const eventId = await insertEvent(h.t, h.householdId, {
+      title: "Eye exam",
+      startsOn: "2026-12-10",
+      startTime: "14:15",
+      leaveAt: "13:30",
+      driver: "Sarah",
+    });
+    await triageEmail(h, clinic(), MOVED_EYE_EXAM);
+    const event = (await rows(h, "events")).find((e) => e._id === eventId)!;
+    expect(event).toMatchObject({ startTime: "10:00", driver: "Sarah" });
+    expect(event.leaveAt).toBeUndefined();
+    expect((await rows(h, "chatPosts")).map((p) => p.body)).toContainEqual(
+      expect.stringContaining("removed its old leave time, 1:30 PM"),
+    );
+  });
+
   test("an unverified sender's reschedule escalates and moves nothing", async () => {
     const h = await setup();
     const eventId = await insertEvent(h.t, h.householdId, {

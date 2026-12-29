@@ -75,6 +75,8 @@ async function change(
     repeatDays?: number[];
     repeatUntil?: string;
     notes?: string;
+    leaveAt?: string;
+    driver?: string;
   },
 ): Promise<void> {
   const [event] = await live(t);
@@ -132,6 +134,30 @@ describe("calendar feeds", () => {
     serve({ uid: "a", start: "20270107T160000Z" });
     expect(await poll(t)).toEqual({ added: 0, changed: 1, removed: 1, unread: 0 });
     expect(await live(t)).toMatchObject([{ startsOn: "2027-01-07", startTime: "11:00" }]);
+  });
+
+  it("removes a leave time when the calendar moves the start, and tells the caregivers", async () => {
+    const t = makeBackend();
+    const householdId = await createFamilyHousehold(t);
+    serve({ ...JAN_5, place: "Leave at 9:15, Sarah drives" });
+    await connect(t, householdId);
+    expect((await live(t))[0]).not.toHaveProperty("leaveAt");
+    expect((await live(t))[0]).not.toHaveProperty("driver");
+    await change(t, householdId, { leaveAt: "09:15", driver: "Sarah" });
+    const notices = async () =>
+      await t.run(async (ctx) => (await ctx.db.query("chatPosts").collect()).map((p) => p.body));
+    serve({ uid: "a", start: "20270106T150000Z" });
+    await poll(t);
+    expect(await live(t)).toMatchObject([{ startsOn: "2027-01-06", leaveAt: "09:15" }]);
+    expect(await notices()).toEqual([]);
+    serve({ uid: "a", start: "20270106T140000Z" });
+    await poll(t);
+    const [event] = await live(t);
+    expect(event).toMatchObject({ startTime: "09:00", driver: "Sarah" });
+    expect(event!.leaveAt).toBeUndefined();
+    expect(await notices()).toEqual([
+      expect.stringContaining("removed its old leave time, 9:15 AM"),
+    ]);
   });
 
   it("keeps edits and cancellations made in Sunny until the calendar changes", async () => {

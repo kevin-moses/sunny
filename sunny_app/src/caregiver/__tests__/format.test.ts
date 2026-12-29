@@ -66,6 +66,9 @@ function makeEvent(
     startTime: '14:00',
     place: null,
     visitorName: null,
+    leaveAt: null,
+    driver: null,
+    directions: null,
     localDate: '2026-10-29',
     ...overrides,
   } as EventOccurrence;
@@ -350,6 +353,19 @@ describe('eventsForDate', () => {
     expect(rows.map((r) => r.label)).toEqual(['Walk', 'Late']);
     expect(rows.map((r) => r.id)).toEqual(['e1-2026-10-29', 'e2-2026-10-29']);
     expect(rows.every((r) => r.kind === 'event')).toBe(true);
+  });
+
+  it('says when to leave, who drives and the steps under the event, and nothing without them', () => {
+    const row = (fields: Partial<EventOccurrence>) =>
+      eventsOf(makeDay({ eventsToday: [makeEvent(fields)] }), '2026-10-29')[0]!;
+    expect(row({ leaveAt: '13:15', driver: 'Sarah' })).toMatchObject({
+      detail: 'Leave at 1:15 PM. Sarah is driving.',
+      accessibilityLabel: '2:00 PM, Cardiology. Leave at 1:15 PM. Sarah is driving.',
+    });
+    expect(row({ leaveAt: '13:15', directions: ['Take the B12 bus.', 'Get off'] }).detail).toBe(
+      'Leave at 1:15 PM. 1. Take the B12 bus. 2. Get off.',
+    );
+    expect(row({}).detail).toBeNull();
   });
 
   it('never includes tasks, for today or a later day', () => {

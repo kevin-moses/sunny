@@ -89,6 +89,7 @@ function wallView(overrides: Partial<WallView> = {}): WallView {
     ],
     numbers: [{ id: SARAH.id, name: 'Sarah', phone: '718-555-0142', slot: 1 }],
     moreNumbers: [],
+    leaving: null,
     ...overrides,
   };
 }

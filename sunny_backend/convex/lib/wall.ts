@@ -56,6 +56,7 @@ export interface Wall {
 export interface DayPlan {
   labels: string[];
   appointments: string[];
+  shownVisits: string[];
 }
 
 export interface NumberChoice {
@@ -210,7 +211,9 @@ export function orderNotes(
   entries: WallEntry[],
   plan: DayPlan,
 ): WallCandidate[] {
-  const doctors = visitedDoctors(entries, plan.appointments);
+  const doctors = visitedDoctors(entries, plan.appointments).filter(
+    (phrases) => !plan.shownVisits.some((visit) => names(visit, phrases)),
+  );
   const forVisit = (note: WallCandidate): boolean =>
     doctors.some((phrases) => names(note.full, phrases));
   const ordered = judgedOrder(notes, scoreOf);
