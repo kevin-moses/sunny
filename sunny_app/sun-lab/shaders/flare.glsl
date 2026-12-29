@@ -45,5 +45,5 @@ vec3 sunFlare(vec2 p, SunFrame f, FlareParams q) {
   float shaft = exp(-sunSquare((v.x * axis.y - v.y * axis.x) / (length(axis) * (0.03 + 0.1 * r))));
   float forward = max(dot(v, axis), 0.0) / length(axis);
   ghosts += f.ember.rgb * shaft * 0.35 * smoothstep(0.0, 0.2, forward) * exp(-forward / 0.7);
-  return light + ghosts * q.ghosts * power * f.rise;
+  return light + ghosts * q.ghosts * f.rise;
 }

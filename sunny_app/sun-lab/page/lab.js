@@ -40,12 +40,13 @@
   const freshSettings = (design) => ({
     ...startValues(design.params),
     ...startValues(LAB.controls),
-    ...LAB.palette,
   });
   const state = {
     design: LAB.designs[0].id,
     screen: 'welcome',
-    paper: false,
+    button: LAB.buttons[0].name,
+    colours: { ...LAB.palette },
+    defaultColours: LAB.palette,
     sharpness: matchMedia('(max-width:699px)').matches ? 0.5 : 0.75,
     settings: Object.fromEntries(LAB.designs.map((design) => [design.id, freshSettings(design)])),
   };
@@ -62,7 +63,9 @@
       }
       if (state.settings[saved.design]) state.design = saved.design;
       if (SCREENS[saved.screen]) state.screen = saved.screen;
-      state.paper = saved.paper === true;
+      if (JSON.stringify(saved.defaultColours) === JSON.stringify(LAB.palette))
+        Object.assign(state.colours, saved.colours);
+      if (LAB.buttons.some(({ name }) => name === saved.button)) state.button = saved.button;
       if (saved.sharpness >= 0.25 && saved.sharpness <= 1) state.sharpness = saved.sharpness;
     } catch (error) {
       console.warn('Saved settings could not be read', error);
@@ -124,12 +127,18 @@
   }
 
   function thumbnails() {
+    motion.picture = null;
     const width = 108;
     const height = 204;
     for (const design of LAB.designs) {
       canvas.width = width;
       canvas.height = height;
-      draw(design, { ...freshSettings(design), time: 20, lift: 0, calm: 0 }, width, height);
+      draw(
+        design,
+        { ...freshSettings(design), ...state.colours, time: 20, lift: 0, calm: 0 },
+        width,
+        height,
+      );
       const thumb = $(`pick-${design.id}`).firstElementChild;
       thumb.width = width;
       thumb.height = height;
@@ -153,6 +162,7 @@
     const risen = values.rise * (1 - motion.typing) + values.rise * values.crest * motion.typing;
     const frame = {
       ...values,
+      ...state.colours,
       time: motion.time,
       lift: motion.typing * KEYBOARD,
       rise: riseNow(now, risen),
@@ -190,9 +200,10 @@
 
   function swatch(key) {
     const row = document.createElement('label');
-    row.innerHTML = `${key[0].toUpperCase()}${key.slice(1)}<input id="set-${key}" type="color" value="${settings()[key]}">`;
+    row.innerHTML = `${key[0].toUpperCase()}${key.slice(1)}<input id="set-${key}" type="color" value="${state.colours[key]}">`;
     row.lastElementChild.addEventListener('input', ({ target }) => {
-      settings()[key] = target.value;
+      state.colours[key] = target.value;
+      markSunColours();
       save();
     });
     return row;
@@ -205,18 +216,41 @@
     $('params').replaceChildren(...design.params.map((spec) => slider(spec, settings())));
     $('controls').replaceChildren(...LAB.controls.map((spec) => slider(spec, settings())));
     $('colours').replaceChildren(...paletteKeys.map(swatch));
+    markSunColours();
     for (const { id } of LAB.designs)
       $(`pick-${id}`).setAttribute('aria-current', String(id === design.id));
+  }
+
+  function markPressed(group, chosen) {
+    for (const button of $(group).children)
+      button.setAttribute('aria-pressed', String(button.value === chosen));
+  }
+
+  function swatchButton(name, colours, onClick) {
+    const button = document.createElement('button');
+    button.className = 'swatch';
+    button.value = name;
+    button.innerHTML = colours.map((colour) => `<i style="background:${colour}"></i>`).join('');
+    button.append(name);
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function markSunColours() {
+    const match = LAB.sunColours.find(({ colours }) =>
+      paletteKeys.every((key) => colours[key] === state.colours[key]),
+    );
+    markPressed('sunColours', match?.name);
   }
 
   function showScreen() {
     const { html, typing } = SCREENS[state.screen];
     $('screen').innerHTML = typing ? html + keyboard : html;
     $('screen').classList.toggle('typing', typing === true);
-    document.body.classList.toggle('paper', state.paper);
-    $('paper').setAttribute('aria-pressed', String(state.paper));
-    for (const id of Object.keys(SCREENS))
-      $(`screen-${id}`).setAttribute('aria-pressed', String(id === state.screen));
+    const chosen = LAB.buttons.find(({ name }) => name === state.button);
+    $('screen').style.setProperty('--button', chosen.color);
+    markPressed('buttons', state.button);
+    markPressed('screens', state.screen);
   }
 
   function choose(id) {
@@ -271,7 +305,7 @@
     )
     .join('');
   $('screens').innerHTML = Object.entries(SCREENS)
-    .map(([id, { label }]) => `<button id="screen-${id}">${label}</button>`)
+    .map(([id, { label }]) => `<button id="screen-${id}" value="${id}">${label}</button>`)
     .join('');
   for (const { id } of LAB.designs) $(`pick-${id}`).addEventListener('click', () => choose(id));
   for (const id of Object.keys(SCREENS))
@@ -280,11 +314,25 @@
       showScreen();
       save();
     });
-  $('paper').addEventListener('click', () => {
-    state.paper = !state.paper;
-    showScreen();
-    save();
-  });
+  $('buttons').replaceChildren(
+    ...LAB.buttons.map(({ name, color }) =>
+      swatchButton(name, [color], () => {
+        state.button = name;
+        showScreen();
+        save();
+      }),
+    ),
+  );
+  $('sunColours').replaceChildren(
+    ...LAB.sunColours.map(({ name, colours }) =>
+      swatchButton(name, [colours.ember, colours.flame, colours.gold], () => {
+        Object.assign(state.colours, colours);
+        thumbnails();
+        showDesign();
+        save();
+      }),
+    ),
+  );
   $('sunrise').addEventListener('click', () => {
     motion.sunriseAt = performance.now();
   });
@@ -295,7 +343,12 @@
   $('copySettings').addEventListener('click', () =>
     copy(
       JSON.stringify(
-        { design: state.design, changed: changed(current()), all: settings() },
+        {
+          design: state.design,
+          changed: changed(current()),
+          all: settings(),
+          colours: state.colours,
+        },
         null,
         2,
       ),

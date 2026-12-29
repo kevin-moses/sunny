@@ -6,22 +6,30 @@ Dec 28, 2026. A set of animated sun backgrounds for the phone's intro and setup 
 
 | Design | What it draws |
 |---|---|
-| Limb | The edge of the solar disc: granules, dark filaments, a thin rim, spicules, red air above |
+| Limb | The edge of the solar disc: granules, dark filaments, a thin rim, spicules, glowing air above |
 | First light | Beams from a point on the horizon, with a floor reflection |
 | Lens | A low sun with a starburst and a chain of aperture ghosts |
 | Surface | A close view of plasma that breaks up into black |
 | Prominence | Plasma moving along magnetic arches above a dark limb |
 | Eclipse | A black disc with a ring, a corona and one bright bead |
-| Halo | A flat sun in the app's orange and gold, with rings that move outward |
+| Halo | A flat sun in the app's yellows, with rings that move outward |
 
 Every design also takes `rise` (0 is before dawn, 1 is fully up), `energy` (0 to 1, meant for the voice level), four palette colours, exposure, and `calm`, which darkens the upper screen behind text. Each has a "quiet" preset.
+
+## Colours
+
+The build reads the background, accents and dark amber from `src/theme/colors.ts`, so the page follows the app's theme after a rebuild. The page has three sets of sun colours, listed in `designs.js`:
+
+- Amber dusk, the default: the app's yellow and cream over a burnt orange that is not in the app's palette.
+- All yellow: only colours from the app's theme. The designs lose some depth, most of all Surface.
+- Red sun: the colours from before the app moved to yellow.
 
 ## Commands
 
 From `sunny_app/sun-lab`:
 
 - `npm run build` writes `dist/index.html` (the tuning page, one file) and `dist/SunShaders.metal`.
-- `npm run verify` checks the Metal port. It needs `clang++` and Playwright (`npm install`, then `npx playwright install chromium`).
+- `npm run verify` checks the Metal port. Both need Node 22.18 or later, which can load the TypeScript theme file. The check also needs `clang++` and Playwright (`npm install`, then `npx playwright install chromium`).
 
 To add a slider or change a range or default, edit `designs.js`; the build generates the parameter struct for both languages from it.
 
@@ -61,9 +69,9 @@ The recommendation is the `MTKView` module, because these shaders are soft enoug
 
 ## Findings that affect the app
 
-- The join code and email screens open with the keyboard up, which hides the bottom 40% of the phone. The page moves the horizon to the top of the keyboard and lowers the sun, so that only its crest shows. With the sun at full height, the subtitle's lowest contrast was 2.9:1 on Surface and 3.6:1 on First light. Lowered, every design is at 8.2:1 or more.
-- These figures come from the brightest pixel behind the text in one frame per design, so a moving design can go a little lower. On the welcome screen the subtitle's lowest contrast is 6.7:1 (Lens) with `energy` at 0 and 4.2:1 (Lens) with `energy` at 1.
-- `FormScreen` uses dark text on `#FAE6CC`. A black background needs light text, a light status bar, a new input style and lighter error text.
+- The join code and email screens open with the keyboard up, which hides the bottom 40% of the phone. The page moves the horizon to the top of the keyboard and lowers the sun, so that only its crest shows. With the sun at full height, the subtitle's lowest contrast was 2.9:1 on Surface and 3.6:1 on First light. Lowered, every design is at 7.9:1 or more.
+- These figures come from the brightest pixel behind the text in one frame per design, so a moving design can go a little lower. On the welcome screen the subtitle's lowest contrast is 7.4:1 (Lens) with `energy` at 0 and 4.2:1 (Lens) with `energy` at 1.
+- `FormScreen` uses dark text on `#FFF9E6`. A black background needs light text, a light status bar, a new input style and lighter error text.
 - `SENIOR_UI_RESEARCH.md` recommends a light ground and no animation for seniors. Most setup screens are read by a caregiver, but the join code screen is on the senior's phone.
-- `SPEC.md` keeps orange for the Talk key. Orange setup buttons also blend into an orange sun, so the page has a switch for paper-coloured buttons.
+- Yellow buttons are close in colour to a yellow sun. The page can show the buttons in any of the app's four accents or in the cream of the background.
 - With Reduce Motion on, the background should be a still frame. The page starts paused in that case.

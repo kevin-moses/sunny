@@ -86,7 +86,7 @@ vec4 sunFinish(vec3 light, vec2 frag, SunFrame f) {
   float quiet = 1.0 - f.calm * smoothstep(0.35, 0.8, height);
   vec3 glow = max(light, vec3(0.0)) * (f.exposure * quiet);
   float peak = max(max(glow.r, glow.g), max(glow.b, 0.0001));
-  float shown = 1.0 - exp(-1.9 * peak);
+  float shown = 1.0 - exp(-peak * (1.5 + 1.3 * peak));
   vec3 color = mix(glow * (shown / peak), vec3(shown), 0.55 * smoothstep(1.0, 3.5, peak));
   float grain = sunHash(frag + vec2(0.5, 0.25)) + sunHash(frag + vec2(37.5, 11.25)) - 1.0;
   color += vec3(grain / 255.0) * smoothstep(0.0, 0.01, color.r);

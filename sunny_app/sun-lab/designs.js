@@ -1,3 +1,10 @@
+const {
+  ACCENT_TEXT_ON_LIGHT,
+  BACKGROUND,
+  CORE_YELLOW,
+  PALETTE: ACCENTS,
+} = require('../src/theme/colors.ts');
+
 const param = (key, label, min, max, value) => ({ key, label, min, max, value, step: 0.01 });
 const count = (key, label, min, max, value) => ({ key, label, min, max, value, step: 1 });
 
@@ -10,13 +17,35 @@ const FRAME_CONTROLS = [
   param('calm', 'Darken behind text', 0, 1, 0.5),
 ];
 
-const PALETTE = { ember: '#A81C06', flame: '#F0620F', gold: '#FABF39', core: '#FFF3D6' };
+const DEEP_AMBER = ACCENTS.find(({ name }) => name === 'Deep amber').color;
+
+const SUN_COLOURS = [
+  {
+    name: 'Amber dusk',
+    colours: { ember: '#8F3A00', flame: '#F58A00', gold: CORE_YELLOW, core: BACKGROUND },
+  },
+  {
+    name: 'All yellow',
+    colours: {
+      ember: ACCENT_TEXT_ON_LIGHT,
+      flame: DEEP_AMBER,
+      gold: CORE_YELLOW,
+      core: BACKGROUND,
+    },
+  },
+  {
+    name: 'Red sun',
+    colours: { ember: '#A81C06', flame: '#F0620F', gold: '#FABF39', core: '#FFF3D6' },
+  },
+];
+const PALETTE = SUN_COLOURS[0].colours;
 
 const DESIGNS = [
   {
     id: 'limb',
     name: 'Limb',
-    about: 'The edge of the sun through a solar telescope: granulated disc, hairline rim, red air.',
+    about:
+      'The edge of the sun through a solar telescope: granulated disc, hairline rim, glowing air.',
     params: [
       param('height', 'Horizon height', 0, 1.2, 0.5),
       param('radius', 'Disc radius', 0.4, 3, 0.78),
@@ -66,7 +95,7 @@ const DESIGNS = [
       param('reach', 'Starburst length', 0.1, 2, 0.9),
       param('glow', 'Glow', 0, 2, 0.8),
       param('streak', 'Anamorphic streak', 0, 2, 0.5),
-      param('ghosts', 'Ghosts', 0, 2, 0.55),
+      param('ghosts', 'Ghosts', 0, 2, 0.4),
       param('ghostSize', 'Ghost size', 0.2, 2.5, 1.4),
       count('sides', 'Aperture blades', 5, 9, 6),
     ],
@@ -144,4 +173,4 @@ const DESIGNS = [
 
 const FRAME_FIELDS = ['time', 'rise', 'energy', 'lift', 'exposure', 'calm'];
 
-module.exports = { FRAME_FIELDS, FRAME_CONTROLS, PALETTE, DESIGNS };
+module.exports = { FRAME_FIELDS, FRAME_CONTROLS, SUN_COLOURS, PALETTE, DESIGNS };
