@@ -11,6 +11,7 @@ import { colors } from '../theme/colors';
 import { type } from '../theme/typography';
 import { ScreenHeader } from './CaregiverComponents';
 import { buildTranscript, hasInProgress, type TranscriptEntry } from './format';
+import { PhoneOfferActions } from './PhoneOfferActions';
 import { useTabBarInset } from './tabBarInset';
 import { useWordingPlayer, type WordingPlayer } from './useWordingPlayer';
 import { WordingCard } from './WordingCard';
@@ -48,7 +49,12 @@ function TranscriptRow({ entry, player }: { entry: TranscriptEntry; player: Word
     );
   }
   if (entry.kind === 'sunny') {
-    return <AgentMessage text={entry.text} textStyle={textStyle} inset={32} label={entry.label} />;
+    return (
+      <View>
+        <AgentMessage text={entry.text} textStyle={textStyle} inset={32} label={entry.label} />
+        {entry.phoneOffer !== null && <PhoneOfferActions offer={entry.phoneOffer} />}
+      </View>
+    );
   }
   return (
     <View accessible accessibilityLabel={entry.text} style={styles.statusRow}>

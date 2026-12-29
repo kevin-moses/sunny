@@ -132,6 +132,7 @@ function makePost(overrides: Partial<Record<keyof ChatPost, unknown>> = {}): Cha
     localDate: '2026-10-28',
     createdAt: 1,
     mailHeader: null,
+    phoneOffer: null,
     ...overrides,
   } as ChatPost;
 }

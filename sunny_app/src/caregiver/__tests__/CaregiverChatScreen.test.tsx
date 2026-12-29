@@ -9,7 +9,16 @@ import { callMutation } from '../../backend/api';
 import { useQueryWithStatus } from '../../backend/convex';
 import type { HouseholdId } from '../../backend/convexApi';
 import { AgentMessage } from '../../components/ChatMessages';
+import { PrimaryButton } from '../../components/PrimaryButton';
 import { CaregiverChatScreen } from '../CaregiverChatScreen';
+import {
+  KEEP_OLD_LABEL,
+  NOT_NOW_LABEL,
+  PhoneOfferActions,
+  UNDO_LABEL,
+  USE_LABEL,
+  USE_NEW_LABEL,
+} from '../PhoneOfferActions';
 import { PLAY_FAILED_TEXT, PLAY_LABEL, STOP_LABEL, WordingCard } from '../WordingCard';
 
 jest.mock('../../backend/convex', () => ({ convex: {}, useQueryWithStatus: jest.fn() }));
@@ -69,6 +78,7 @@ const THREAD = [
     localDate: '2026-11-13',
     createdAt: 2,
     mailHeader: null,
+    phoneOffer: null,
   },
   {
     type: 'request',
@@ -221,6 +231,7 @@ describe('CaregiverChatScreen', () => {
         receivedDate: '2026-11-13',
         receivedTime: '09:00',
       },
+      phoneOffer: null,
     };
     const renderer = await renderChat(true, [mail]);
     const message = renderer.root.findByType(AgentMessage);
@@ -245,6 +256,7 @@ describe('CaregiverChatScreen', () => {
       localDate: '2026-11-13',
       createdAt: 7,
       mailHeader: null,
+      phoneOffer: null,
     };
     const renderer = await renderChat(true, [mail]);
     const message = renderer.root.findByType(AgentMessage);
@@ -265,6 +277,7 @@ describe('CaregiverChatScreen', () => {
       localDate: '2026-11-13',
       createdAt: 6,
       mailHeader: null,
+      phoneOffer: null,
     };
     const renderer = await renderChat(true, [mailbox]);
     expect(texts(renderer)).toContain('Sunny now reads mom@example.com.');
@@ -278,6 +291,125 @@ describe('CaregiverChatScreen', () => {
     expect(texts(renderer)).toContain('Morning pills: confirmed late at 9:10.');
     expect(renderer.root.findAllByType(TextInput)).toHaveLength(0);
     expect(texts(renderer).some((t) => t.startsWith('Viewers can read'))).toBe(true);
+  });
+});
+
+describe('phone numbers from email', () => {
+  const BODY = 'An email says Dr. Patel has a new number, 718-555-0199.';
+
+  function offerThread(phoneOffer: Record<string, unknown>, body = BODY) {
+    return [
+      {
+        type: 'post',
+        id: 'p9',
+        householdId: HOUSEHOLD,
+        kind: 'mail',
+        body,
+        localDate: '2026-11-13',
+        createdAt: 9,
+        mailHeader: {
+          senderName: 'Dr. Patel',
+          senderAddress: 'office@pate1family.example',
+          senderVerified: true,
+          subject: 'Our number',
+          receivedDate: '2026-11-13',
+          receivedTime: '09:00',
+        },
+        phoneOffer: { id: 'offer_1', action: 'decide', replaces: true, ...phoneOffer },
+      },
+    ];
+  }
+
+  function buttons(renderer: ReactTestRenderer) {
+    return renderer.root
+      .findAllByType(PhoneOfferActions)
+      .flatMap((offer) => offer.findAllByType(PrimaryButton));
+  }
+
+  const labels = (renderer: ReactTestRenderer) => buttons(renderer).map((b) => b.props.label);
+
+  async function press(renderer: ReactTestRenderer, label: string) {
+    const button = buttons(renderer).find((b) => b.props.label === label)!;
+    await act(async () => {
+      await button.props.onPress();
+    });
+  }
+
+  it.each([
+    [{ replaces: true }, [USE_NEW_LABEL, KEEP_OLD_LABEL]],
+    [{ replaces: false }, [USE_LABEL, NOT_NOW_LABEL]],
+    [{ action: 'undo' }, [UNDO_LABEL]],
+    [{ action: null }, []],
+  ])('shows the buttons of %j', async (offer, expected) => {
+    const renderer = await renderChat(true, offerThread(offer));
+    expect(labels(renderer)).toEqual(expected);
+    expect(texts(renderer)).toContain(BODY);
+  });
+
+  it('shows the whole sender address above the text', async () => {
+    const renderer = await renderChat(true, offerThread({}));
+    expect(renderer.root.findByType(AgentMessage).props.label).toContain(
+      'From: Dr. Patel <office@pate1family.example>',
+    );
+  });
+
+  it('a viewer reads the post without buttons', async () => {
+    const renderer = await renderChat(false, offerThread({ action: null }));
+    expect(texts(renderer)).toContain(BODY);
+    expect(buttons(renderer)).toHaveLength(0);
+  });
+
+  it.each([
+    [USE_NEW_LABEL, true],
+    [KEEP_OLD_LABEL, false],
+  ])('%s sends the decision', async (label, use) => {
+    mockCall.mockResolvedValue({ state: 'approved', refused: null });
+    const renderer = await renderChat(true, offerThread({}));
+    await press(renderer, label);
+    expect(mockCall).toHaveBeenCalledTimes(1);
+    expect(getFunctionName(mockCall.mock.calls[0]![0] as never)).toBe('phoneOffers:decide');
+    expect(mockCall.mock.calls[0]![1]).toEqual({ offerId: 'offer_1', use });
+  });
+
+  it('Undo undoes the approval', async () => {
+    mockCall.mockResolvedValue({ state: 'undone', refused: null });
+    const renderer = await renderChat(true, offerThread({ action: 'undo' }));
+    await press(renderer, UNDO_LABEL);
+    expect(getFunctionName(mockCall.mock.calls[0]![0] as never)).toBe('phoneOffers:undo');
+    expect(mockCall.mock.calls[0]![1]).toEqual({ offerId: 'offer_1' });
+  });
+
+  it('disables both buttons while a decision is sent', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    mockCall.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const renderer = await renderChat(true, offerThread({}));
+    await act(async () => {
+      buttons(renderer)[0]!.props.onPress();
+    });
+    expect(buttons(renderer).map((b) => b.props.disabled)).toEqual([true, true]);
+    await act(async () => finish({ state: 'approved', refused: null }));
+    expect(buttons(renderer).map((b) => b.props.disabled)).toEqual([false, false]);
+  });
+
+  it('keeps the reason for a refusal on screen after the buttons go', async () => {
+    const refused = 'This number can no longer be used from here.';
+    mockCall.mockResolvedValue({ state: 'superseded', refused });
+    const renderer = await renderChat(true, offerThread({}));
+    await press(renderer, USE_NEW_LABEL);
+    mockQuery.mockReturnValue({ status: 'success', data: offerThread({ action: null }) });
+    await act(async () => {
+      renderer.update(<Chat canSend active />);
+    });
+    expect(buttons(renderer)).toHaveLength(0);
+    expect(texts(renderer)).toContain(refused);
+  });
+
+  it('says so when Sunny cannot be reached and leaves the buttons', async () => {
+    mockCall.mockRejectedValue(new Error('Network request failed'));
+    const renderer = await renderChat(true, offerThread({}));
+    await press(renderer, USE_NEW_LABEL);
+    expect(texts(renderer).some((t) => t.startsWith('Could not reach Sunny.'))).toBe(true);
+    expect(labels(renderer)).toEqual([USE_NEW_LABEL, KEEP_OLD_LABEL]);
   });
 });
 

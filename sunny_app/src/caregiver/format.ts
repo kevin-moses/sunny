@@ -28,6 +28,8 @@ export type AgentRequest = Extract<ChatItem, { type: 'request' }>;
 
 export type ChatPost = Extract<ChatItem, { type: 'post' }>;
 
+export type PhoneOffer = NonNullable<ChatPost['phoneOffer']>;
+
 export type MailHeader = NonNullable<ChatPost['mailHeader']>;
 
 export const DIGEST_LABEL = 'Daily summary';
@@ -408,6 +410,7 @@ export interface TranscriptEntry {
   speaker: string | null;
   label: string | null;
   wording: TaskWording | null;
+  phoneOffer: PhoneOffer | null;
 }
 
 export function otherTimesCaption(wording: TaskWording): string | null {
@@ -467,9 +470,16 @@ function requestEntries(request: AgentRequest, userId: string | null): Transcrip
       speaker: messageSpeaker(request.requestedBy, request.requestedByName, userId),
       label: null,
       wording: null,
+      phoneOffer: null,
     },
   ];
-  const line = { id: `${request.id}-status`, speaker: null, label: null, wording: null };
+  const line = {
+    id: `${request.id}-status`,
+    speaker: null,
+    label: null,
+    wording: null,
+    phoneOffer: null,
+  };
   if (request.status === 'queued' || request.status === 'running') {
     entries.push({ ...line, kind: 'working', text: WORKING_TEXT });
   } else if (request.status === 'failed') {
@@ -503,6 +513,7 @@ function postEntry(post: ChatPost): TranscriptEntry {
     speaker: null,
     label: null,
     wording: null,
+    phoneOffer: post.phoneOffer,
   } as const;
   switch (post.kind) {
     case 'digest':
