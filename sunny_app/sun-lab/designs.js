@@ -173,4 +173,13 @@ const DESIGNS = [
 
 const FRAME_FIELDS = ['time', 'rise', 'energy', 'lift', 'exposure', 'calm'];
 
-module.exports = { FRAME_FIELDS, FRAME_CONTROLS, SUN_COLOURS, PALETTE, DESIGNS };
+const APP_DESIGN = DESIGNS.find(({ id }) => id === 'eclipse');
+
+module.exports = {
+  APP_DESIGN,
+  FRAME_FIELDS,
+  FRAME_CONTROLS,
+  SUN_COLOURS,
+  PALETTE,
+  DESIGNS,
+};

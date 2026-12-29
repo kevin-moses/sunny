@@ -54,6 +54,18 @@ export function withAlpha(hex: string, alpha: number): string {
   return `${hex}${byte.toUpperCase()}`;
 }
 
+export const night = {
+  ground: '#000000',
+  text: BACKGROUND,
+  secondaryText: '#DDD8C8',
+  placeholder: '#A8A499',
+  outline: '#8C887D',
+  error: '#FFA99E',
+  backing: withAlpha('#000000', 0.7),
+} as const;
+
 export const ROUNDED_FONT = 'ui-rounded';
 
 export const GRID = 4;
+
+export const FORM_WIDTH = { maxWidth: 420, width: '100%' } as const;

@@ -2,10 +2,18 @@ const fs = require('fs');
 const path = require('path');
 
 const theme = require('../src/theme/colors.ts');
-const { DESIGNS, FRAME_CONTROLS, FRAME_FIELDS, PALETTE, SUN_COLOURS } = require('./designs');
-const { metalLibrary, webglFragment } = require('./generate');
+const {
+  APP_DESIGN,
+  DESIGNS,
+  FRAME_CONTROLS,
+  FRAME_FIELDS,
+  PALETTE,
+  SUN_COLOURS,
+} = require('./designs');
+const { metalLibrary, swiftModule, webglFragment } = require('./generate');
 
 const DIST = path.join(__dirname, 'dist');
+const APP_SHADER = path.join(__dirname, '../modules/sunny-sun/ios/Eclipse.generated.swift');
 
 const designs = DESIGNS.map((design) => ({
   ...design,
@@ -44,4 +52,5 @@ const page = [
 fs.mkdirSync(DIST, { recursive: true });
 fs.writeFileSync(path.join(DIST, 'index.html'), page);
 fs.writeFileSync(path.join(DIST, 'SunShaders.metal'), metalLibrary());
-console.log(`Wrote ${DIST}/index.html and SunShaders.metal`);
+fs.writeFileSync(APP_SHADER, swiftModule(APP_DESIGN));
+console.log(`Wrote ${DIST}/index.html, ${DIST}/SunShaders.metal and ${APP_SHADER}`);

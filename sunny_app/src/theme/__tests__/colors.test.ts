@@ -3,15 +3,17 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { paper } from '../../phone/theme';
-import { ACCENT_TEXT_ON_LIGHT, BACKGROUND, PALETTE } from '../colors';
+import { ACCENT_TEXT_ON_LIGHT, BACKGROUND, night, PALETTE } from '../colors';
 
 const APP_ROOT = join(__dirname, '../../..');
 const READABLE_TEXT = 4.5;
 const READABLE_GRAPHIC = 3;
 
+const byteAt = (hex: string, start: number): number => parseInt(hex.slice(start, start + 2), 16);
+
 function luminance(hex: string): number {
   const [red, green, blue] = [1, 3, 5].map((start) => {
-    const channel = parseInt(hex.slice(start, start + 2), 16) / 255;
+    const channel = byteAt(hex, start) / 255;
     return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
   });
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
@@ -34,6 +36,27 @@ describe('accent palette', () => {
 
   it('has an accent text colour that reads on the background', () => {
     expect(contrast(ACCENT_TEXT_ON_LIGHT, BACKGROUND)).toBeGreaterThanOrEqual(READABLE_TEXT);
+  });
+});
+
+describe('text on the setup screens', () => {
+  function behindBacking(hex: string): string {
+    const uncovered = 1 - byteAt(night.backing, 7) / 255;
+    const mixed = [1, 3, 5].map((start) => Math.round(byteAt(hex, start) * uncovered));
+    return `#${mixed.map((value) => value.toString(16).padStart(2, '0')).join('')}`;
+  }
+
+  it.each(['text', 'secondaryText', 'error'] as const)(
+    '%s reads over the brightest part of the sun',
+    (name) => {
+      expect(contrast(night[name], behindBacking(BACKGROUND))).toBeGreaterThanOrEqual(
+        READABLE_TEXT,
+      );
+    },
+  );
+
+  it.each(['placeholder', 'outline'] as const)('%s reads on the black ground', (name) => {
+    expect(contrast(night[name], night.ground)).toBeGreaterThanOrEqual(READABLE_TEXT);
   });
 });
 

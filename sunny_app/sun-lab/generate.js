@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { DESIGNS, FRAME_FIELDS, PALETTE } = require('./designs');
+const { DESIGNS, FRAME_CONTROLS, FRAME_FIELDS, PALETTE } = require('./designs');
 
 const SHADERS = path.join(__dirname, 'shaders');
 const read = (name) => fs.readFileSync(path.join(SHADERS, name), 'utf8');
@@ -68,4 +68,31 @@ const metalLibrary = (designs = DESIGNS) =>
     ]),
   ].join('\n');
 
-module.exports = { webglFragment, metalLibrary, entryPoint, paramsType };
+const startValue = (controls, key) => controls.find((control) => control.key === key)?.value ?? 0;
+const swiftFloat = (name, value) => `    var ${name}: Float = ${value}`;
+const swiftColour = ([name, hex]) => {
+  const channels = [1, 3, 5].map((at) => `0x${hex.slice(at, at + 2)}`);
+  return `    var ${name} = SIMD4<Float>(${channels.join(', ')}, 0xFF) / 0xFF`;
+};
+
+const swiftModule = (design) => `struct SunFrame {
+    var size = SIMD2<Float>(1, 1)
+${FRAME_FIELDS.map((key) => swiftFloat(key, startValue(FRAME_CONTROLS, key))).join('\n')}
+${Object.entries(PALETTE).map(swiftColour).join('\n')}
+}
+
+struct ${paramsType(design)} {
+${design.params.map(({ key, value }) => swiftFloat(key, value)).join('\n')}
+}
+
+enum ${capital(design.id)}Tuning {
+    static let crest: Float = ${startValue(FRAME_CONTROLS, 'crest')}
+    static let speed: Float = ${startValue(FRAME_CONTROLS, 'speed')}
+}
+
+let ${design.id}ShaderSource = #"""
+${metalLibrary([design])}
+"""#
+`;
+
+module.exports = { webglFragment, metalLibrary, swiftModule, entryPoint, paramsType };
