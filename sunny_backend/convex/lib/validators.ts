@@ -21,6 +21,10 @@ export const DEVICE_KEYS = ["done", "talk"] as const;
 export const deviceKey = v.union(...DEVICE_KEYS.map((key) => v.literal(key)));
 export type DeviceKey = Infer<typeof deviceKey>;
 
+export const CAROUSEL_PAGES = ["now", "today", "know"] as const;
+export const carouselPage = v.union(...CAROUSEL_PAGES.map((page) => v.literal(page)));
+export type CarouselPage = Infer<typeof carouselPage>;
+
 export const DEVICE_VIAS = ["button", "widget", "live_activity", "phone_app"] as const;
 export const deviceVia = v.union(...DEVICE_VIAS.map((via) => v.literal(via)));
 export type DeviceVia = Infer<typeof deviceVia>;
@@ -200,7 +204,22 @@ export const lifeCategory = v.union(
   v.literal("other"),
 );
 
+export type LifeCategory = Infer<typeof lifeCategory>;
+
 export const LIFE_CATEGORIES: readonly string[] = lifeCategory.members.map((m) => m.value);
+
+export const wallSetting = v.union(
+  v.object({ show: v.literal("always") }),
+  v.object({ show: v.literal("until"), date: v.string() }),
+  v.object({ show: v.literal("on"), date: v.string() }),
+);
+export type WallSetting = Infer<typeof wallSetting>;
+
+export const nowPin = v.object({ from: v.string(), to: v.union(v.string(), v.null()) });
+export type NowPin = Infer<typeof nowPin>;
+
+export const storedNowPin = nowPin.extend({ pinnedAt: v.number() });
+export type StoredNowPin = Infer<typeof storedNowPin>;
 
 export const memorySource = v.union(v.literal("caregiver"), v.literal("senior"));
 

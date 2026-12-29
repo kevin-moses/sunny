@@ -1,11 +1,10 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { EARLY_CONFIRM_MS, seniorCanConfirm } from "./confirmRule";
+import { canonicalJson, fnv1a64 } from "./contentHash";
 import {
   buildAgenda,
-  canonicalJson,
   doneTarget,
-  fnv1a64,
   isDue,
   loadDeviceDay,
   nowCard,

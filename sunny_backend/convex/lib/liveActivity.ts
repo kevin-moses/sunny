@@ -4,7 +4,8 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { loadHousehold } from "./access";
 import { liveActivityStartMessage, seconds, utf8Length } from "./apnsPayload";
 import { isDoneState } from "./confirmRule";
-import { canonicalJson, isDue } from "./deviceState";
+import { canonicalJson } from "./contentHash";
+import { isDue } from "./deviceState";
 import { taskCards, timelineTask } from "./phoneTimeline";
 import { minutes } from "./time";
 import type {

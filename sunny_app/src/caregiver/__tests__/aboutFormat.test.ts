@@ -20,7 +20,15 @@ import {
 } from '../aboutFormat';
 
 function entry(id: string, category: ProfileEntry['category'], name: string): ProfileEntry {
-  return { id: id as ProfileEntry['id'], category, name, details: null };
+  return {
+    id: id as ProfileEntry['id'],
+    category,
+    name,
+    details: null,
+    phone: null,
+    wall: null,
+    nowPin: null,
+  };
 }
 
 function fact(fields: Partial<MemoryFact> = {}): MemoryFact {

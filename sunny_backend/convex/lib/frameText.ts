@@ -194,6 +194,20 @@ function truncate(text: string, style: TextStyle, maxWidth: number): string {
   return ELLIPSIS;
 }
 
+export function clipAtWord(text: string, style: TextStyle, maxWidth: number): string {
+  if (measure(text, style) <= maxWidth) return text;
+  const mark = face(style.face).glyphs.has(ELLIPSIS.codePointAt(0)!) ? ELLIPSIS : "";
+  const words = text.split(" ");
+  for (let count = words.length - 1; count > 0; count -= 1) {
+    const kept = words
+      .slice(0, count)
+      .join(" ")
+      .replace(/[\s.,;:(-]+$/, "");
+    if (kept !== "" && measure(`${kept}${mark}`, style) <= maxWidth) return `${kept}${mark}`;
+  }
+  return truncate(text, style, maxWidth);
+}
+
 export interface Lines {
   lines: string[];
   truncated: boolean;

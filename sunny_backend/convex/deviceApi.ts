@@ -133,7 +133,7 @@ export async function findDeviceByTokenHash(
     .unique();
 }
 
-function seenLongAgo(lastSeenAt: number | null | undefined, now: number): boolean {
+export function seenLongAgo(lastSeenAt: number | null | undefined, now: number): boolean {
   return lastSeenAt == null || now - lastSeenAt > LAST_SEEN_INTERVAL_MS;
 }
 

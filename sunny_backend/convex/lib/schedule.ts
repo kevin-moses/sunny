@@ -7,6 +7,7 @@ import { audit } from "./audit";
 import { isDoneState, withTakenBackPressIds } from "./confirmRule";
 import { instanceChanged, instanceGone, taskTextChanged } from "./liveActivitySync";
 import { hasStepProgress, stepPressIds } from "./taskSteps";
+import { wallDayPlanChanged } from "./wallRefresh";
 import { requestWidgetRefresh } from "./widgetRefresh";
 import { shownOn } from "./today";
 import { addDays, isoWeekday, localDate, minutes, zonedInstant } from "./time";
@@ -333,6 +334,7 @@ export async function insertTask(
   await auditTask(ctx, actor, "insert", taskId, row);
   await expandTasks(ctx, now, { taskId });
   await requestWidgetRefresh(ctx, actor, row.householdId);
+  await wallDayPlanChanged(ctx, row.householdId);
   return taskId;
 }
 
@@ -353,6 +355,7 @@ export async function patchTask(
     await restartStepsShownToday(ctx, actor, updated, now);
   }
   await requestWidgetRefresh(ctx, actor, updated.householdId);
+  await wallDayPlanChanged(ctx, updated.householdId);
   return updated;
 }
 
@@ -364,6 +367,7 @@ export async function deleteTask(
   await ctx.db.delete(task._id);
   await auditTask(ctx, actor, "delete", task._id, task);
   await requestWidgetRefresh(ctx, actor, task.householdId);
+  await wallDayPlanChanged(ctx, task.householdId);
   await ctx.scheduler.runAfter(0, internal.tasks.purgeTaskData, {
     householdId: task.householdId,
     taskId: task._id,

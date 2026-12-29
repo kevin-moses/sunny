@@ -46,6 +46,7 @@ import type * as lib_blindPhone from "../lib/blindPhone.js";
 import type * as lib_calendarSync from "../lib/calendarSync.js";
 import type * as lib_chatPosts from "../lib/chatPosts.js";
 import type * as lib_confirmRule from "../lib/confirmRule.js";
+import type * as lib_contentHash from "../lib/contentHash.js";
 import type * as lib_conversationLog from "../lib/conversationLog.js";
 import type * as lib_delivery from "../lib/delivery.js";
 import type * as lib_deviceState from "../lib/deviceState.js";
@@ -124,6 +125,10 @@ import type * as lib_validators from "../lib/validators.js";
 import type * as lib_voiceDoses from "../lib/voiceDoses.js";
 import type * as lib_voiceRouting from "../lib/voiceRouting.js";
 import type * as lib_voiceTasks from "../lib/voiceTasks.js";
+import type * as lib_wall from "../lib/wall.js";
+import type * as lib_wallData from "../lib/wallData.js";
+import type * as lib_wallQuestions from "../lib/wallQuestions.js";
+import type * as lib_wallRefresh from "../lib/wallRefresh.js";
 import type * as lib_widgetRefresh from "../lib/widgetRefresh.js";
 import type * as lists from "../lists.js";
 import type * as liveActivity from "../liveActivity.js";
@@ -137,6 +142,7 @@ import type * as serviceHolds from "../serviceHolds.js";
 import type * as sms from "../sms.js";
 import type * as tasks from "../tasks.js";
 import type * as voice from "../voice.js";
+import type * as wall from "../wall.js";
 
 import type {
   ApiFromModules,
@@ -183,6 +189,7 @@ declare const fullApi: ApiFromModules<{
   "lib/calendarSync": typeof lib_calendarSync;
   "lib/chatPosts": typeof lib_chatPosts;
   "lib/confirmRule": typeof lib_confirmRule;
+  "lib/contentHash": typeof lib_contentHash;
   "lib/conversationLog": typeof lib_conversationLog;
   "lib/delivery": typeof lib_delivery;
   "lib/deviceState": typeof lib_deviceState;
@@ -261,6 +268,10 @@ declare const fullApi: ApiFromModules<{
   "lib/voiceDoses": typeof lib_voiceDoses;
   "lib/voiceRouting": typeof lib_voiceRouting;
   "lib/voiceTasks": typeof lib_voiceTasks;
+  "lib/wall": typeof lib_wall;
+  "lib/wallData": typeof lib_wallData;
+  "lib/wallQuestions": typeof lib_wallQuestions;
+  "lib/wallRefresh": typeof lib_wallRefresh;
   "lib/widgetRefresh": typeof lib_widgetRefresh;
   lists: typeof lists;
   liveActivity: typeof liveActivity;
@@ -274,6 +285,7 @@ declare const fullApi: ApiFromModules<{
   sms: typeof sms;
   tasks: typeof tasks;
   voice: typeof voice;
+  wall: typeof wall;
 }>;
 
 /**

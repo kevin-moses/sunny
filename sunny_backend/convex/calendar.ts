@@ -35,6 +35,7 @@ import {
 import { cleanOptional, normalizeWeekdays, requireNonBlank } from "./lib/text";
 import { todayInstances } from "./lib/today";
 import { upcomingTasks } from "./lib/upcomingTasks";
+import { wallDayPlanChanged } from "./lib/wallRefresh";
 import { requestWidgetRefresh } from "./lib/widgetRefresh";
 
 const MAX_LABEL = 80;
@@ -204,6 +205,7 @@ export async function addEventCore(
   await auditEvent(ctx, actor, "insert", event);
   await queueEventSync(ctx, id);
   await requestWidgetRefresh(ctx, actor, householdId);
+  await wallDayPlanChanged(ctx, householdId);
   return eventWithNext(event, household.timezone, now);
 }
 
@@ -244,6 +246,7 @@ export async function updateEventCore(
   if (EVENT_FIELD_KEYS.some((k) => JSON.stringify(current[k]) !== JSON.stringify(event[k]))) {
     await queueEventSync(ctx, eventId);
     await requestWidgetRefresh(ctx, actor, householdId);
+    await wallDayPlanChanged(ctx, householdId);
   }
   return eventWithNext(event, household.timezone, now);
 }
@@ -261,6 +264,7 @@ export async function cancelEventCore(
   await auditEvent(ctx, actor, "cancel", event);
   await queueEventSync(ctx, eventId);
   await requestWidgetRefresh(ctx, actor, householdId);
+  await wallDayPlanChanged(ctx, householdId);
   return eventJson(event);
 }
 

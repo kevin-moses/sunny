@@ -1,5 +1,5 @@
 import type { ChoiceQuestion, NoulQuestion } from "@typesafe-ai/sdk";
-import type { JevState } from "./jevClient";
+import type { MailJevState } from "./jevClient";
 import { shownBody } from "./mailBody";
 import { NOT_STATED, SLOT_PARTS } from "./mailDates";
 import type { SlotPart } from "./mailDates";
@@ -294,7 +294,7 @@ function bodyOf(text: string): Record<string, string> {
   return cutNote === null ? { body } : { body, body_cut: cutNote };
 }
 
-export function judgeState(email: ParsedEmail): JevState {
+export function judgeState(email: ParsedEmail): MailJevState {
   const invitation =
     email.ics === null
       ? {}

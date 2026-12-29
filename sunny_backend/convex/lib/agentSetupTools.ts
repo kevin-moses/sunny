@@ -15,7 +15,7 @@ import {
   updateTopicCore,
   verifyFactCore,
 } from "../profile";
-import type { AddResult, EntryChanges, LifeCategory } from "../profile";
+import type { AddResult, EntryChanges } from "../profile";
 import { householdCaregivers, loadHousehold } from "./access";
 import { isReachableMember } from "./delivery";
 import { appError } from "./errors";
@@ -32,6 +32,7 @@ import {
 } from "./toolInput";
 import type { ToolContext, ToolHandler } from "./toolInput";
 import { LIFE_CATEGORIES } from "./validators";
+import type { LifeCategory } from "./validators";
 
 const KNOWLEDGE_KINDS = ["profile", "topic", "fact"] as const;
 

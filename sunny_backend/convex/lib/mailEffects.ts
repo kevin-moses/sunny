@@ -11,6 +11,7 @@ import { linkDomain } from "./mailLinks";
 import { appointmentTitle } from "./mailTypes";
 import type { MailEffect, PolicyFacts } from "./mailTypes";
 import type { MailEffectRecord } from "./validators";
+import { refreshWall } from "./wallRefresh";
 
 const MAIL_AGENT: Actor = { kind: "agent" };
 const SENIOR_NOTE_TITLE = "Sunny";
@@ -142,6 +143,7 @@ const HANDLERS: Handlers = {
         seniorNoteId: noteId,
       });
     }
+    await refreshWall(ctx, household._id, scope.facts.now);
     return { kind: "senior_note", noteId };
   },
   tell_caregivers: async (scope, effect) => {

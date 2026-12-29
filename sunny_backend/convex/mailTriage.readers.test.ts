@@ -50,7 +50,10 @@ describe("where Sunny's reading shows up", () => {
       },
     ]);
     expect(after.version).not.toBe(before.version);
-    expect(after.displayVersion).toBe(before.displayVersion);
+    const sentence = SENIOR_SENTENCES.package_coming;
+    expect(before.wall.notes).toEqual([]);
+    expect(after.wall.notes).toEqual([{ id: note!._id, line: sentence, full: sentence }]);
+    expect(after.displayVersion).not.toBe(before.displayVersion);
     expect((await context()).seniorNotes).toEqual([
       { text: SENIOR_SENTENCES.package_coming, receivedAt: NOW - 30 * MINUTE_MS },
     ]);

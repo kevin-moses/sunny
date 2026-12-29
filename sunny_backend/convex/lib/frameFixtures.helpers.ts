@@ -4,6 +4,11 @@ import type { CueInput, DayEvent, DeviceState, DeviceStateInput } from "./device
 import { DEFAULT_SCREEN } from "./frame";
 import { taskStep } from "./taskSteps";
 import { MINUTE_MS, zonedInstant } from "./time";
+import type { NowNumber, Wall, WallNote, WallNumber } from "./wall";
+
+const BARE_WALL: Wall = { notes: [], numbers: [], moreNumbers: [] };
+
+const LONGEST = "Wolverhampton appointments happen every Thursday morning ";
 
 const TZ = "America/New_York";
 const DATE = "2026-11-07";
@@ -76,6 +81,54 @@ function cue(entry: DayTask): CueInput {
   };
 }
 
+export function fixtureNote(id: string, name: string, details: string | null = null): WallNote {
+  const full = details === null ? `${name}.` : `${name}. ${details}.`;
+  return { id, line: name, full } as WallNote;
+}
+
+export function fixtureNumber(name: string, phone: string): WallNumber {
+  return { id: name, name, phone } as WallNumber;
+}
+
+export function inSlot(slot: 1 | 2, number: WallNumber): NowNumber {
+  return { ...number, slot };
+}
+
+export const USUAL_WALL: Wall = {
+  notes: [
+    fixtureNote("elevator", "The elevator is broken", "Use the stairs until Friday"),
+    fixtureNote("package", "A package comes today"),
+    fixtureNote("trash", "The trash goes out tonight", "Use the blue bin"),
+    fixtureNote("birthday", "Linda's birthday is Friday"),
+  ],
+  numbers: [
+    inSlot(1, fixtureNumber("Sarah", "718-555-0142")),
+    inSlot(2, fixtureNumber("Dr. Patel", "718-555-0177")),
+  ],
+  moreNumbers: [fixtureNumber("Linda", "718-555-0163"), fixtureNumber("Pharmacy", "718-555-0188")],
+};
+
+export const LONGEST_WALL: Wall = {
+  notes: Array.from({ length: 6 }, (_, i) =>
+    fixtureNote(
+      `note-${i}`,
+      LONGEST.repeat(3).slice(0, 119).trim(),
+      LONGEST.repeat(i === 0 ? 11 : 1)
+        .slice(0, 599)
+        .trim(),
+    ),
+  ),
+  numbers: [
+    inSlot(1, fixtureNumber(LONGEST.repeat(3).slice(0, 120), "+1 (718) 555-0142 ext. 123456789")),
+    inSlot(2, fixtureNumber("W".repeat(120), "+44 (0)20 7946 0958")),
+  ],
+  moreNumbers: [
+    fixtureNumber(LONGEST.repeat(3).slice(0, 120), "+1 (718) 555-0163 ext. 123456789"),
+    fixtureNumber("Pharmacy", "911"),
+    fixtureNumber("Not drawn", "718-555-0100"),
+  ],
+};
+
 export function dayState(time: string, day: Partial<DeviceStateInput>): DeviceState {
   const tasks = day.tasks ?? [];
   return buildDeviceState(
@@ -87,6 +140,7 @@ export function dayState(time: string, day: Partial<DeviceStateInput>): DeviceSt
       upcoming: day.upcoming ?? [],
       cueInputs: day.cueInputs ?? tasks.map(cue),
       notes: day.notes ?? [],
+      wall: day.wall ?? BARE_WALL,
     },
     at(time),
   );
@@ -234,6 +288,11 @@ export const FRAME_CASES: { name: string; state: DeviceState }[] = [
         fixtureTask("walk", "10:00", "Walk around the block"),
       ],
     }),
+  },
+  { name: "wall", state: dayState("08:10", { ...usualDay({ am: "due" }), wall: USUAL_WALL }) },
+  {
+    name: "wall-longest",
+    state: dayState("08:10", { ...usualDay({ am: "due" }), wall: LONGEST_WALL }),
   },
   { name: "steps", state: stepsState(0) },
   {

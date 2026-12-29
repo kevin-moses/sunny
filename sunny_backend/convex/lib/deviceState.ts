@@ -3,14 +3,8 @@ import type { QueryCtx } from "../_generated/server";
 import { householdWeek } from "../calendar";
 import { ANYTIME, compareDayOrder, isAnytimeInstance } from "./anytime";
 import { isDoneState } from "./confirmRule";
-import {
-  clockTime,
-  cueSpeech,
-  doneQuestion,
-  fullDate,
-  relativeDayName,
-  taskIcon,
-} from "./deviceWording";
+import { canonicalJson, fnv1a64 } from "./contentHash";
+import { clockTime, cueSpeech, fullDate, relativeDayName, taskIcon } from "./deviceWording";
 import type { DeviceIcon } from "./deviceWording";
 import { isDueEntry } from "./dueTask";
 import { escalationSteps, isOpenState, isSnoozed, upcomingPromptTimes } from "./escalation";
@@ -34,22 +28,28 @@ import { stepIndex } from "./taskSteps";
 import type { TaskStep } from "./taskSteps";
 import { instanceDayTask, todayInstances } from "./today";
 import type { DayTask, TodayEntry } from "./today";
+import type { CarouselPage } from "./validators";
+import { isBareWall } from "./wall";
+import type { Wall } from "./wall";
+import { loadWall } from "./wallData";
 
 export const MAX_TODAY_ROWS = 7;
 
 export const CUE_HORIZON_MS = DAY_MS;
-
-export type CarouselPage = "now" | "today";
 
 export interface DeviceTuning {
   checkAfterMs: { powered: number; battery: number };
   carousel: { pages: CarouselPage[]; intervalMs: number };
 }
 
-function deviceTuning(): DeviceTuning {
+function carouselPages(wall: Wall): CarouselPage[] {
+  return isBareWall(wall) ? ["now", "today"] : ["now", "today", "now", "know"];
+}
+
+function deviceTuning(wall: Wall): DeviceTuning {
   return {
     checkAfterMs: { powered: 20_000, battery: 120_000 },
-    carousel: { pages: ["now", "today"], intervalMs: 45_000 },
+    carousel: { pages: carouselPages(wall), intervalMs: 45_000 },
   };
 }
 
@@ -90,6 +90,7 @@ export interface DeviceStateInput {
   upcoming: DayEvent[];
   cueInputs: CueInput[];
   notes: SeniorNoteView[];
+  wall: Wall;
 }
 
 export interface NowTask {
@@ -98,7 +99,6 @@ export interface NowTask {
   label: string;
   time: string;
   icon: DeviceIcon;
-  question: string;
   pillDescription: string | null;
   overdue: boolean;
   early: boolean;
@@ -121,6 +121,8 @@ export interface DoneTarget {
 export interface NextItem {
   title: string;
   when: string;
+  day: string | null;
+  clock: string;
   icon: DeviceIcon;
   initial: string | null;
   type: ItemType;
@@ -164,6 +166,7 @@ export interface DeviceState {
   rowsHidden: number;
   cues: Cue[];
   notes: SeniorNoteView[];
+  wall: Wall;
   tuning: DeviceTuning;
 }
 
@@ -234,7 +237,6 @@ export function nowCard(
         label: target.displayLabel,
         time: clockTime(target.scheduledTime),
         icon: taskIcon(target.type),
-        question: doneQuestion(target.type),
         pillDescription: target.pillDescription,
         overdue: target.state === "escalated" || target.carriedOver,
         early: target.state === "upcoming",
@@ -250,11 +252,15 @@ export function nowCard(
   return { kind: "clear", task: null, allDone: !openTask && !laterEvent && !anyMissed };
 }
 
-function eventNext(event: DayEvent, when: string): NextItem {
+function whenOf(day: string | null, clock: string): Pick<NextItem, "when" | "day" | "clock"> {
+  return { when: day === null ? clock : `${day}, ${clock}`, day, clock };
+}
+
+function eventNext(event: DayEvent, day: string | null): NextItem {
   const visitor = event.visitorName?.trim() ?? "";
   return {
     title: event.label,
-    when,
+    ...whenOf(day, clockTime(event.startTime)),
     icon: "calendar",
     initial: visitor === "" ? null : Array.from(visitor)[0]!.toUpperCase(),
     type: "event",
@@ -304,18 +310,15 @@ export function nextItem(
     case "task":
       return {
         title: pick.task.displayLabel,
-        when: clockTime(pick.task.scheduledTime),
+        ...whenOf(null, clockTime(pick.task.scheduledTime)),
         icon: taskIcon(pick.task.type),
         initial: null,
         type: pick.task.type,
       };
     case "event":
-      return eventNext(pick.event, clockTime(pick.event.startTime));
-    case "laterEvent": {
-      const day = relativeDayName(pick.event.localDate, today);
-      const clock = clockTime(pick.event.startTime);
-      return eventNext(pick.event, day === null ? clock : `${day}, ${clock}`);
-    }
+      return eventNext(pick.event, null);
+    case "laterEvent":
+      return eventNext(pick.event, relativeDayName(pick.event.localDate, today));
   }
 }
 
@@ -380,30 +383,6 @@ function utcOffsetMinutes(now: number, timezone: string): number {
   return Math.round(offsetAt(now, timezone) / MINUTE_MS);
 }
 
-export function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
-const FNV_OFFSET = 0xcbf29ce484222325n;
-const FNV_PRIME = 0x100000001b3n;
-const MASK_64 = (1n << 64n) - 1n;
-const UTF8 = new TextEncoder();
-
-export function fnv1a64(text: string): string {
-  let hash = FNV_OFFSET;
-  for (const byte of UTF8.encode(text)) {
-    hash = ((hash ^ BigInt(byte)) * FNV_PRIME) & MASK_64;
-  }
-  return hash.toString(16).padStart(16, "0");
-}
-
 export function buildDeviceState(input: DeviceStateInput, now: number): DeviceState {
   const { timezone } = input;
   const today = localDate(now, timezone);
@@ -437,7 +416,8 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
     rowsHidden: hidden,
     cues: cueList(input.cueInputs, now),
     notes: input.notes,
-    tuning: deviceTuning(),
+    wall: input.wall,
+    tuning: deviceTuning(input.wall),
   };
   const drawn = {
     localDate: content.localDate,
@@ -450,6 +430,7 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
     nextUpAfterDue: content.nextUpAfterDue,
     rows: content.rows,
     rowsHidden: content.rowsHidden,
+    wall: content.wall,
   };
   return {
     version: fnv1a64(canonicalJson(content)),
@@ -533,7 +514,7 @@ export function splitEvents<T extends Pick<DayEvent, "localDate">>(
   };
 }
 
-function deviceStateInput(day: DeviceDay, now: number): DeviceStateInput {
+function deviceStateInput(day: DeviceDay, wall: Wall, now: number): DeviceStateInput {
   return {
     seniorPreferredName: day.seniorPreferredName,
     timezone: day.timezone,
@@ -545,6 +526,7 @@ function deviceStateInput(day: DeviceDay, now: number): DeviceStateInput {
       steps: escalationSteps(task),
     })),
     notes: day.notes,
+    wall,
   };
 }
 
@@ -553,5 +535,9 @@ export async function loadDeviceState(
   householdId: Id<"households">,
   now: number,
 ): Promise<DeviceState> {
-  return buildDeviceState(deviceStateInput(await loadDeviceDay(ctx, householdId, now), now), now);
+  const [day, wall] = await Promise.all([
+    loadDeviceDay(ctx, householdId, now),
+    loadWall(ctx, householdId, now),
+  ]);
+  return buildDeviceState(deviceStateInput(day, wall, now), now);
 }

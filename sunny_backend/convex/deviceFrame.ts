@@ -1,16 +1,19 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalQuery } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
+import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import {
   deviceRoute,
   doneHeaders,
   findDeviceByTokenHash,
   gate,
   notModified,
+  seenLongAgo,
   unauthorizedResponse,
 } from "./deviceApi";
+import { requireCaregiverReader } from "./lib/access";
 import { loadDeviceState } from "./lib/deviceState";
-import type { CarouselPage, DeviceState } from "./lib/deviceState";
+import type { DeviceState } from "./lib/deviceState";
 import {
   DEFAULT_SCREEN,
   DRAWABLE_SCREEN,
@@ -24,7 +27,9 @@ import type { FrameFormat } from "./lib/frame";
 import { encodePacked } from "./lib/framePacked";
 import { encodePng } from "./lib/framePng";
 import { NO_STORE, errorResponse } from "./lib/httpResponse";
-import type { DeviceKey, DeviceScreen } from "./lib/validators";
+import { carouselPage } from "./lib/validators";
+import type { CarouselPage, DeviceScreen } from "./lib/validators";
+import { pairedDisplay } from "./lib/wallData";
 
 const FRAME_CONTENT_TYPES: Record<FrameFormat, string> = {
   png: "image/png",
@@ -39,12 +44,63 @@ export const frameSourceByToken = internalQuery({
   ): Promise<{
     state: DeviceState;
     screen: DeviceScreen | null;
-    keys?: DeviceKey[];
+    lastFrame: Doc<"devices">["lastFrame"];
   } | null> => {
     const device = await findDeviceByTokenHash(ctx, args.tokenHash);
     if (device === null) return null;
     const state = await loadDeviceState(ctx, device.householdId, Date.now());
-    return { state, screen: device.screen ?? null, keys: device.keys };
+    return { state, screen: device.screen ?? null, lastFrame: device.lastFrame };
+  },
+});
+
+function sameFrame(last: Doc<"devices">["lastFrame"], page: CarouselPage, etag: string): boolean {
+  return last !== undefined && last.page === page && last.etag === etag;
+}
+
+function frameNews(
+  last: Doc<"devices">["lastFrame"],
+  page: CarouselPage,
+  etag: string,
+  now: number,
+): boolean {
+  return !sameFrame(last, page, etag) || seenLongAgo(last?.checkedAt, now);
+}
+
+export const recordFrame = internalMutation({
+  args: { tokenHash: v.string(), page: carouselPage, etag: v.string() },
+  handler: async (ctx, { tokenHash, page, etag }): Promise<null> => {
+    const device = await findDeviceByTokenHash(ctx, tokenHash);
+    if (device === null) return null;
+    const now = Date.now();
+    const last = device.lastFrame;
+    const at = last !== undefined && sameFrame(last, page, etag) ? last.at : now;
+    await ctx.db.patch(device._id, { lastFrame: { page, etag, at, checkedAt: now } });
+    return null;
+  },
+});
+
+export const previewSource = internalQuery({
+  args: { householdId: v.id("households") },
+  handler: async (
+    ctx,
+    { householdId },
+  ): Promise<{ state: DeviceState; screen: DeviceScreen | null }> => {
+    await requireCaregiverReader(ctx, householdId);
+    const [state, display] = await Promise.all([
+      loadDeviceState(ctx, householdId, Date.now()),
+      pairedDisplay(ctx, householdId),
+    ]);
+    return { state, screen: display?.screen ?? null };
+  },
+});
+
+export const drawPreview = internalAction({
+  args: { householdId: v.id("households") },
+  handler: async (ctx, args): Promise<ArrayBuffer> => {
+    const { state, screen } = await ctx.runQuery(internal.deviceFrame.previewSource, args);
+    const drawable = screen !== null && isDrawableScreen(screen) ? screen : DEFAULT_SCREEN;
+    const png = encodePng(drawFrame(buildFrameModel(state, "now"), drawable));
+    return png.slice().buffer;
   },
 });
 
@@ -81,8 +137,15 @@ export const getFrame = deviceRoute("Could not draw the frame", async (ctx, requ
     );
   }
   const doneHeader = doneHeaders(source.state);
-  const model = buildFrameModel(source.state, query.page, source.keys);
+  const model = buildFrameModel(source.state, query.page);
   const etag = `"${frameEtag(model, screen, query.format)}"`;
+  if (frameNews(source.lastFrame, query.page, etag, Date.now())) {
+    await ctx.runMutation(internal.deviceFrame.recordFrame, {
+      tokenHash,
+      page: query.page,
+      etag,
+    });
+  }
   const cached = notModified(request, etag, doneHeader);
   if (cached !== null) return cached;
   const frame = drawFrame(model, screen);

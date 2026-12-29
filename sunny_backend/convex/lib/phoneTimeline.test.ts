@@ -121,6 +121,7 @@ function deviceInputAt(day: TimelineInput, now: number): DeviceStateInput {
     upcoming: day.events.filter((e) => e.localDate > today),
     cueInputs: [],
     notes: [],
+    wall: { notes: [], numbers: [], moreNumbers: [] },
   };
 }
 

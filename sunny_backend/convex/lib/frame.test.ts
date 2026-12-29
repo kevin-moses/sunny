@@ -18,10 +18,15 @@ import type { Frame, Screen } from "./frame";
 import {
   FRAME_CASES,
   FRAME_SCREENS,
+  LONGEST_WALL,
+  USUAL_WALL,
   at,
   dayState,
   fixtureEvent,
+  fixtureNote,
+  fixtureNumber,
   fixtureTask,
+  inSlot,
   stepsState,
 } from "./frameFixtures.helpers";
 import { FACE_DATA } from "./fonts/frameFontData";
@@ -29,8 +34,9 @@ import { PACKED_HEADER_BYTES, encodePacked, packBits, packPixels } from "./frame
 import { decodePacked, readPackedHeader } from "./framePackedDecoder.helpers";
 import { encodePng } from "./framePng";
 import { Path } from "./frameRaster";
-import { breakLines, cleanText, fitText, measure } from "./frameText";
-import type { DeviceKey } from "./validators";
+import { breakLines, cleanText, clipAtWord, fitText, measure } from "./frameText";
+import { isBareWall } from "./wall";
+import type { Wall } from "./wall";
 
 const GOLDENS = new URL("./frameGoldens/", import.meta.url);
 
@@ -139,6 +145,7 @@ describe("goldens", () => {
   for (const { name, state } of FRAME_CASES) {
     for (const screen of FRAME_SCREENS) {
       for (const page of FRAME_PAGES) {
+        if (page === "know" && isBareWall(state.wall)) continue;
         const file = goldenName(name, page, screen);
         it(`${file} matches its golden`, () => {
           const png = encodePng(renderFrame(state, screen, page));
@@ -206,7 +213,7 @@ describe("the wall display's rules", () => {
     const now = buildFrameModel(state, "now");
     expect(now).toMatchObject({
       now: { kind: "clear", allDone: false },
-      next: { title: "Morning pills", when: "8:00", icon: "pills", initial: null },
+      next: { title: "Morning pills", tail: " at 8:00" },
     });
     const today = buildFrameModel(state, "today");
     expect(today.page === "today" && today.rows.map((r) => r.mark)).toEqual([
@@ -224,7 +231,7 @@ describe("the wall display's rules", () => {
     const model = buildFrameModel(caseState("early-after-event"), "now");
     expect(model).toMatchObject({
       now: { kind: "clear", allDone: false },
-      next: { title: "Nurse Joan visits", when: "7:45", initial: "J", icon: null },
+      next: { title: "Nurse Joan visits", tail: " at 7:45" },
     });
   });
 
@@ -240,7 +247,7 @@ describe("the wall display's rules", () => {
       2,
     );
     expect(buildFrameModel(state, "now")).toMatchObject({
-      next: { title: "Morning pills", when: "8:15" },
+      next: { title: "Morning pills", tail: " at 8:15" },
     });
   });
 
@@ -268,7 +275,6 @@ describe("the wall display's rules", () => {
         kind: "task",
         tab: "Now  \u00b7  8:00",
         label: "Morning pills",
-        prompts: [{ key: "Done" }],
       },
       next: { title: "Walk around the block" },
     });
@@ -317,27 +323,24 @@ describe("the wall display's rules", () => {
     expect(buildFrameModel(caseState("overdue"), "now")).toMatchObject({
       now: {
         tab: "Still to do  \u00b7  8:00",
-        prompts: [{ key: "Done" }, { key: "Talk" }],
         icon: null,
       },
     });
   });
 
-  it("names a multi-step task on its tab, draws the state's step, and offers Talk when overdue", () => {
+  it("names a multi-step task on its tab, and draws the state's step", () => {
     expect(buildFrameModel(stepsState(2), "now")).toMatchObject({
       now: {
         kind: "steps",
         tab: "Now  \u00b7  Getting ready to go out",
         step: 2,
         steps: ["Put on your coat", "Take your keys", "Lock the door"],
-        prompts: [{ question: "Finished?", key: "Done" }],
       },
     });
     expect(buildFrameModel(caseState("steps"), "now")).toMatchObject({ now: { step: 0 } });
     expect(buildFrameModel(caseState("overdue-steps"), "now")).toMatchObject({
       now: {
         kind: "steps",
-        prompts: [{ key: "Done" }, { key: "Talk" }],
         tab: "Still to do  \u00b7  Getting ready to go out",
       },
     });
@@ -388,46 +391,179 @@ describe("the wall display's rules", () => {
   });
 });
 
-describe("key prompts", () => {
-  function inkBelowTitle(name: string, keys: readonly DeviceKey[]): number {
-    const frame = drawFrame(buildFrameModel(caseState(name), "now", keys), DEFAULT_SCREEN);
-    const { inner, promptsTop } = nowCardGeometry(DEFAULT_SCREEN, 1);
-    let ink = 0;
-    for (let y = Math.floor(promptsTop); y < inner.y + inner.h; y += 1) {
-      for (let x = Math.floor(inner.x); x < inner.x + inner.w; x += 1) {
-        if (frame.levels[y * DEFAULT_SCREEN.width + x] === 0) ink += 1;
-      }
-    }
-    return ink;
+describe("the Next up block", () => {
+  function lineOf(state: DeviceState): string | null {
+    const model = buildFrameModel(state, "now");
+    if (model.page !== "now" || model.next === null) return null;
+    return `${model.next.title}${model.next.tail}`;
   }
 
-  it("draws a prompt only for the keys the device has", () => {
-    for (const name of ["due", "steps"]) {
-      expect(inkBelowTitle(name, [])).toBe(0);
-      expect(inkBelowTitle(name, ["talk"])).toBe(0);
-      expect(inkBelowTitle(name, ["done"])).toBeGreaterThan(0);
+  it("names the day only when the next item is on a later one", () => {
+    const visit = (date: string): DeviceState =>
+      dayState("09:00", { upcoming: [fixtureEvent("v", "11:00", "Sarah visits", "Sarah", date)] });
+    expect(lineOf(caseState("nothing-due"))).toBe("Lunch at 12:30");
+    expect(lineOf(visit("2026-11-08"))).toBe("Sarah visits, tomorrow at 11:00");
+    expect(lineOf(visit("2026-11-12"))).toBe("Sarah visits, Thursday at 11:00");
+    expect(lineOf(caseState("empty-day"))).toBeNull();
+  });
+
+  it("is drawn on the clear, task and steps cards, and leaves the card empty without an item", () => {
+    const { inner, nextTop } = nowCardGeometry(DEFAULT_SCREEN);
+    const ruleIsDrawn = (state: DeviceState): boolean => {
+      const { levels } = renderFrame(state, DEFAULT_SCREEN, "now");
+      const row = (Math.round(nextTop) + 1) * DEFAULT_SCREEN.width;
+      return [inner.x + 2, inner.x + inner.w / 2, inner.x + inner.w - 2].every(
+        (x) => levels[row + Math.round(x)] === 0,
+      );
+    };
+    const withNext = (state: DeviceState): DeviceState => ({
+      ...state,
+      nextUpAfterDue: caseState("due").nextUpAfterDue,
+    });
+    for (const name of ["nothing-due", "due", "steps"]) {
+      expect(ruleIsDrawn(withNext(caseState(name))), name).toBe(true);
+      expect(ruleIsDrawn({ ...caseState(name), nextUpAfterDue: null }), name).toBe(false);
     }
   });
 
-  it("offers Talk alone on an overdue task when Done is missing, and nothing without keys", () => {
-    for (const name of ["overdue", "overdue-steps"]) {
-      const promptKeys = (keys: readonly DeviceKey[]): string[] => {
-        const model = buildFrameModel(caseState(name), "now", keys);
-        if (model.page !== "now" || model.now.kind === "clear") throw new Error("No task is due");
-        return model.now.prompts.map((p) => p.key);
-      };
-      expect(promptKeys(["talk"])).toEqual(["Talk"]);
-      expect(promptKeys([])).toEqual([]);
+  it("carries no key prompt in any model", () => {
+    for (const { state } of FRAME_CASES) {
+      const drawn = JSON.stringify(buildFrameModel(state, "now"));
+      expect(drawn).not.toMatch(/Taken them|Finished\?|Not sure|Press/);
+    }
+  });
+});
+
+describe("notes and phone numbers", () => {
+  const withWall = (wall: Wall): DeviceState => ({ ...caseState("due"), wall });
+  const SCREENS = [DEFAULT_SCREEN, { width: 1194, height: 834, greys: 4 }];
+
+  function region(state: DeviceState, page: "now" | "know", screen: Screen, box: number[]) {
+    const { levels } = renderFrame(state, screen, page);
+    const scale = Math.min(screen.width / 1194, screen.height / 834);
+    const [x0, y0, x1, y1] = box.map((v) => Math.round(v * scale)) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    const rows: number[][] = [];
+    for (let y = y0; y < y1; y += 1) {
+      rows.push([...levels.subarray(y * screen.width + x0, y * screen.width + x1)]);
+    }
+    return rows;
+  }
+
+  const inked = (rows: number[][], paper: number): boolean =>
+    rows.some((row) => row.some((level) => level !== paper));
+
+  it("draws at most three notes in one line on Now, and the full wording on the know page", () => {
+    const state = withWall(USUAL_WALL);
+    expect(buildFrameModel(state, "now")).toMatchObject({
+      notes: ["The elevator is broken", "A package comes today", "The trash goes out tonight"],
+    });
+    const know = buildFrameModel(state, "know");
+    expect(know.page === "know" && know.notes.map((n) => n.full)).toEqual([
+      "The elevator is broken. Use the stairs until Friday.",
+      "A package comes today.",
+      "The trash goes out tonight. Use the blue bin.",
+      "Linda's birthday is Friday.",
+    ]);
+  });
+
+  it("draws the two numbers at the same place on Now and on the know page", () => {
+    const block = [680, 456, 1194, 730];
+    for (const wall of [USUAL_WALL, LONGEST_WALL]) {
+      for (const screen of SCREENS) {
+        const now = region(withWall(wall), "now", screen, block);
+        expect(inked(now, screen.greys - 1)).toBe(true);
+        expect(region(withWall(wall), "know", screen, block)).toEqual(now);
+      }
     }
   });
 
-  it("changes the ETag only when the drawn prompts change", () => {
-    const etag = (page: "now" | "today", keys: readonly DeviceKey[], name = "due"): string =>
-      frameEtag(buildFrameModel(caseState(name), page, keys), DEFAULT_SCREEN, "packed");
-    expect(etag("now", [])).not.toBe(etag("now", ["done", "talk"]));
-    expect(etag("today", [])).toBe(etag("today", ["done", "talk"]));
-    expect(etag("now", ["done"])).toBe(etag("now", ["done", "talk"]));
-    expect(etag("now", [], "nothing-due")).toBe(etag("now", ["done", "talk"], "nothing-due"));
+  it("keeps the numbers in place without notes, and a number in its slot without the other", () => {
+    const block = [680, 456, 1194, 730];
+    const second = [680, 620, 1194, 730];
+    const all = withWall(USUAL_WALL);
+    const alone = withWall({ notes: [], numbers: [USUAL_WALL.numbers[1]!], moreNumbers: [] });
+    const noNotes = withWall({ ...USUAL_WALL, notes: [] });
+    expect(region(noNotes, "now", DEFAULT_SCREEN, block)).toEqual(
+      region(all, "now", DEFAULT_SCREEN, block),
+    );
+    expect(region(alone, "now", DEFAULT_SCREEN, second)).toEqual(
+      region(all, "now", DEFAULT_SCREEN, second),
+    );
+    expect(inked(region(alone, "now", DEFAULT_SCREEN, [680, 520, 1194, 615]), 3)).toBe(false);
+  });
+
+  it("draws no heading over an empty block", () => {
+    const column = [676, 206, 1194, 730];
+    expect(inked(region(caseState("due"), "now", DEFAULT_SCREEN, column), 3)).toBe(false);
+    const numbersOnly = withWall({ ...USUAL_WALL, notes: [], moreNumbers: [] });
+    expect(inked(region(numbersOnly, "now", DEFAULT_SCREEN, [676, 206, 1194, 456]), 3)).toBe(false);
+    expect(inked(region(numbersOnly, "know", DEFAULT_SCREEN, [0, 206, 1194, 456]), 3)).toBe(false);
+  });
+
+  it("keeps the longest allowed text in its column, with paper between the blocks", () => {
+    for (const screen of SCREENS) {
+      const paper = screen.greys - 1;
+      const state = withWall(LONGEST_WALL);
+      for (const page of ["now", "know"] as const) {
+        const blank = (box: number[]): boolean => !inked(region(state, page, screen, box), paper);
+        const where = `${page} at ${screen.width}`;
+        expect(blank([652, 206, 678, 730]), `${where}: gutter`).toBe(true);
+        expect(blank([1149, 206, 1194, 730]), `${where}: right margin`).toBe(true);
+        expect(blank([680, 452, 1146, 474]), `${where}: above Phone numbers`).toBe(true);
+        expect(blank([680, 716, 1146, 732]), `${where}: above the strip`).toBe(true);
+      }
+    }
+  });
+
+  it("draws only whole notes on the know page, in rank order, and skips one with no room", () => {
+    const note = (id: string, sentences: number) =>
+      fixtureNote(id, `Note ${id}`, Array(sentences).fill("Water the garden").join(". "));
+    const draw = (notes: Wall["notes"]): Frame =>
+      renderFrame(withWall({ notes, numbers: [], moreNumbers: [] }), DEFAULT_SCREEN, "know");
+    const [first, tooLong, last] = [note("a", 12), note("b", 12), note("c", 1)];
+    expectSameFrame(draw([first!, tooLong!, last!]), draw([first!, last!]));
+    const endless = note("d", 40);
+    expectSameFrame(draw([endless]), draw([{ ...endless, full: endless.line }]));
+  });
+
+  it("never cuts a digit: a wide number is drawn smaller", () => {
+    const wide = (phone: string): DeviceState =>
+      withWall({
+        notes: [],
+        numbers: [inSlot(1, fixtureNumber("Sarah", phone))],
+        moreNumbers: [],
+      });
+    const block = [680, 456, 1194, 620];
+    const ends = ["1", "7"].map((digit) =>
+      region(wide(`+1 (718) 555-0142 ext. 12345678${digit}`), "now", DEFAULT_SCREEN, block),
+    );
+    expect(ends[0]).not.toEqual(ends[1]);
+  });
+
+  it("ignores a note with nothing drawable and names a number with no drawable name", () => {
+    const state = withWall({
+      notes: [fixtureNote("x", "\u{1F48A}"), ...USUAL_WALL.notes],
+      numbers: [inSlot(1, fixtureNumber("\u{1F48A}", "911"))],
+      moreNumbers: [],
+    });
+    expect(buildFrameModel(state, "now")).toMatchObject({
+      notes: ["The elevator is broken", "A package comes today", "The trash goes out tonight"],
+      numbers: [{ slot: 1, name: "Phone", phone: "911" }],
+    });
+  });
+
+  it("gives Now a new ETag only for the notes and numbers it draws", () => {
+    const tag = (wall: Wall): string =>
+      frameEtag(buildFrameModel(withWall(wall), "now"), DEFAULT_SCREEN, "packed");
+    const base = tag(USUAL_WALL);
+    expect(tag({ ...USUAL_WALL, moreNumbers: [], notes: USUAL_WALL.notes.slice(0, 3) })).toBe(base);
+    expect(tag({ ...USUAL_WALL, notes: USUAL_WALL.notes.slice(1) })).not.toBe(base);
+    expect(tag({ ...USUAL_WALL, numbers: USUAL_WALL.numbers.slice(1) })).not.toBe(base);
   });
 });
 
@@ -456,7 +592,7 @@ describe("layout: text stays in the Now card (generated cards)", () => {
     label: string,
     pill: string | null,
     steps: boolean,
-  ): { overdue: boolean; state: DeviceState } => {
+  ): DeviceState => {
     const state = overdue ? "escalated" : "due";
     const task = steps
       ? fixtureTask("x", "08:00", label, {
@@ -465,7 +601,7 @@ describe("layout: text stays in the Now card (generated cards)", () => {
           checklistItems: [pill ?? "", "b"],
         })
       : fixtureTask("x", "08:00", label, { type: "medication", state, pillDescription: pill });
-    return { overdue, state: dayState("08:40", { tasks: [task] }) };
+    return dayState("08:40", { tasks: [task, fixtureTask("next", "11:00", phrase(6))] });
   };
   const cards = [
     card(
@@ -493,12 +629,12 @@ describe("layout: text stays in the Now card (generated cards)", () => {
     ),
   ];
 
-  it("no text in the band above the prompts rule, none outside the card", () => {
+  it("no text in the band above the Next up rule, none outside the card", () => {
     const hits: string[] = [];
-    cards.forEach(({ overdue, state }, n) => {
+    cards.forEach((state, n) => {
       for (const screen of screens) {
         const frame = drawFrame(buildFrameModel(state, "now"), screen);
-        const { box, inner, promptsTop } = nowCardGeometry(screen, overdue ? 2 : 1);
+        const { box, inner, nextTop } = nowCardGeometry(screen);
         const scale = Math.min(screen.width / 1194, screen.height / 834);
         const paper = screen.greys - 1;
         const blank = (x0: number, x1: number, y0: number, y1: number): boolean => {
@@ -509,7 +645,7 @@ describe("layout: text stays in the Now card (generated cards)", () => {
           }
           return true;
         };
-        const rule = Math.round(promptsTop);
+        const rule = Math.round(nextTop);
         const band = Math.max(2, Math.floor(12 * scale));
         const left = Math.floor(inner.x);
         const right = Math.ceil(inner.x + inner.w);
@@ -727,7 +863,7 @@ describe("frameEtag", () => {
     );
   });
 
-  it("leaves out the icon behind an initial and what a multi-step card does not draw", () => {
+  it("leaves out the icon of the next item and what a multi-step card does not draw", () => {
     const visit = caseState("early-after-event");
     const visitModel = buildFrameModel(visit, "now");
     const otherIcon: DeviceState = {
@@ -746,7 +882,6 @@ describe("frameEtag", () => {
         task: {
           ...task,
           icon: "bell",
-          question: "Taken them?",
           pillDescription: "x",
           time: "9:00",
         },
@@ -809,6 +944,13 @@ describe("text", () => {
     expect(cut.lines[0]).toBe("Blood pressure tablet");
     expect(cut.lines[1]!.endsWith("\u2026")).toBe(true);
     expect(measure(cut.lines[1]!, style)).toBeLessThanOrEqual(width);
+  });
+
+  it("cuts one line at a word, without the comma before the ellipsis", () => {
+    const text = "Lunch, then a walk";
+    expect(clipAtWord(text, style, measure(text, style))).toBe(text);
+    expect(clipAtWord(text, style, measure("Lunch, th", style))).toBe("Lunch\u2026");
+    expect(clipAtWord("Abernathy", style, measure("Aberna", style))).toMatch(/^Aber?n?\u2026$/);
   });
 
   it("breaks a word wider than the line between characters", () => {

@@ -1,27 +1,22 @@
-import type {
-  CarouselPage,
-  DeviceState,
-  ItemType,
-  NextItem,
-  NowTask,
-  TodayRow,
-} from "./deviceState";
-import { canonicalJson, fnv1a64 } from "./deviceState";
-import type { DeviceIcon } from "./deviceWording";
+import { canonicalJson, fnv1a64 } from "./contentHash";
+import type { DeviceState, ItemType, NextItem, NowTask, TodayRow } from "./deviceState";
+import { nextUpTail } from "./deviceWording";
 import type { FrameIcon } from "./frameIcons";
 import { drawIcon } from "./frameIcons";
-import { Canvas, Path, addCircle, addRoundRect } from "./frameRaster";
+import { Canvas } from "./frameRaster";
 import type { Frame, Paint, Screen } from "./frameRaster";
-import { breakLines, cleanText, drawLine, fitText, measure } from "./frameText";
+import { breakLines, cleanText, clipAtWord, drawLine, fitText, measure } from "./frameText";
 import type { FaceName, Lines, TextStyle } from "./frameText";
-import { DEVICE_KEYS } from "./validators";
-import type { DeviceKey } from "./validators";
+import { CAROUSEL_PAGES } from "./validators";
+import type { CarouselPage } from "./validators";
+import { MORE_NUMBERS, NOW_NOTES } from "./wall";
+import type { NowNumber, WallNumber } from "./wall";
 
 export type { Frame, Screen } from "./frameRaster";
 
-export const FRAME_RENDERER_VERSION = 2;
+export const FRAME_RENDERER_VERSION = 3;
 
-export const FRAME_PAGES: readonly CarouselPage[] = ["now", "today"];
+export const FRAME_PAGES: readonly CarouselPage[] = CAROUSEL_PAGES;
 
 export const DEFAULT_SCREEN: Screen = { width: 960, height: 680, greys: 4 };
 
@@ -40,16 +35,17 @@ const STYLES = {
   header: ["serifBold", 72, 105],
   date: ["serifMedium", 32, 120],
   tab: ["extraBold", 30, 120],
-  nextLabel: ["bold", 30, 120],
+  heading: ["bold", 30, 120],
+  numbersHeading: ["bold", 30, 107],
   taskTitle: ["extraBold", 72, 110],
   stepTitle: ["extraBold", 64, 110],
   clearTitle: ["extraBold", 56, 115],
   taskDetail: ["regular", 40, 120],
-  prompt: ["bold", 34, 120],
-  keycap: ["extraBold", 32, 120],
-  nextTitle: ["extraBold", 44, 115],
-  nextTime: ["bold", 36, 120],
-  initial: ["serifBold", 38, 121],
+  stepCounter: ["bold", 34, 120],
+  nextLine: ["extraBold", 40, 120],
+  note: ["serifMedium", 34, 118],
+  numberName: ["semiBold", 32, 113],
+  phoneNumber: ["extraBold", 48, 108],
   rowTime: ["bold", 34, 120],
   rowLabel: ["semiBold", 36, 120],
   rowLabelNow: ["extraBold", 36, 120],
@@ -68,12 +64,6 @@ export const DRAWABLE_SCREEN = {
   maxHeight: 2048,
 };
 
-export interface Prompt {
-  question: string;
-  icon: FrameIcon;
-  key: string;
-}
-
 export type NowView =
   | { kind: "clear"; allDone: boolean }
   | {
@@ -82,21 +72,17 @@ export type NowView =
       label: string;
       icon: FrameIcon | null;
       pillDescription: string | null;
-      prompts: Prompt[];
     }
   | {
       kind: "steps";
       tab: string;
       steps: string[];
       step: number;
-      prompts: Prompt[];
     };
 
 export interface FrameNext {
   title: string;
-  when: string;
-  icon: DeviceIcon | null;
-  initial: string | null;
+  tail: string;
 }
 
 export interface FrameRow {
@@ -105,12 +91,30 @@ export interface FrameRow {
   mark: TodayRow["mark"] | "later";
 }
 
+export interface FrameNumber {
+  slot: 1 | 2;
+  name: string;
+  phone: string;
+}
+
+export interface FrameNote {
+  line: string;
+  full: string;
+}
+
 export type FrameModel = {
   header: string;
   date: string;
 } & (
-  | { page: "now"; now: NowView; next: FrameNext | null }
+  | {
+      page: "now";
+      now: NowView;
+      next: FrameNext | null;
+      notes: string[];
+      numbers: FrameNumber[];
+    }
   | { page: "today"; rows: FrameRow[]; hidden: number }
+  | { page: "know"; notes: FrameNote[]; numbers: FrameNumber[]; moreNumbers: FrameNumber[] }
 );
 
 const TYPE_WORDS: Record<ItemType, string> = {
@@ -135,7 +139,7 @@ function isSnoozed(state: DeviceState, task: NowTask): boolean {
   return state.cues.some((c) => c.instanceId === task.instanceId && c.snoozed);
 }
 
-function taskView(state: DeviceState, task: NowTask, keys: readonly DeviceKey[]): NowView {
+function taskView(state: DeviceState, task: NowTask): NowView {
   const label = labelOr(task.label, task.type);
   const lead = isSnoozed(state, task) ? "Later" : task.overdue ? "Still to do" : "Now";
   if (task.steps !== null) {
@@ -145,7 +149,6 @@ function taskView(state: DeviceState, task: NowTask, keys: readonly DeviceKey[])
       tab: `${lead}${TAB_SEPARATOR}${label}`,
       steps,
       step: task.step?.index ?? 0,
-      prompts: taskPrompts("Finished?", task.overdue, keys),
     };
   }
   return {
@@ -154,25 +157,30 @@ function taskView(state: DeviceState, task: NowTask, keys: readonly DeviceKey[])
     label,
     icon: task.overdue ? null : task.icon,
     pillDescription: task.pillDescription === null ? null : cleanText(task.pillDescription) || null,
-    prompts: taskPrompts(task.question, task.overdue, keys),
   };
 }
 
 function nextView(next: NextItem): FrameNext {
-  const initial = next.initial === null ? null : cleanText(next.initial) || null;
-  return {
-    title: labelOr(next.title, next.type),
-    when: cleanText(next.when),
-    icon: initial === null ? next.icon : null,
-    initial,
-  };
+  return { title: labelOr(next.title, next.type), tail: nextUpTail(next.day, next.clock) };
 }
 
-export function buildFrameModel(
-  state: DeviceState,
-  page: CarouselPage,
-  keys: readonly DeviceKey[] = DEVICE_KEYS,
-): FrameModel {
+function numberView({ name, phone, slot }: NowNumber): FrameNumber {
+  return { slot, name: cleanText(name) || "Phone", phone: cleanText(phone) };
+}
+
+function moreNumberViews(numbers: WallNumber[]): FrameNumber[] {
+  return numbers
+    .slice(0, MORE_NUMBERS)
+    .map((number, i) => numberView({ ...number, slot: i === 0 ? 1 : 2 }));
+}
+
+function noteViews(state: DeviceState): FrameNote[] {
+  return state.wall.notes
+    .map(({ line, full }) => ({ line: cleanText(line), full: cleanText(full) }))
+    .filter((note) => note.line !== "");
+}
+
+export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameModel {
   const header = { header: cleanText(state.header), date: cleanText(state.fullDate) };
   const task = dueNowTask(state);
   if (page === "today") {
@@ -184,12 +192,24 @@ export function buildFrameModel(
     }));
     return { ...header, page, rows, hidden: state.rowsHidden };
   }
+  const notes = noteViews(state);
+  const numbers = state.wall.numbers.map(numberView);
+  if (page === "know") {
+    return {
+      ...header,
+      page,
+      notes,
+      numbers,
+      moreNumbers: moreNumberViews(state.wall.moreNumbers),
+    };
+  }
   return {
     ...header,
     page,
-    now:
-      task !== null ? taskView(state, task, keys) : { kind: "clear", allDone: state.now.allDone },
+    now: task !== null ? taskView(state, task) : { kind: "clear", allDone: state.now.allDone },
     next: state.nextUpAfterDue === null ? null : nextView(state.nextUpAfterDue),
+    notes: notes.slice(0, NOW_NOTES).map((note) => note.line),
+    numbers,
   };
 }
 
@@ -293,73 +313,28 @@ function drawStrip(ctx: Ctx, top: number, padX: number): void {
   );
 }
 
-function drawKeycap(ctx: Ctx, icon: FrameIcon, label: string, x: number, top: number): number {
-  const { canvas, r } = ctx;
-  const style = r.text("keycap");
-  const border = r.line(3);
-  const iconSize = r.u(28);
-  const height = keycapHeight(r);
-  const width = 2 * border + r.u(14) + iconSize + r.u(6) + measure(label, style) + r.u(18);
-  const radius = r.u(12);
-  canvas.fillPath(addRoundRect(new Path(), x, top, width, height, radius), "ink");
-  canvas.fillPath(
-    addRoundRect(
-      new Path(),
-      x + border,
-      top + border,
-      width - 2 * border,
-      height - 2 * border,
-      radius - border,
-    ),
-    "paper",
-  );
-  const middle = top + height / 2;
-  const iconX = x + border + r.u(14);
-  drawIcon(canvas, icon, iconX, middle - iconSize / 2, iconSize, "ink");
-  drawLine(canvas, label, style, iconX + iconSize + r.u(6), middle - style.lineHeight / 2, "ink");
-  return width;
-}
-
-function keycapHeight(r: Ruler): number {
-  return 2 * r.line(3) + 2 * r.u(6) + Math.max(r.text("keycap").lineHeight, r.u(28));
-}
-
-function taskPrompts(question: string, overdue: boolean, keys: readonly DeviceKey[]): Prompt[] {
-  const prompts: Prompt[] = [];
-  if (keys.includes("done")) prompts.push({ question, icon: "checkmark", key: "Done" });
-  if (overdue && keys.includes("talk")) {
-    prompts.push({ question: "Not sure?", icon: "mic", key: "Talk" });
-  }
-  return prompts;
-}
-
-function promptsTopIn(r: Ruler, inner: Rect, count: number): number {
-  if (count === 0) return inner.y + inner.h;
-  const height = r.line(3) + r.u(24) + count * keycapHeight(r) + (count - 1) * r.u(16);
+function nextBlockTop(r: Ruler, inner: Rect): number {
+  const height =
+    r.line(3) + r.u(16) + r.text("heading").lineHeight + r.u(2) + r.text("nextLine").lineHeight;
   return inner.y + inner.h - height;
 }
 
-function drawPrompts(ctx: Ctx, prompts: Prompt[], inner: Rect): void {
-  if (prompts.length === 0) return;
+function contentArea(r: Ruler, inner: Rect, next: FrameNext | null): Rect {
+  if (next === null) return inner;
+  return { ...inner, h: nextBlockTop(r, inner) - r.u(24) - inner.y };
+}
+
+function drawNextBlock(ctx: Ctx, next: FrameNext, inner: Rect): void {
   const { canvas, r } = ctx;
-  const top = promptsTopIn(r, inner, prompts.length);
-  const rule = r.line(3);
-  canvas.fillRect(inner.x, top, inner.w, rule, "ink");
-  const style = r.text("prompt");
-  const keyHeight = keycapHeight(r);
-  prompts.forEach((p, i) => {
-    const y = top + rule + r.u(24) + i * (keyHeight + r.u(16));
-    const words = `${p.question} Press`;
-    const width = drawLine(
-      canvas,
-      words,
-      style,
-      inner.x,
-      y + (keyHeight - style.lineHeight) / 2,
-      "ink",
-    );
-    drawKeycap(ctx, p.icon, p.key, inner.x + width + r.u(16), y);
-  });
+  const heading = r.text("heading");
+  const style = r.text("nextLine");
+  let y = nextBlockTop(r, inner);
+  canvas.fillRect(inner.x, y, inner.w, r.line(3), "ink");
+  y += r.line(3) + r.u(16);
+  drawLine(canvas, "Next up", heading, inner.x, y, "ink");
+  y += heading.lineHeight + r.u(2);
+  const title = clipAtWord(next.title, style, inner.w - measure(next.tail, style));
+  drawLine(canvas, `${title}${next.tail}`, style, inner.x, y, "ink");
 }
 
 function fitTitle(
@@ -383,17 +358,16 @@ function fitTitle(
   }
 }
 
-function drawTaskContent(ctx: Ctx, card: Extract<NowView, { kind: "task" }>, inner: Rect): void {
+function drawTaskContent(ctx: Ctx, card: Extract<NowView, { kind: "task" }>, area: Rect): void {
   const { canvas, r } = ctx;
-  const { prompts } = card;
-  const room = promptsTopIn(r, inner, prompts.length) - r.u(24) - inner.y;
+  const room = area.h;
   const detail = r.text("taskDetail");
   const titleStyle = r.text("taskTitle");
-  const first = fitText(card.label, titleStyle, 0.7, inner.w, 2);
+  const first = fitText(card.label, titleStyle, 0.7, area.w, 2);
   const pillAll =
     card.pillDescription === null
       ? 0
-      : breakLines(card.pillDescription, detail, inner.w, 2).lines.length;
+      : breakLines(card.pillDescription, detail, area.w, 2).lines.length;
   const stackHeight = (icon: boolean, pillLines: number, titleHeight: number): number =>
     (icon ? r.u(64) + r.u(12) : 0) +
     titleHeight +
@@ -405,31 +379,30 @@ function drawTaskContent(ctx: Ctx, card: Extract<NowView, { kind: "task" }>, inn
   );
   const title =
     pillLines === undefined
-      ? fitTitle(card.label, titleStyle, 0.7, inner.w, 2, room - stackHeight(showIcon, 0, 0))
+      ? fitTitle(card.label, titleStyle, 0.7, area.w, 2, room - stackHeight(showIcon, 0, 0))
       : first;
-  let y = inner.y;
+  let y = area.y;
   if (showIcon && card.icon !== null) {
-    drawIcon(canvas, card.icon, inner.x, y, r.u(64), "ink");
+    drawIcon(canvas, card.icon, area.x, y, r.u(64), "ink");
     y += r.u(64) + r.u(12);
   }
-  y += drawLines(ctx, title.lines, title.style, inner.x, y, "ink");
+  y += drawLines(ctx, title.lines, title.style, area.x, y, "ink");
   if (card.pillDescription !== null && pillLines !== undefined && pillLines > 0) {
-    const pill = breakLines(card.pillDescription, detail, inner.w, pillLines);
-    drawLines(ctx, pill.lines, detail, inner.x, y + r.u(12), "ink");
+    const pill = breakLines(card.pillDescription, detail, area.w, pillLines);
+    drawLines(ctx, pill.lines, detail, area.x, y + r.u(12), "ink");
   }
-  drawPrompts(ctx, prompts, inner);
 }
 
-function drawStepContent(ctx: Ctx, card: Extract<NowView, { kind: "steps" }>, inner: Rect): void {
-  const { steps, step, prompts } = card;
+function drawStepContent(ctx: Ctx, card: Extract<NowView, { kind: "steps" }>, area: Rect): void {
+  const { steps, step } = card;
   const { canvas, r } = ctx;
-  const counterStyle = r.text("prompt");
+  const counterStyle = r.text("stepCounter");
   const boxSize = r.u(52);
   const showBoxes = steps.length <= MAX_PROGRESS_BOXES;
   const rowHeight = showBoxes ? boxSize : counterStyle.lineHeight;
-  let x = inner.x;
+  let x = area.x;
   if (showBoxes) {
-    const by = Math.round(inner.y);
+    const by = Math.round(area.y);
     const size = Math.round(boxSize);
     steps.forEach((_, i) => {
       const bx = Math.round(x);
@@ -457,27 +430,26 @@ function drawStepContent(ctx: Ctx, card: Extract<NowView, { kind: "steps" }>, in
     counter,
     counterStyle,
     x,
-    inner.y + (rowHeight - counterStyle.lineHeight) / 2,
+    area.y + (rowHeight - counterStyle.lineHeight) / 2,
     "ink",
   );
-  const titleTop = inner.y + rowHeight + r.u(12) + r.u(12);
-  const room = promptsTopIn(r, inner, prompts.length) - r.u(24) - titleTop;
-  const title = fitTitle(steps[step] ?? "", r.text("stepTitle"), 0.7, inner.w, 3, room);
-  drawLines(ctx, title.lines, title.style, inner.x, titleTop, "ink");
-  drawPrompts(ctx, prompts, inner);
+  const titleTop = area.y + rowHeight + r.u(12) + r.u(12);
+  const room = area.y + area.h - titleTop;
+  const title = fitTitle(steps[step] ?? "", r.text("stepTitle"), 0.7, area.w, 3, room);
+  drawLines(ctx, title.lines, title.style, area.x, titleTop, "ink");
 }
 
-function drawClearContent(ctx: Ctx, allDone: boolean, inner: Rect): void {
+function drawClearContent(ctx: Ctx, allDone: boolean, area: Rect): void {
   const { canvas, r } = ctx;
-  let y = inner.y;
+  let y = area.y;
   if (allDone) {
-    drawIcon(canvas, "checkmark", inner.x, y, r.u(64), "ink");
+    drawIcon(canvas, "checkmark", area.x, y, r.u(64), "ink");
     y += r.u(64) + r.u(12);
   }
   const style = r.text("clearTitle");
   const text = allDone ? "Everything is done." : "Nothing to do right now.";
-  const lines = Math.max(1, Math.floor((inner.y + inner.h - y) / style.lineHeight));
-  drawLines(ctx, breakLines(text, style, inner.w, lines).lines, style, inner.x, y, "ink");
+  const lines = Math.max(1, Math.floor((area.y + area.h - y) / style.lineHeight));
+  drawLines(ctx, breakLines(text, style, area.w, lines).lines, style, area.x, y, "ink");
 }
 
 function drawTab(
@@ -510,14 +482,88 @@ function drawNowBody(ctx: Ctx, model: Extract<FrameModel, { page: "now" }>, body
   const { box, inner, border } = cardGeometry(r, body);
   drawTab(ctx, model.now.kind === "clear" ? "Now" : model.now.tab, body.x, body.y, 8, 20, box.w);
   canvas.strokeRect(box.x, box.y, box.w, box.h, border, "ink");
-  const now = model.now;
-  if (now.kind === "clear") drawClearContent(ctx, now.allDone, inner);
-  else if (now.kind === "steps") drawStepContent(ctx, now, inner);
-  else drawTaskContent(ctx, now, inner);
-  const nextX = body.x + box.w + r.u(32);
-  if (model.next !== null) {
-    drawNextCard(ctx, model.next, { x: nextX, y: body.y, w: body.x + body.w - nextX, h: body.h });
+  const { now, next } = model;
+  const area = contentArea(r, inner, next);
+  if (now.kind === "clear") drawClearContent(ctx, now.allDone, area);
+  else if (now.kind === "steps") drawStepContent(ctx, now, area);
+  else drawTaskContent(ctx, now, area);
+  if (next !== null) drawNextBlock(ctx, next, inner);
+  const { right } = columnsOf(r, body);
+  drawNoteLines(ctx, model.notes, right);
+  drawNowNumbers(ctx, model.numbers, right);
+}
+
+function columnsOf(r: Ruler, body: Rect): { left: Rect; right: Rect } {
+  const left = { ...body, w: r.u(600) };
+  const x = left.x + left.w + r.u(32);
+  return { left, right: { ...body, x, w: body.x + body.w - x } };
+}
+
+function drawNotesHeading(ctx: Ctx, column: Rect): number {
+  const { canvas, r } = ctx;
+  const heading = r.text("heading");
+  const top = column.y + r.u(8);
+  drawLine(canvas, "Good to know", heading, column.x, top, "ink");
+  return top + heading.lineHeight + r.u(14);
+}
+
+function drawNoteLines(ctx: Ctx, notes: string[], column: Rect): void {
+  if (notes.length === 0) return;
+  const style = ctx.r.text("note");
+  const top = drawNotesHeading(ctx, column);
+  notes.forEach((note, i) => {
+    const y = top + i * (style.lineHeight + ctx.r.u(14));
+    drawLine(ctx.canvas, clipAtWord(note, style, column.w), style, column.x, y, "ink");
+  });
+}
+
+function drawNumbers(
+  ctx: Ctx,
+  heading: string,
+  numbers: FrameNumber[],
+  column: Rect,
+  top: number,
+): void {
+  if (numbers.length === 0) return;
+  const { canvas, r } = ctx;
+  const nameStyle = r.text("numberName");
+  const phoneStyle = r.text("phoneNumber");
+  drawLine(canvas, heading, r.text("numbersHeading"), column.x, top + r.u(19), "ink");
+  for (const { slot, name, phone } of numbers) {
+    const y = top + r.u(slot === 1 ? 65 : 167);
+    drawLine(canvas, clipAtWord(name, nameStyle, column.w), nameStyle, column.x, y, "ink");
+    const size = phoneStyle.size * Math.min(1, column.w / measure(phone, phoneStyle));
+    const style = { ...phoneStyle, size };
+    drawLine(canvas, phone, style, column.x, y + nameStyle.lineHeight, "ink");
   }
+}
+
+function drawNowNumbers(ctx: Ctx, numbers: FrameNumber[], column: Rect): void {
+  drawNumbers(ctx, "Phone numbers", numbers, column, column.y + ctx.r.u(250));
+}
+
+function drawFullNotes(ctx: Ctx, notes: FrameNote[], column: Rect): void {
+  if (notes.length === 0) return;
+  const style = ctx.r.text("note");
+  const top = drawNotesHeading(ctx, column);
+  const bottom = column.y + column.h;
+  const linesOf = (text: string): string[] => breakLines(text, style, column.w, Infinity).lines;
+  const heightOf = (lines: string[]): number => lines.length * style.lineHeight;
+  let y = top;
+  for (const note of notes) {
+    const full = linesOf(note.full);
+    const lines = heightOf(full) > bottom - top ? linesOf(note.line) : full;
+    if (y + heightOf(lines) > bottom) continue;
+    y += drawLines(ctx, lines, style, column.x, y, "ink") + ctx.r.u(16);
+  }
+}
+
+function drawKnowBody(ctx: Ctx, model: Extract<FrameModel, { page: "know" }>, body: Rect): void {
+  const { left, right } = columnsOf(ctx.r, body);
+  drawFullNotes(ctx, model.notes, left);
+  const top = right.y - ctx.r.u(11);
+  drawNumbers(ctx, "More phone numbers", model.moreNumbers, right, top);
+  drawNowNumbers(ctx, model.numbers, right);
 }
 
 function cardGeometry(r: Ruler, body: Rect): { box: Rect; inner: Rect; border: number } {
@@ -549,47 +595,16 @@ function pageGeometry(r: Ruler, screen: Screen): { body: Rect; stripTop: number;
   return { body, stripTop, padX };
 }
 
-export function nowCardGeometry(
-  screen: Screen,
-  promptLines: number,
-): { box: Rect; inner: Rect; promptsTop: number } {
+export function nowCardGeometry(screen: Screen): {
+  box: Rect;
+  inner: Rect;
+  nextTop: number;
+  right: Rect;
+} {
   const r = new Ruler(screen);
-  const { box, inner } = cardGeometry(r, pageGeometry(r, screen).body);
-  return { box, inner, promptsTop: promptsTopIn(r, inner, promptLines) };
-}
-
-function drawNextCard(ctx: Ctx, item: FrameNext, column: Rect): void {
-  const { canvas, r } = ctx;
-  const label = r.text("nextLabel");
-  drawLine(canvas, "Next up", label, column.x, column.y + r.u(8), "ink");
-  const top = column.y + label.lineHeight + 2 * r.u(8);
-  const border = r.line(3);
-  const avatar = r.u(72);
-  const textX = column.x + border + r.u(28) + avatar + r.u(18);
-  const textWidth = column.x + column.w - border - r.u(28) - textX;
-  const titleStyle = r.text("nextTitle");
-  const whenStyle = r.text("nextTime");
-  const title: Lines = breakLines(item.title, titleStyle, textWidth, 2);
-  const when = oneLineIn(item.when, whenStyle, textWidth);
-  const textHeight = title.lines.length * titleStyle.lineHeight + r.u(2) + whenStyle.lineHeight;
-  const innerHeight = Math.max(avatar, textHeight);
-  const boxHeight = 2 * border + 2 * r.u(32) + innerHeight;
-  canvas.strokeRect(column.x, top, column.w, boxHeight, border, "ink");
-  const middle = top + boxHeight / 2;
-  const cx = column.x + border + r.u(28) + avatar / 2;
-  canvas.fillPath(addCircle(new Path(), cx, middle, avatar / 2), "ink");
-  canvas.fillPath(addCircle(new Path(), cx, middle, avatar / 2 - border), "paper");
-  if (item.initial !== null) {
-    const style = r.text("initial");
-    const w = measure(item.initial, style);
-    drawLine(canvas, item.initial, style, cx - w / 2, middle - style.lineHeight / 2, "ink");
-  } else if (item.icon !== null) {
-    const size = r.u(36);
-    drawIcon(canvas, item.icon, cx - size / 2, middle - size / 2, size, "ink");
-  }
-  const textTop = middle - textHeight / 2;
-  const titleHeight = drawLines(ctx, title.lines, titleStyle, textX, textTop, "ink");
-  drawLine(canvas, when, whenStyle, textX, textTop + titleHeight + r.u(2), "ink");
+  const { body } = pageGeometry(r, screen);
+  const { box, inner } = cardGeometry(r, body);
+  return { box, inner, nextTop: nextBlockTop(r, inner), right: columnsOf(r, body).right };
 }
 
 function drawTodayBody(ctx: Ctx, model: Extract<FrameModel, { page: "today" }>, body: Rect): void {
@@ -652,7 +667,8 @@ export function drawFrame(model: FrameModel, screen: Screen): Frame {
   const { body, stripTop, padX } = pageGeometry(r, screen);
   drawHeader(ctx, model, { x: padX, y: r.u(28), w: body.w, h: 0 });
   if (model.page === "now") drawNowBody(ctx, model, body);
-  else drawTodayBody(ctx, model, body);
+  else if (model.page === "today") drawTodayBody(ctx, model, body);
+  else drawKnowBody(ctx, model, body);
   drawStrip(ctx, stripTop, padX);
   return canvas.toFrame();
 }

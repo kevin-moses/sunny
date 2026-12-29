@@ -5,6 +5,7 @@ import {
   activityContent,
   actorKind,
   calendarConnectionStatus,
+  carouselPage,
   classifierRecord,
   displayHeader,
   mailboxStatus,
@@ -41,6 +42,8 @@ import {
   toolCall,
   feedAppointment,
   feedFailureCause,
+  storedNowPin,
+  wallSetting,
 } from "./lib/validators";
 import { serviceHoldRow } from "./lib/serviceHolds";
 
@@ -105,6 +108,14 @@ export default defineSchema({
     screen: v.optional(deviceScreen),
     keys: v.optional(v.array(deviceKey)),
     firmware: v.optional(v.string()),
+    lastFrame: v.optional(
+      v.object({
+        page: carouselPage,
+        etag: v.string(),
+        at: v.number(),
+        checkedAt: v.number(),
+      }),
+    ),
   })
     .index("by_user", ["userId"])
     .index("by_household", ["householdId"])
@@ -518,7 +529,20 @@ export default defineSchema({
     category: lifeCategory,
     name: v.string(),
     details: v.optional(v.string()),
+    phone: v.optional(v.string()),
+    wall: v.optional(wallSetting),
+    nowPin: v.optional(storedNowPin),
     createdBy: v.optional(v.string()),
+  }).index("by_household", ["householdId"]),
+
+  wallRankings: defineTable({
+    householdId: v.id("households"),
+    localDate: v.string(),
+    fingerprint: v.union(v.string(), v.null()),
+    scores: v.array(v.object({ noteKey: v.string(), score: v.number() })),
+    picks: v.array(v.id("lifeProfileEntries")),
+    slots: v.array(v.union(v.id("lifeProfileEntries"), v.null())),
+    refreshQueued: v.boolean(),
   }).index("by_household", ["householdId"]),
 
   sensitiveTopics: defineTable({

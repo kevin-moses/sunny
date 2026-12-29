@@ -14,6 +14,7 @@ import {
   MAX_VERIFIED_FACTS,
   UNVERIFIED_SHOWN,
 } from "./profile";
+import type { EntryChanges } from "./profile";
 import { requireCaregiverReader } from "./lib/access";
 import { createFamilyHousehold, createHousehold, makeBackend } from "./testing.helpers";
 import type { TestConvex } from "./testing.helpers";
@@ -372,6 +373,12 @@ describe("household isolation", () => {
   });
 });
 
+const ALWAYS = { show: "always" as const };
+
+const PIN = { from: "2027-03-10", to: null };
+
+const OFF_WALL = { phone: null, wall: null, nowPin: null };
+
 describe("life profile entries", () => {
   test("add cleans the text, lists in the agent's order and audits", async () => {
     const w = await setup();
@@ -383,9 +390,21 @@ describe("life profile entries", () => {
     expect(sarah).toEqual({ id: sarah.id, created: true, same: true, confirmed: false });
     const list = await w.val.query(api.profile.listEntries, { householdId: w.householdId });
     expect(list).toEqual([
-      { id: expect.any(String), category: "person", name: "ben", details: null },
-      { id: sarah.id, category: "person", name: "Sarah", details: "Daughter, lives in Boston" },
-      { id: expect.any(String), category: "place", name: "Corner bakery", details: null },
+      { id: expect.any(String), category: "person", name: "ben", details: null, ...OFF_WALL },
+      {
+        id: sarah.id,
+        category: "person",
+        name: "Sarah",
+        details: "Daughter, lives in Boston",
+        ...OFF_WALL,
+      },
+      {
+        id: expect.any(String),
+        category: "place",
+        name: "Corner bakery",
+        details: null,
+        ...OFF_WALL,
+      },
     ]);
     const rows = await auditRows(w, "lifeProfileEntry");
     expect(rows).toHaveLength(3);
@@ -403,6 +422,78 @@ describe("life profile entries", () => {
       name: "Sarah",
       details: "Daughter, lives in Boston",
     });
+  });
+
+  test("phone, wall and pin are stored, listed and audited, and null clears them", async () => {
+    const w = await setup();
+    const { householdId } = w;
+    const { id: entryId } = await w.pat.mutation(api.profile.addEntry, {
+      householdId,
+      category: "person",
+      name: "Sarah",
+      phone: " 718-555-0142 ",
+      wall: { show: "until", date: "2027-03-12" },
+      nowPin: { from: "2027-03-10", to: null },
+    });
+    const listed = async () => (await w.pat.query(api.profile.listEntries, { householdId }))[0]!;
+    const shown = {
+      phone: "718-555-0142",
+      wall: { show: "until", date: "2027-03-12" },
+      nowPin: { from: "2027-03-10", to: null },
+    };
+    expect(await listed()).toMatchObject(shown);
+    const update = (changes: Omit<EntryChanges, "category">) =>
+      w.pat.mutation(api.profile.updateEntry, { householdId, entryId, ...changes });
+    await update({ details: "Daughter" });
+    expect(await listed()).toMatchObject(shown);
+    await update({ phone: null });
+    expect(await listed()).toMatchObject({ phone: null, wall: shown.wall, nowPin: null });
+    await update({ wall: null });
+    expect(await listed()).toMatchObject(OFF_WALL);
+    const details = (await auditRows(w, "lifeProfileEntry")).map((row) => row.detail);
+    expect(details).toContainEqual(expect.objectContaining(shown));
+    expect(details).toContainEqual(
+      expect.objectContaining({
+        phone: null,
+        nowPin: null,
+        previous: expect.objectContaining(shown),
+      }),
+    );
+  });
+
+  test("taking a pinned number off the wall removes the pin", async () => {
+    const w = await setup();
+    const { householdId } = w;
+    const { id: entryId } = await w.pat.mutation(api.profile.addEntry, {
+      householdId,
+      category: "person",
+      name: "Sarah",
+      phone: "718-555-0142",
+      wall: { show: "always" },
+      nowPin: { from: "2027-03-10", to: null },
+    });
+    await w.pat.mutation(api.profile.updateEntry, { householdId, entryId, wall: null });
+    const [entry] = await w.pat.query(api.profile.listEntries, { householdId });
+    expect(entry).toMatchObject({ phone: "718-555-0142", wall: null, nowPin: null });
+  });
+
+  test.each([
+    ["letters in a phone", { phone: "ask Sarah" }, "digits"],
+    ["a date that does not exist", { wall: { show: "on" as const, date: "2027-02-30" } }, "real"],
+    ["a pin without a phone", { wall: ALWAYS, nowPin: PIN }, "Only a phone number"],
+    ["a pin off the wall", { phone: "911", nowPin: PIN }, "Only a phone number"],
+  ])("refuses %s and stores nothing", async (_, fields, message) => {
+    const w = await setup();
+    const { householdId } = w;
+    await expect(
+      w.pat.mutation(api.profile.addEntry, {
+        householdId,
+        category: "other",
+        name: "Sarah",
+        ...fields,
+      }),
+    ).rejects.toThrow(message);
+    expect(await w.pat.query(api.profile.listEntries, { householdId })).toEqual([]);
   });
 
   test("list sorts names case-insensitively within a category", async () => {
