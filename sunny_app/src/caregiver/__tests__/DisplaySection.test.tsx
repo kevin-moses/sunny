@@ -233,7 +233,7 @@ describe('the display section of the About tab', () => {
       });
       const r = await render();
       const line =
-        "Ruth's display is offline, so Ruth may still see the page from 8:05 AM. It will catch up when it reconnects.";
+        "Ruth's display is offline. It last checked at 8:05 AM, and its pages may not be on the screen now. It will catch up when it reconnects.";
       const status = r.root.findAllByType(Text).find((t) => t.props.children === line)!;
       expect(StyleSheet.flatten(status.props.style).color).toBe('#DB1B06');
     });

@@ -155,16 +155,16 @@ describe('displayStatus', () => {
       serious: false,
     });
     expect(status(NOW, past(NOW - 10 * 60_000))).toEqual({
-      text: "Ruth's display is offline, so Ruth may still see the page from 9:50 AM. It will catch up when it reconnects.",
+      text: "Ruth's display is offline. It last checked at 9:50 AM, and its pages may not be on the screen now. It will catch up when it reconnects.",
       serious: true,
     });
   });
 
   it('names the day when the last check was not today', () => {
-    expect(at('2026-11-09T13:05:00Z')).toContain('the page from 8:05 AM. It');
-    expect(at('2026-11-09T04:30:00Z')).toContain('the page from 11:30 PM yesterday. It');
-    expect(at('2026-11-06T13:05:00Z')).toContain('the page from 8:05 AM on Friday. It');
-    expect(at('2026-10-20T12:05:00Z')).toContain('the page from 8:05 AM on Oct 20. It');
+    expect(at('2026-11-09T13:05:00Z')).toContain('It last checked at 8:05 AM, and');
+    expect(at('2026-11-09T04:30:00Z')).toContain('It last checked at 11:30 PM yesterday, and');
+    expect(at('2026-11-06T13:05:00Z')).toContain('It last checked at 8:05 AM on Friday, and');
+    expect(at('2026-10-20T12:05:00Z')).toContain('It last checked at 8:05 AM on Oct 20, and');
   });
 
   it('blames this phone, not the display, when the phone is offline', () => {
@@ -187,7 +187,7 @@ describe('displayStatus', () => {
 
   it('reads well without a name', () => {
     expect(status(NOW, { ...past(NOW - 60 * 60_000), seniorName: null }).text).toBe(
-      'The display is offline, so it may still show the page from 9:00 AM. It will catch up when it reconnects.',
+      'The display is offline. It last checked at 9:00 AM, and its pages may not be on the screen now. It will catch up when it reconnects.',
     );
   });
 });

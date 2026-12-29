@@ -448,15 +448,17 @@ describe("deciding", () => {
     expect(await decisions(h)).toEqual([["phone_offer_approved", "max", "caregiver"]]);
   });
 
-  test("an offline display is said to show the old number until it proves the new one", async () => {
+  test("an offline display is said to have had the old number until it proves the new one", async () => {
     const { h, offerId } = await offered();
     const display = await fetchingDisplay(h.t);
     await display.showPage("now");
     vi.setSystemTime(NOW + 20 * MINUTE_MS);
-    expect((await offerPost(h)).body).toContain(`The display shows ${OLD}.`);
+    expect((await offerPost(h)).body).toContain(
+      `The number Sunny has now is ${OLD}. The display is offline. It had this number when it last checked.`,
+    );
     await decide(h, offerId, true);
     expect((await offerPost(h)).body).toContain(
-      `Changed to ${NEW}. The display is offline and may still show ${OLD}.`,
+      `Changed to ${NEW}. The display is offline. It may still have had ${OLD} when it last checked.`,
     );
     vi.setSystemTime(NOW + 21 * MINUTE_MS);
     await display.showPage("now");
@@ -468,7 +470,9 @@ describe("deciding", () => {
       wall: { show: "always" },
     });
     vi.setSystemTime(NOW + 60 * MINUTE_MS);
-    expect((await offerPost(h)).body).toContain(`Changed to ${NEW} on the display.`);
+    expect((await offerPost(h)).body).toContain(
+      `Changed to ${NEW}. The display is offline. It had the number when it last checked.`,
+    );
   });
 
   test("a number that was not on the wall goes on it and is never pinned", async () => {

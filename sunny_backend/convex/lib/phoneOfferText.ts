@@ -1,5 +1,4 @@
 import { UNKNOWN_AUTHOR } from "./agentHistory";
-import { hasLatest } from "./displayFetches";
 import type { DisplayReport } from "./displayFetches";
 import type { WallPlace } from "./shownWall";
 
@@ -31,6 +30,7 @@ export interface OfferFacts {
 
 const CHECK_BY_CALLING = "Not sure? Call the number you have now and ask.";
 const CHECK_ON_PAPER = "Not sure? Check it against a letter or an appointment card first.";
+const OFFLINE = "The display is offline.";
 const NEW_SENDER = "This address was new to Sunny when the email came.";
 
 function whyNotDrawn(place: OfferPlace): string | null {
@@ -62,7 +62,10 @@ function numberNow(facts: OfferFacts): string {
   if (isNewContact) return "Sunny has no contact with that name.";
   if (previousPhone === null) return `Sunny has no number for ${name}.`;
   const has = `The number Sunny has now is ${previousPhone}.`;
-  if (!hasLatest(display)) return has;
+  if (display.kind === "offline" && display.hasLatest && whyNotDrawn(place) === null) {
+    return `${has} ${OFFLINE} It had this number when it last checked.`;
+  }
+  if (display.kind !== "up_to_date") return has;
   const notDrawn = whyNotDrawn(place);
   return notDrawn === null ? `The display shows ${previousPhone}.` : `${has} ${notDrawn}`;
 }
@@ -95,15 +98,17 @@ function whereItShows(
   if (display.kind === "none") return ". No display is connected.";
   if (display.kind === "never_fetched") return ". The display has not shown any phone numbers yet.";
   if (display.kind === "offline" && !pickedUp && replacedOnWall) {
-    return `. The display is offline and may still show ${previousPhone}.`;
+    return `. ${OFFLINE} It may still have had ${previousPhone} when it last checked.`;
   }
   const notDrawn = whyNotDrawn(place);
   if (notDrawn !== null) return `. ${notDrawn}`;
   if (!pickedUp) {
     return display.kind === "offline"
-      ? ". The display is offline and does not show it yet."
+      ? `. ${OFFLINE} It has not picked the number up yet.`
       : ". The display has not picked it up yet.";
   }
+  if (display.kind === "offline") return `. ${OFFLINE} It had the number when it last checked.`;
+  if (display.kind === "change_pending") return ". The display had it when it last checked.";
   return place === "now_page" ? " on the display." : " on the display, on the Good to know page.";
 }
 

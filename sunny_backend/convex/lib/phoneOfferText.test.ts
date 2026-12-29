@@ -63,7 +63,11 @@ describe("offerText", () => {
     ["none", { kind: "none" }, "No display is connected."],
     ["never fetched", UNUSED, "The display has not shown any phone numbers yet."],
     ["change pending", PENDING, "The display has not picked it up yet."],
-    ["offline", MISSED, `The display is offline and may still show ${OLD}.`],
+    [
+      "offline",
+      MISSED,
+      `The display is offline. It may still have had ${OLD} when it last checked.`,
+    ],
   ])("does not claim that the display shows an approved number: %s", (_, display, text) => {
     const state = { ...approved, pickedUp: false };
     expect(outcomeOf({ display, state })).toBe(`Changed to ${NEW}. ${text} Sarah approved it.`);
@@ -72,20 +76,20 @@ describe("offerText", () => {
   it("claims no old number on an offline display that never had one", () => {
     const state = { ...approved, pickedUp: false, replacedOnWall: false };
     expect(outcomeOf({ display: MISSED, previousPhone: null, state })).toBe(
-      `Added ${NEW}. The display is offline and does not show it yet. Sarah approved it.`,
+      `Added ${NEW}. The display is offline. It has not picked the number up yet. Sarah approved it.`,
     );
     expect(outcomeOf({ display: CUT_OFF })).toBe(
-      `Changed to ${NEW} on the display. Sarah approved it.`,
+      `Changed to ${NEW}. The display is offline. It had the number when it last checked. Sarah approved it.`,
     );
   });
 
-  it("keeps saying that a number is on the display while a later change is on its way", () => {
+  it("says what the display had while a later change is on its way", () => {
     expect(outcomeOf({ display: PENDING })).toBe(
-      `Changed to ${NEW} on the display. Sarah approved it.`,
+      `Changed to ${NEW}. The display had it when it last checked. Sarah approved it.`,
     );
   });
 
-  it.each([PENDING, MISSED, UNUSED])(
+  it.each([PENDING, MISSED, CUT_OFF, UNUSED])(
     "does not say what a display shows while unsure: %j",
     (display) => {
       const text = offerText(facts({ display }));
@@ -93,6 +97,13 @@ describe("offerText", () => {
       expect(text).not.toContain("The display shows");
     },
   );
+
+  it("says what an offline display had, and only when it had the number", () => {
+    const had = "The display is offline. It had this number when it last checked.";
+    expect(offerText(facts({ display: CUT_OFF }))).toContain(had);
+    expect(offerText(facts({ display: CUT_OFF, place: "another_day" }))).not.toContain(had);
+    expect(offerText(facts({ display: MISSED }))).not.toContain(had);
+  });
 
   it("does not claim that a missing display shows a number", () => {
     expect(offerText(facts({ display: { kind: "none" } }))).toBe(

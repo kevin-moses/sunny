@@ -222,9 +222,8 @@ export function displayStatus(input: DisplayStatusInput): DisplayStatus {
     );
   }
   if (kind === 'offline') {
-    const viewer = seniorName === null ? 'it may still show' : `${seniorName} may still see`;
     return {
-      text: `${subject} is offline, so ${viewer} the page from ${time ?? 'earlier'}. It will catch up when it reconnects.`,
+      text: `${subject} is offline. It last checked ${checked}, and its pages may not be on the screen now. It will catch up when it reconnects.`,
       serious: true,
     };
   }
