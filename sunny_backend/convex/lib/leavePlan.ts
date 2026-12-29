@@ -1,4 +1,5 @@
 import type { Doc } from "../_generated/dataModel";
+import { textKey } from "./text";
 
 const PLAN_PARTS = ["leaveAt", "driver", "directions"] as const;
 
@@ -14,8 +15,12 @@ export type ChangeSource = "caregiver" | "outside";
 
 type SentPlan = { [P in PlanPart]?: LeavePlan[P] | null };
 
+function wordsOf(text: string | undefined): string {
+  return textKey((text ?? "").normalize("NFKC").replace(/[\p{P}\s]+/gu, " "));
+}
+
 function sameText(a: string | undefined, b: string | undefined): boolean {
-  return (a ?? "").trim() === (b ?? "").trim();
+  return wordsOf(a) === wordsOf(b);
 }
 
 export function alteredDetails(before: PlannedFor, after: PlannedFor): AlteredDetail[] {

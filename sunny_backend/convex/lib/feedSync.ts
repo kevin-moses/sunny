@@ -4,7 +4,7 @@ import { addEventCore, cancelEventCore } from "../calendar";
 import type { EventChanges } from "../calendar";
 import { loadHousehold } from "./access";
 import type { Actor } from "./access";
-import { followOutsideChange } from "./movedEvent";
+import { followOutsideChange, tellPlannedEventGone } from "./movedEvent";
 import { appointmentIdentity, similarTitles } from "./eventTitles";
 import { eventWithNext, liveEvents, occurrenceDates } from "./occurrences";
 import { audit } from "./audit";
@@ -67,14 +67,14 @@ async function dropLink(
   household: Doc<"households">,
   link: FeedLink,
   now: number,
-): Promise<boolean> {
-  if ((await handOver(ctx, link)) || !link.imported) return false;
+): Promise<Doc<"events"> | null> {
+  if ((await handOver(ctx, link)) || !link.imported) return null;
   const event = await ctx.db.get(link.eventId);
-  if (!event || event.deletedAt !== undefined) return false;
-  if (event.repeatDays !== undefined || !sameStart(event, link.seen)) return false;
-  if (eventWithNext(event, household.timezone, now).nextOccurrence === null) return false;
+  if (!event || event.deletedAt !== undefined) return null;
+  if (event.repeatDays !== undefined || !sameStart(event, link.seen)) return null;
+  if (eventWithNext(event, household.timezone, now).nextOccurrence === null) return null;
   await cancelEventCore(ctx, actor, household._id, event._id, now);
-  return true;
+  return event;
 }
 
 export async function removeFeed(
@@ -86,7 +86,10 @@ export async function removeFeed(
 ): Promise<number> {
   let removed = 0;
   for (const link of await feedLinks(ctx, feed)) {
-    if (await dropLink(ctx, actor, household, link, now)) removed += 1;
+    const event = await dropLink(ctx, actor, household, link, now);
+    if (event === null) continue;
+    removed += 1;
+    await tellPlannedEventGone(ctx, household, event, null, true, now);
   }
   await ctx.db.delete(feed._id);
   return removed;
@@ -97,8 +100,9 @@ async function replaceDeadFeeds(
   feed: Feed,
   household: Doc<"households">,
   isGone: (link: FeedLink) => boolean,
+  drop: (link: FeedLink) => Promise<void>,
   now: number,
-): Promise<number> {
+): Promise<void> {
   const siblings = await ctx.db
     .query("calendarFeeds")
     .withIndex("by_household_link", (q) => q.eq("householdId", household._id))
@@ -107,17 +111,16 @@ async function replaceDeadFeeds(
     ({ _id, checking }) =>
       _id !== feed._id && checking?.cause === "link" && now - checking.since >= DEAD_LINK_AFTER_MS,
   );
-  if (dead.length === 0) return 0;
+  if (dead.length === 0) return;
   const keys = new Set((await feedLinks(ctx, feed)).map((link) => link.key));
-  let removed = 0;
   for (const old of dead) {
     const links = await feedLinks(ctx, old);
     const upcoming = links.filter((link) => startsLater(link.seen, household, now));
     const shared = upcoming.filter((link) => keys.has(link.key));
     if (shared.length === 0 || shared.length * 2 < upcoming.length) continue;
     for (const link of links) {
-      if (!isGone(link)) await handOver(ctx, link);
-      else if (await dropLink(ctx, CALENDAR_AGENT, household, link, now)) removed += 1;
+      if (isGone(link)) await drop(link);
+      else await handOver(ctx, link);
     }
     await ctx.db.delete(old._id);
     await audit(ctx, {
@@ -129,7 +132,6 @@ async function replaceDeadFeeds(
       detail: { name: old.name ?? null, replacedBy: feed._id },
     });
   }
-  return removed;
 }
 
 function covers(event: Doc<"events">, { startsOn, startTime }: Start): boolean {
@@ -253,8 +255,8 @@ async function addFresh(
   feed: Feed,
   items: FeedItem[],
   now: number,
-): Promise<Pick<SyncCounts, "added" | "changed">> {
-  const counts = { added: 0, changed: 0 };
+): Promise<Pick<SyncCounts, "added" | "changed"> & { placed: FeedItem[] }> {
+  const counts = { added: 0, changed: 0, placed: [] as FeedItem[] };
   if (items.length === 0) return counts;
   const { householdId } = feed;
   let others = (await householdLinks(ctx, householdId)).filter((l) => l.feedId !== feed._id);
@@ -275,6 +277,7 @@ async function addFresh(
       if (await followEntry(ctx, (await ctx.db.get(linkId))!, item, now)) counts.changed += 1;
       continue;
     }
+    counts.placed.push(item);
     const known = matchingEvent(item, candidates);
     if (known !== undefined) {
       if (known.repeatDays === undefined) candidates = candidates.filter((e) => e !== known);
@@ -326,6 +329,14 @@ function pairUp(links: FeedLink[], items: FeedItem[]): Pairing {
   return { linked, fresh, missing: [...missing] };
 }
 
+function replacementFor(event: Doc<"events">, placed: FeedItem[]): FeedItem | null {
+  return (
+    placed.find((item) => similarTitles(event.title, item.title)) ??
+    placed.find((item) => sameStart(event, item)) ??
+    null
+  );
+}
+
 export async function applySync(
   ctx: MutationCtx,
   feed: Feed,
@@ -344,9 +355,14 @@ export async function applySync(
   );
   const unreadUids = new Set(contents.unreadUids);
   const counts = { added: 0, changed: 0, removed: 0, unread: unreadUids.size };
+  const gone: Doc<"events">[] = [];
+  const drop = async (link: FeedLink): Promise<void> => {
+    const event = await dropLink(ctx, CALENDAR_AGENT, household, link, now);
+    if (event !== null) gone.push(event);
+  };
   for (const { link, item } of linked) {
     if (await movesOntoAnotherEvent(ctx, link, item)) {
-      if (await dropLink(ctx, CALENDAR_AGENT, household, link, now)) counts.removed += 1;
+      await drop(link);
       fresh.push(item);
       continue;
     }
@@ -359,13 +375,15 @@ export async function applySync(
   }
   const isGone = (link: FeedLink) =>
     link.seen.startsOn <= contents.through && !unreadUids.has(link.uid);
-  for (const link of missing.filter(isGone)) {
-    if (await dropLink(ctx, CALENDAR_AGENT, household, link, now)) counts.removed += 1;
-  }
-  const { added, changed } = await addFresh(ctx, feed, fresh, now);
+  for (const link of missing.filter(isGone)) await drop(link);
+  const { added, changed, placed } = await addFresh(ctx, feed, fresh, now);
   counts.added += added;
   counts.changed += changed;
-  counts.removed += await replaceDeadFeeds(ctx, feed, household, isGone, now);
+  await replaceDeadFeeds(ctx, feed, household, isGone, drop, now);
+  counts.removed = gone.length;
+  for (const event of gone) {
+    await tellPlannedEventGone(ctx, household, event, replacementFor(event, placed), false, now);
+  }
   if (counts.unread > 0) {
     console.warn(`Calendar feed entries that could not be read: ${counts.unread}`);
   }

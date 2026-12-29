@@ -156,6 +156,91 @@ describe("calendar feeds", () => {
     ]);
   });
 
+  describe("an appointment with a leave plan that leaves the calendar", () => {
+    const PLANNED = { ...JAN_5, title: "Eye exam", place: "45 Main Street" };
+    const GONE =
+      'The linked calendar no longer has "Eye exam", planned for Tuesday, January 5 at 10:00 AM.';
+    const PLAN =
+      "Sunny removed the plan for leaving (leave at 9:15 AM) too. If this appointment is still on, tell Sunny again when to leave.";
+
+    async function planned() {
+      const t = makeBackend();
+      const householdId = await createFamilyHousehold(t);
+      serve(PLANNED);
+      await connect(t, householdId);
+      await change(t, householdId, { leaveAt: "09:15", driver: "Sarah" });
+      const notices = async () =>
+        await t.run(async (ctx) => (await ctx.db.query("chatPosts").collect()).map((p) => p.body));
+      return { t, householdId, notices };
+    }
+
+    it("is told once, and a new entry later does not bring the plan back", async () => {
+      const { t, notices } = await planned();
+      serve();
+      await poll(t);
+      expect(await live(t)).toEqual([]);
+      serve({ ...PLANNED, uid: "b" });
+      await poll(t);
+      await poll(t);
+      expect(await notices()).toEqual([`${GONE}\n${PLAN}`]);
+      const [event] = await live(t);
+      expect(event).toMatchObject({ title: "Eye exam", startTime: "10:00" });
+      expect([event!.leaveAt, event!.driver]).toEqual([undefined, undefined]);
+    });
+
+    it.each([
+      [
+        "at another time",
+        { ...PLANNED, uid: "b", start: "20270105T190000Z" },
+        "Tuesday, January 5 at 2:00 PM",
+      ],
+      [
+        "with another title",
+        { ...PLANNED, uid: "b", title: "Ophthalmology" },
+        "Tuesday, January 5 at 10:00 AM",
+      ],
+    ])("is told once when it was made again %s", async (_, entry, start) => {
+      const { t, notices } = await planned();
+      serve(entry);
+      await poll(t);
+      await poll(t);
+      expect(await notices()).toEqual([
+        `${GONE} It has a similar entry on ${start}, which you can see in the app.\n${PLAN}`,
+      ]);
+      const events = await live(t);
+      expect(events).toHaveLength(1);
+      expect(events[0]!.leaveAt).toBeUndefined();
+    });
+
+    it("keeps the plan when only the case or punctuation changed", async () => {
+      const { t, notices } = await planned();
+      serve({ ...PLANNED, title: "Eye  Exam.", place: "45 main street," });
+      await poll(t);
+      expect(await live(t)).toMatchObject([{ leaveAt: "09:15", driver: "Sarah" }]);
+      expect(await notices()).toEqual([]);
+    });
+
+    it("is told when a caregiver disconnects the calendar", async () => {
+      const { t, householdId, notices } = await planned();
+      await t
+        .withIdentity({ subject: "max" })
+        .mutation(api.calendarFeeds.disconnect, { householdId, feedId: (await onlyFeed(t))._id });
+      expect(await notices()).toEqual([
+        `The linked calendar was disconnected, so Sunny removed "Eye exam", planned for Tuesday, January 5 at 10:00 AM.\n${PLAN}`,
+      ]);
+    });
+  });
+
+  it("says nothing in the chat when an appointment without a leave plan goes away", async () => {
+    const t = makeBackend();
+    const householdId = await createFamilyHousehold(t);
+    serve(JAN_5);
+    await connect(t, householdId);
+    serve();
+    expect(await poll(t)).toMatchObject({ removed: 1 });
+    expect(await t.run(async (ctx) => await ctx.db.query("chatPosts").collect())).toEqual([]);
+  });
+
   it("keeps edits and cancellations made in Sunny until the calendar changes", async () => {
     const t = makeBackend();
     const householdId = await createFamilyHousehold(t);

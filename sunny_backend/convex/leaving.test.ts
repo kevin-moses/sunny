@@ -300,6 +300,11 @@ describe("a change from a calendar or an email", () => {
     ],
     ["title", { title: "Dr. Shah" }, "now has a new title, which you can see in the app."],
     [
+      "place, from Street to St",
+      { place: "45 Main St" },
+      "now has a different place, which you can see in the app.",
+    ],
+    [
       "title, place and time",
       { title: "Dr. Shah", place: "900 Ocean Parkway", startTime: "12:00" },
       "is now on Thursday, November 12 at 12:00 PM and has a new title and a different place, which you can see in the app.",
@@ -322,7 +327,7 @@ describe("a change from a calendar or an email", () => {
 
   test("to anything else, or to what the event already says, keeps the plan", async () => {
     const { h, eventId, follow } = await plannedVisit();
-    await follow({ durationMinutes: 45, title: "Dr. Patel", place: "45 Main Street" });
+    await follow({ durationMinutes: 45, title: "DR  PATEL", place: "45 main street." });
     expect(await row(h, eventId)).toMatchObject({ leaveAt: "13:15", durationMinutes: 45 });
     expect(await posts(h)).toEqual([]);
   });

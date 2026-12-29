@@ -10,6 +10,8 @@ import { caregiverText, when } from "./mailProse";
 import type { EventJson } from "./occurrences";
 import { formatTime12 } from "./time";
 
+type EventStart = Pick<Doc<"events">, "startsOn" | "startTime">;
+
 export type OutsideSource = "The linked calendar" | "An email";
 
 function whatChanged(altered: AlteredDetail[], event: EventJson): string {
@@ -25,6 +27,10 @@ function whatChanged(altered: AlteredDetail[], event: EventJson): string {
   return inApp === "" ? time : `${time} and has ${inApp}`;
 }
 
+function planWithTime({ leaveAt }: LeavePlan): string {
+  return `plan for leaving${leaveAt === undefined ? "" : ` (leave at ${formatTime12(leaveAt)})`}`;
+}
+
 function planRemovedNotice(
   source: OutsideSource,
   before: Doc<"events">,
@@ -32,12 +38,44 @@ function planRemovedNotice(
   altered: AlteredDetail[],
   removed: LeavePlan,
 ): string {
-  const oldTime =
-    removed.leaveAt === undefined ? "" : ` (leave at ${formatTime12(removed.leaveAt)})`;
   return caregiverText([
     `${source} changed "${before.title}", planned for ${when(before.startsOn, before.startTime)}. It ${whatChanged(altered, event)}.`,
-    `Sunny removed the old plan for leaving${oldTime}. The display won't show when to leave until you tell Sunny again.`,
+    `Sunny removed the old ${planWithTime(removed)}. The display won't show when to leave until you tell Sunny again.`,
   ]);
+}
+
+function plannedEventGoneNotice(
+  event: Doc<"events">,
+  replacement: EventStart | null,
+  calendarRemoved: boolean,
+): string {
+  const planned = `"${event.title}", planned for ${when(event.startsOn, event.startTime)}`;
+  const gone = calendarRemoved
+    ? `The linked calendar was disconnected, so Sunny removed ${planned}.`
+    : `The linked calendar no longer has ${planned}.`;
+  return caregiverText([
+    replacement === null
+      ? gone
+      : `${gone} It has a similar entry on ${when(replacement.startsOn, replacement.startTime)}, which you can see in the app.`,
+    `Sunny removed the ${planWithTime(event)} too. If this appointment is still on, tell Sunny again when to leave.`,
+  ]);
+}
+
+export async function tellPlannedEventGone(
+  ctx: MutationCtx,
+  household: Doc<"households">,
+  event: Doc<"events">,
+  replacement: EventStart | null,
+  calendarRemoved: boolean,
+  now: number,
+): Promise<void> {
+  if (!removedAnything(event)) return;
+  await postNotice(
+    ctx,
+    household,
+    plannedEventGoneNotice(event, replacement, calendarRemoved),
+    now,
+  );
 }
 
 export async function followOutsideChange(
