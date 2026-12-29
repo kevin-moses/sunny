@@ -1,122 +1,145 @@
-const DIALLING = /[\p{Nd}\s\p{Cf}\p{Pd}\u2212.()/+_~*\u00b7\u2022]+/gu;
-const FOREIGN_START = /^(?:\+|0[01])/;
-export const MAX_NATIONAL_DIGITS = 11;
-const MAX_PREFIX_DIGITS = 5;
-const THROUGH_LAST_DIGIT = /^.*\p{Nd}/su;
+const REMOVED = "\u00a7";
+const MARK = String.raw`[^\p{L}\p{N}$\u20ac\u00a3%${REMOVED}]`;
+const DIAL_MARK = String.raw`[^\p{L}\p{N}$\u20ac\u00a3%${REMOVED},;:]`;
+const GAP = String.raw`(?:${MARK}|(?<!\p{L})(?:then|dash|hyphen|dot|point)(?!\p{L})){1,6}`;
+const ALONE = String.raw`(?<![\p{N}$\u20ac\u00a3])`;
+
+const MONTH = String.raw`(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*`;
+const PLACE = String.raw`(?:room|rm|apt|apartment|suite|ste|unit|floor|bus|route|exit|gate|train|track|channel)`;
+const RECORD = String.raw`(?:rx|prescription|order|confirmation|reference|mrn|account|invoice|tracking|policy|claim|case|member|serial|ticket|flight)`;
+const NOT_A_PHONE = new RegExp(
+  [
+    String.raw`(?<![\p{N}/.-])(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}([/.-])\d{1,2}\1(?:\d{4}|\d{2}))(?![/.-]?\p{N})`,
+    String.raw`(?<![\p{N}/.-])\d{1,2}/\d{1,2}(?![/.-]?\p{N})`,
+    String.raw`(?<!\p{N})\d{1,2}(?::\d{2}(?!\p{N})(?: ?[ap]\.?m(?!\p{L}))?| ?[ap]\.?m(?!\p{L}))`,
+    String.raw`(?<=(?<!\p{L})[A-Z]{2} )\d{5}(?: ?- ?\d{4})?(?![-.]?\p{N})`,
+    String.raw`(?<!\p{L})${MONTH}\.? \d{1,2}(?!-?\p{N})`,
+    String.raw`(?<!\p{L})${PLACE}\.? ?#? ?\d{1,4}(?!-?\p{N})`,
+    String.raw`(?<!\p{L})${RECORD}(?: (?:number|no|id))?[ .:#]{0,3}(?!\d{3}\D{1,4}\d{3}\D{1,4}\d{4})\d+(?:-\d+)*`,
+  ].join("|"),
+  "giu",
+);
+
+const SEPARATED = String.raw`(?:\(\d{3}\)(?:${GAP})?|\d{3}${GAP})\d{3}${GAP}\d{4}`;
+const COMPACT = String.raw`[2-9]\d{2}(?:${GAP})?[2-9]\d{6}(?!-\p{N})`;
+const NATIONAL = String.raw`(?:(?:\+ ?)?1(?:${GAP})?)?(?:${SEPARATED}|${COMPACT})(?!\p{N})`;
+const LOCAL = String.raw`(?<!\p{N}[-.])[2-9]\d{2}(?: ?- ?|[ .])\d{4}(?!-?\p{N})`;
+const FOREIGN_START = String.raw`(?:\+ ?\(?\d|0(?:0|11)${DIAL_MARK}{0,4}\d(?:${DIAL_MARK}{0,4}\d){2})`;
+const FOREIGN = [
+  String.raw`${FOREIGN_START}(?:${DIAL_MARK}{0,4}\d){5}`,
+  String.raw`(?:(?!\s+${NATIONAL})${DIAL_MARK}{0,4}\d){1,9}(?!\p{N})`,
+].join("");
+const SPELLED = String.raw`\d(?:${MARK}{1,2}\d){9,10}(?!\p{N})`;
+const AMOUNT_AFTER = String.raw`(?! ?(?:mg|mcg|ml|iu|units?|steps|tablets?|calories)(?!\p{L}))`;
+const PHONE = new RegExp(
+  `${ALONE}(?:${NATIONAL}|${LOCAL}|${FOREIGN}|${SPELLED})${AMOUNT_AFTER}`,
+  "gu",
+);
+
+const TOLL_FREE = String.raw`\(?8(?:00|33|44|55|66|77|88)\)?`;
+const VANITY = new RegExp(
+  [
+    String.raw`(?<![\p{L}\p{N}])(?:1-${TOLL_FREE}[ .-](?:[A-Za-z0-9]-?){7,10}`,
+    String.raw`(?:1[ .-]?)?${TOLL_FREE}[ .-](?:[A-Z0-9][ -]?){7,10})(?![\p{L}\p{N}])`,
+  ].join("|"),
+  "gu",
+);
+const KEYPAD = "22233344455566677778889999";
 
 const EXTENSION_WORD = String.raw`(?:extension|extn|ext)(?!\p{L})`;
-const EXTENSION = new RegExp(
+const EXTENSIONS = new RegExp(
   [
-    String.raw`^(?:\s*[,;.(\[\p{Pd}]*\s*${EXTENSION_WORD}|[^\S\r\n]*[,;(\[]*[^\S\r\n]*[x#])`,
-    String.raw`[^\S\r\n]*[.:#]*[^\S\r\n]*(?<digits>[0-9]{1,6})`,
-    String.raw`(?![\p{L}\p{N}]|[\p{Pd}./][\p{L}\p{N}]|\s*(?:/|&|or\b|and\b|to\b)\s*\p{N})`,
+    String.raw`^(?:\s*[,;.(\[\p{Pd}]*\s*${EXTENSION_WORD}| *[,;(\[]* *(?:x|#(?! ?\d(?!\d))))[ .:#]*`,
+    String.raw`(?<list>\d{1,6}(?!\p{N})(?: ?(?:or|and|to|&|/|\p{Pd}) ?\d{1,6}(?![-.]?\p{N}))*)(?!\p{L})`,
   ].join(""),
   "iu",
 );
-const LIKE_AN_EXTENSION = new RegExp(
+const CHOICE_AFTER = new RegExp(
   [
     String.raw`^\s*[,;.(\[\p{Pd}]*\s*${EXTENSION_WORD}`,
-    String.raw`^[^\p{N}\r\n]{0,30}(?<!\p{L})(?:${EXTENSION_WORD}|(?:option|press)(?!\p{L}))`,
-    String.raw`^[^\S\r\n]*[,;(\[]*[^\S\r\n]*(?:#|x[^\S\r\n.:]*\p{N}|,+\p{N})`,
+    String.raw`^[^\p{N}\n]{0,30}(?<!\p{L})(?:${EXTENSION_WORD}|(?:option|press|dial)(?!\p{L}))`,
+    String.raw`^ *(?:[,;(\[]* *#|x[ .:]*\p{N}|,{2,} *\p{N})`,
   ].join("|"),
   "iu",
 );
-const EXTENSION_WINDOW = 80;
+const TAIL_WINDOW = 80;
 
-const STORED_EXTENSION = /^(?<base>.*?)\s*(?:extension|extn|ext|x|#)\s*[.:]*\s*(?<digits>\d+)\s*$/i;
-
-export interface NumberRun {
+export interface FoundPhone {
   text: string;
+  base: string;
+  extensions: string[];
+  choiceUnclear: boolean;
   before: string;
   after: string;
-  extension: string | null;
-  extensionUnclear: boolean;
+}
+
+export function digitsOf(text: string): string {
+  return text.replace(/\D/g, "");
+}
+
+export function nationalDigits(digits: string): string {
+  return digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+}
+
+const WHOLE_NATIONAL = new RegExp(`^${NATIONAL}$`, "u");
+
+function baseOf(number: string): string {
+  const dialled = number.replace(/^(?:\+|0(?:0|11))[^\d(]*/, "");
+  const digits = nationalDigits(digitsOf(dialled));
+  return dialled === number || WHOLE_NATIONAL.test(dialled) ? digits : `+${digits}`;
+}
+
+function vanityBase(text: string): string {
+  const dialled = text
+    .toLowerCase()
+    .replace(/[a-z]/g, (letter) => KEYPAD[letter.charCodeAt(0) - 97]!);
+  return nationalDigits(digitsOf(dialled)).slice(0, 10);
+}
+
+function extensionKey(base: string, extension: string): string {
+  return `${base} ext ${extension}`;
+}
+
+export function keysOf({ base, extensions }: FoundPhone): string[] {
+  return [base, ...extensions.map((extension) => extensionKey(base, extension))];
 }
 
 function characterBefore(text: string, at: number): string {
   return [...text.slice(Math.max(0, at - 2), at)].at(-1) ?? "";
 }
 
-function extensionAfter(rest: string): Pick<NumberRun, "after" | "extension" | "extensionUnclear"> {
-  const found = EXTENSION.exec(rest);
-  if (found !== null) {
-    return { after: "", extension: found.groups?.digits ?? null, extensionUnclear: false };
-  }
-  return { after: rest, extension: null, extensionUnclear: LIKE_AN_EXTENSION.test(rest) };
+function found(source: string, text: string, at: number, base: string): FoundPhone {
+  const end = at + text.length;
+  const rest = source.slice(end, end + TAIL_WINDOW);
+  const extension = EXTENSIONS.exec(rest);
+  return {
+    text,
+    base,
+    extensions: extension?.groups?.list?.match(/\d+/g) ?? [],
+    choiceUnclear: extension === null && CHOICE_AFTER.test(rest),
+    before: characterBefore(source, at),
+    after: extension === null ? rest : rest.slice(extension[0].length),
+  };
 }
 
-interface Piece {
-  text: string;
-  at: number;
-}
-
-function fromFirstDigit({ text, at }: Piece): Piece | null {
-  const upToEnd = THROUGH_LAST_DIGIT.exec(text)?.[0];
-  if (upToEnd === undefined) return null;
-  const digitAt = upToEnd.search(/\p{Nd}/u);
-  const plusAt = upToEnd.lastIndexOf("+", digitAt);
-  const start = plusAt !== -1 ? plusAt : upToEnd[digitAt - 1] === "(" ? digitAt - 1 : digitAt;
-  return { text: upToEnd.slice(start), at: at + start };
-}
-
-function isLonePrefix(text: string): boolean {
-  return FOREIGN_START.test(text) && digitsOf(text).length <= MAX_PREFIX_DIGITS;
-}
-
-function linePieces({ text, at }: Piece): Piece[] {
-  const pieces: Piece[] = [];
-  let lineAt = at;
-  for (const line of text.split("\n")) {
-    const last = pieces.at(-1);
-    const piece = fromFirstDigit({ text: line, at: lineAt });
-    if (last !== undefined && isLonePrefix(last.text)) {
-      last.text = text.slice(last.at - at, lineAt - at + line.length);
-    } else if (piece !== null) {
-      pieces.push(piece);
-    }
-    lineAt += line.length + 1;
-  }
-  return pieces.flatMap((piece) => fromFirstDigit(piece) ?? []);
-}
-
-export function numberRuns(text: string): NumberRun[] {
-  return [...text.matchAll(DIALLING)]
-    .flatMap((match) => linePieces({ text: match[0], at: match.index }))
-    .map((piece) => {
-      const end = piece.at + piece.text.length;
-      return {
-        text: piece.text,
-        before: characterBefore(text, piece.at),
-        ...extensionAfter(text.slice(end, end + EXTENSION_WINDOW)),
-      };
-    });
-}
-
-export function digitsOf(text: string): string {
-  return text.replace(/\P{Nd}/gu, "");
-}
-
-function hasCountryCode(digits: string): boolean {
-  return digits.length === MAX_NATIONAL_DIGITS && digits.startsWith("1");
-}
-
-export function isNationalLength(digits: string): boolean {
-  return digits.length === MAX_NATIONAL_DIGITS - 1 || hasCountryCode(digits);
-}
-
-export function keyOf(number: string, extension: string | null): string {
-  const digits = digitsOf(number);
-  const national = hasCountryCode(digits);
-  const foreign = /^[\s(]*\+/.test(number) && !national;
-  const base = national ? digits.slice(1) : foreign ? `+${digits}` : digits;
-  return extension === null ? base : `${base} ext ${extension}`;
-}
-
-export function runKey({ text, extension }: Pick<NumberRun, "text" | "extension">): string {
-  return keyOf(text, extension);
+export function phonesIn(text: string): FoundPhone[] {
+  const source = text
+    .replace(/\r\n?/g, "\n")
+    .replace(/[^\S\n]+/g, " ")
+    .replace(NOT_A_PHONE, REMOVED);
+  return [
+    ...Array.from(source.matchAll(PHONE), (m) => found(source, m[0], m.index, baseOf(m[0]))),
+    ...Array.from(source.matchAll(VANITY), (m) => found(source, m[0], m.index, vanityBase(m[0]))),
+  ];
 }
 
 export function phoneKey(phone: string): string {
-  const { base, digits } = STORED_EXTENSION.exec(phone)?.groups ?? {};
-  return keyOf(base ?? phone, digits ?? null);
+  const [first] = phonesIn(phone);
+  if (first !== undefined && first.extensions.length <= 1) {
+    const [extension = ""] = first.extensions;
+    if (digitsOf(phone) === digitsOf(first.text) + extension) return keysOf(first).at(-1)!;
+  }
+  const [, number = phone, extension] = /^(.*?)\s*(?:ext\.?|x)\s*(\d+)\s*$/i.exec(phone) ?? [];
+  const base = nationalDigits(digitsOf(number));
+  return extension === undefined ? base : extensionKey(base, extension);
 }

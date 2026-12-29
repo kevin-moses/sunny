@@ -9,7 +9,7 @@ import type { CreateTaskArgs, TaskChanges } from "../tasks";
 import { SETUP_TOOL_HANDLERS, SETUP_TOOLS } from "./agentSetupTools";
 import type { SetupToolName } from "./agentSetupTools";
 import { isAnytimeTask } from "./anytime";
-import { requireCaregiverNumbers } from "./caregiverNumbers";
+import { eventTexts, requireCaregiverNumbers, taskTexts } from "./caregiverNumbers";
 import { ALERT_MINUTES, alertsCaregivers } from "./escalation";
 import { appError, type AppErrorData } from "./errors";
 import { MAX_DIRECTION, MAX_DIRECTIONS, MAX_DRIVER } from "./eventLimits";
@@ -583,41 +583,6 @@ function occurrenceForModel(o: OccurrenceJson): Record<string, unknown> {
   };
 }
 
-type TaskTexts = Pick<
-  TaskChanges,
-  | "title"
-  | "displayLabel"
-  | "spokenPrompt"
-  | "screenSentence"
-  | "pillDescription"
-  | "checklistItems"
->;
-
-function taskTexts(task: TaskTexts): string[] {
-  const { title, displayLabel, spokenPrompt, screenSentence, pillDescription, checklistItems } =
-    task;
-  return [
-    title,
-    displayLabel,
-    spokenPrompt,
-    screenSentence,
-    pillDescription,
-    ...(checklistItems ?? []),
-  ].filter((text) => typeof text === "string");
-}
-
-type EventTexts = Pick<
-  EventChanges,
-  "title" | "label" | "visitorName" | "place" | "driver" | "directions"
->;
-
-function eventTexts(event: EventTexts): string[] {
-  const { title, label, visitorName, place, driver, directions } = event;
-  return [title, label, visitorName, place, driver, ...(directions ?? [])].filter(
-    (text) => typeof text === "string",
-  );
-}
-
 function removedPlanNotes({ leaveAt, directions }: LeavePlan): string[] {
   return [
     ...(leaveAt === undefined
@@ -668,7 +633,7 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
   add_task: async (ctx, toolCtx, input) => {
     const { householdId, actor, now } = toolCtx;
     const args = toAddTaskArgs(input);
-    await requireCaregiverNumbers(ctx, toolCtx, { texts: taskTexts(args), alreadyShown: [] });
+    await requireCaregiverNumbers(ctx, toolCtx, { texts: taskTexts(args) });
     await rejectDuplicateTask(ctx, householdId, { ...args, times: args.times ?? [] });
     const task = await createTaskCore(ctx, actor, householdId, args, now);
     return taskForModel(task);
@@ -678,9 +643,10 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
     const taskId = idOf(ctx, "tasks", input);
     const changes = toTaskChanges(changesOf(input));
     const current = await ctx.db.get(taskId);
+    const stored = current?.householdId === householdId ? current : null;
     await requireCaregiverNumbers(ctx, toolCtx, {
-      texts: taskTexts(changes),
-      alreadyShown: current?.householdId === householdId ? taskTexts(current) : [],
+      texts: taskTexts({ ...stored, ...changes }),
+      alreadyStored: stored === null ? [] : taskTexts(stored),
     });
     if (current && current.householdId === householdId) {
       if (isAsNeededTask(current)) throw appError("invalid", AS_NEEDED_REFUSAL);
@@ -706,7 +672,7 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
   add_event: async (ctx, toolCtx, input) => {
     const { householdId, actor, now } = toolCtx;
     const args = toAddEventArgs(input);
-    await requireCaregiverNumbers(ctx, toolCtx, { texts: eventTexts(args), alreadyShown: [] });
+    await requireCaregiverNumbers(ctx, toolCtx, { texts: eventTexts(args) });
     const event = await addEventCore(ctx, actor, householdId, args, now);
     return { ...event, ...leaveCardNote(event, {}) };
   },
@@ -715,9 +681,10 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
     const eventId = idOf(ctx, "events", input);
     const changes = toEventChanges(changesOf(input));
     const current = await ctx.db.get(eventId);
+    const stored = current?.householdId === householdId ? current : null;
     await requireCaregiverNumbers(ctx, toolCtx, {
-      texts: eventTexts(changes),
-      alreadyShown: current?.householdId === householdId ? eventTexts(current) : [],
+      texts: eventTexts({ ...stored, ...changes }),
+      alreadyStored: stored === null ? [] : eventTexts(stored),
     });
     const { removedPlan, ...event } = await updateEventCore(
       ctx,

@@ -29,8 +29,6 @@ describe("phoneCandidates", () => {
     "718-555-0199 Extn 4",
     "718-555-0199 x4",
     "718-555-0199x4",
-    "718-555-0199 #4",
-    "718-555-0199, #4",
     "718-555-0199 - ext 4",
     "718-555-0199\nExt. 4",
   ])("keeps the extension of %s", (phone) => {
@@ -57,6 +55,8 @@ describe("phoneCandidates", () => {
     "718-555-0199, then press 2",
     "718-555-0199,,4",
     "718-555-0199 #",
+    "718-555-0199 #4",
+    "718-555-0199, #2 for refills",
   ])("offers nothing when it cannot read the extension of %s", (phone) => {
     expect(phoneCandidates(`Call ${phone} today`)).toEqual([]);
   });
@@ -73,24 +73,56 @@ describe("phoneCandidates", () => {
     }
   });
 
-  it("stays quick on long runs of anything", () => {
-    const start = performance.now();
-    for (const piece of [
-      " ",
-      "-",
-      "1",
-      "1 ",
-      "+",
-      "(",
-      "718-555-0199 ",
-      "x",
-      "ext ",
-      "\n",
-      "+1\n",
-    ]) {
-      phoneCandidates(piece.repeat(50_000));
+  it.each([
+    "NY 10016 718-555-0199",
+    "Suite 120 718-555-0199",
+    "Suite 1200\n718-555-0199",
+    "Tuesday 01/05/2027 718-555-0199",
+    "January 1 718-555-0199",
+    "2:00 718-555-0199",
+    "718-555-0199 24/7",
+    "718-555-0199 9-5",
+    "718-555-0199, 5 days a week",
+    "718-555-0199 9am-5pm",
+  ])("is not put off by what stands next to the number in %s", (text) => {
+    expect(phoneCandidates(text)).toEqual(["718-555-0199"]);
+  });
+
+  it("stays quick on 20,000 hostile characters", () => {
+    const pieces = [
+      ...[
+        " ",
+        "-",
+        "1",
+        "1 ",
+        "+",
+        "(",
+        "718-555-0199 ",
+        "718-555-0199\n",
+        "718-555-",
+        "x",
+        "ext ",
+      ],
+      ...[
+        "\n",
+        "+1\n",
+        "+1 ",
+        "00 ",
+        "A-",
+        "1-800-",
+        "order ",
+        "then ",
+        "1/1/",
+        "718 then ",
+        ",",
+        "8",
+      ],
+    ];
+    for (const piece of pieces) {
+      const start = performance.now();
+      phoneCandidates(piece.repeat(20_000).slice(0, 20_000));
+      expect(performance.now() - start, piece).toBeLessThan(300);
     }
-    expect(performance.now() - start).toBeLessThan(2_000);
   });
 
   it("finds a number under a zip code or after a label", () => {
@@ -130,9 +162,6 @@ describe("phoneCandidates", () => {
     ["foreign with a trunk 0", "+44 (0) 718-555-0199"],
     ["foreign with a dash", "+44 - 718 555 0199"],
     ["foreign with four digits", "+1234  718-555-0199"],
-    ["after another number", "acct 1234 718-555-0199"],
-    ["before another number", "718-555-0199 5"],
-    ["before two more", "718-555-0199 55 66"],
     ["before a slash", "718-555-0199/00"],
     ["with a hidden character and a digit", "718-555-0199\u200b5"],
     ["with another script's digit in front", "\uff11718-555-0199"],
@@ -151,6 +180,59 @@ describe("phoneCandidates", () => {
   });
 });
 
+describe("the numbers in ordinary emails", () => {
+  it.each<[string, string, string[]]>([
+    [
+      "a signature with an extension and a fax",
+      "Dear Rose,\n\nYour visit with Dr. Patel is Tuesday, January 5 at 2:00 PM.\n\nKaren Lee, Office Manager\nPatel Family Medicine\n450 East 29th Street, New York, NY 10016\nPhone: (212) 555-0188 ext. 204\nFax: (212) 555-0199",
+      ["(212) 555-0188 ext 204", "(212) 555-0199"],
+    ],
+    [
+      "a signature on one line",
+      "Reminder of your appointment.\n\nNYU Eye Associates | 550 First Ave, NY 10016 | 212-555-0188 | www.eye.example",
+      ["212-555-0188"],
+    ],
+    [
+      "a ZIP code before it",
+      "See you soon.\nBrooklyn Dental, 88 Court St, Brooklyn NY 11201 718-555-0142",
+      ["718-555-0142"],
+    ],
+    [
+      "days and hours after it",
+      "Our phone number has changed. The new number is 718-555-0142, Mon-Fri 9-5.",
+      ["718-555-0142"],
+    ],
+    [
+      "hours right after it",
+      "Our phone number has changed. Call 718-555-0142 9am-5pm, Monday to Friday.",
+      ["718-555-0142"],
+    ],
+    [
+      "a key to press",
+      "We have a new phone system. Please call 718-555-0142 and press 2 for appointments.",
+      [],
+    ],
+    ["a menu option", "To cancel or reschedule call 718-555-0142 (option 1).", []],
+    [
+      "dots, a fax and hours",
+      "Hearing Clinic\nT 718.555.0142  F 718.555.0143\nMon - Fri 8:30 - 4:30",
+      ["718.555.0142", "718.555.0143"],
+    ],
+    [
+      "a short extension",
+      "Any questions, call me at 718-555-0142 x12.\nThanks, Maria",
+      ["718-555-0142 ext 12"],
+    ],
+    [
+      "a date and a suite above it",
+      "Appointment: 01/05/2027 2:00 PM\nLocation: 88 Court St Suite 1200\n718-555-0142\nReply STOP to opt out",
+      ["718-555-0142"],
+    ],
+  ])("are read right with %s", (_, body, phones) => {
+    expect(phoneCandidates(ownWords(body))).toEqual(phones);
+  });
+});
+
 describe("phoneKey", () => {
   it("ignores punctuation and the leading 1, and keeps the extension", () => {
     for (const phone of ["718-555-0199", "+1 (718) 555.0199", "7185550199"]) {
@@ -160,6 +242,8 @@ describe("phoneKey", () => {
       expect(phoneKey(phone)).toBe("7185550199 ext 12");
     }
     expect(phoneKey("911")).toBe("911");
+    expect(phoneKey("+44 20 7946 0958")).toBe("+442079460958");
+    expect(phoneKey("718-555-0199 88")).not.toBe(phoneKey("718-555-0199"));
   });
 });
 

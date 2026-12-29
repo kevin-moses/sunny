@@ -1,6 +1,6 @@
 import { shownBody } from "./mailBody";
-import { numberRuns, phoneKey } from "./phoneRuns";
-import type { NumberRun } from "./phoneRuns";
+import { phoneKey, phonesIn } from "./phoneRuns";
+import type { FoundPhone } from "./phoneRuns";
 
 export const MAX_CANDIDATES = 5;
 
@@ -17,8 +17,8 @@ const HEADER_LINES = 4;
 
 const ORDINARY_SHAPE =
   /^(?:\+?1[ .-]?)?(?:\((?<inParens>\d{3})\) ?|(?<plain>\d{3})[ .-])(?<exchange>\d{3})[ .-]\d{4}$/;
-const JOINED_BEFORE = /[\p{L}\p{M}\p{N}@_/=#]/u;
-const JOINED_AFTER = /^(?:[\p{L}\p{M}\p{N}@_=]|:\p{N}|[\p{Pd}./]\p{L})/u;
+const JOINED_BEFORE = /[\p{L}\p{M}\p{N}\p{Cf}\p{Pd}.@_/=#]/u;
+const JOINED_AFTER = /^(?:[\p{L}\p{M}\p{N}\p{Cf}@_=]|:\p{N}|[\p{Pd}./][\p{L}\p{N}])/u;
 
 const PREMIUM_AREAS = ["900", "976"];
 const PERSONAL_AREAS = [
@@ -68,23 +68,22 @@ function isOrdinaryNumber(area: string, exchange: string): boolean {
   );
 }
 
-function withoutOpenBracket(text: string): string {
-  return text.includes(")") ? text : text.replace(/^\(/, "");
-}
-
-function ordinaryNumber({ text, before, after, ...run }: NumberRun): string | null {
-  if (run.extensionUnclear || JOINED_BEFORE.test(before) || JOINED_AFTER.test(after)) return null;
-  const phone = withoutOpenBracket(text);
-  const groups = ORDINARY_SHAPE.exec(phone)?.groups;
+function ordinaryNumber(phone: FoundPhone): string | null {
+  const { text, before, after, extensions, choiceUnclear } = phone;
+  if (choiceUnclear || extensions.length > 1) return null;
+  if (JOINED_BEFORE.test(before) || (extensions.length === 0 && JOINED_AFTER.test(after))) {
+    return null;
+  }
+  const groups = ORDINARY_SHAPE.exec(text)?.groups;
   if (!isOrdinaryNumber(groups?.inParens ?? groups?.plain ?? "", groups?.exchange ?? "")) {
     return null;
   }
-  return run.extension === null ? phone : `${phone} ext ${run.extension}`;
+  return extensions.length === 0 ? text : `${text} ext ${extensions[0]}`;
 }
 
 export function phoneCandidates(text: string): string[] {
   const found = new Map<string, string>();
-  for (const phone of numberRuns(text).map(ordinaryNumber)) {
+  for (const phone of phonesIn(text).map(ordinaryNumber)) {
     if (phone !== null && !found.has(phoneKey(phone))) found.set(phoneKey(phone), phone);
   }
   return [...found.values()].slice(0, MAX_CANDIDATES);

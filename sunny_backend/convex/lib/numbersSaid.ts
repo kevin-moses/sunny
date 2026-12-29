@@ -1,76 +1,61 @@
-import {
-  MAX_NATIONAL_DIGITS,
-  digitsOf,
-  isNationalLength,
-  keyOf,
-  numberRuns,
-  runKey,
-} from "./phoneRuns";
-import type { NumberRun } from "./phoneRuns";
+import { cleanText } from "./frameText";
+import { digitsOf, keysOf, nationalDigits, phonesIn } from "./phoneRuns";
 
-const MIN_PHONE_DIGITS = 7;
-const DATE =
-  /(?<![\d/.-])(?:\d{4}-\d{1,2}-\d{1,2}|(\d{1,2})([/.-])\d{1,2}\2(?:\d{4}|\d{2}))(?![\d/-])/g;
+const DIGIT_WORDS: Record<string, string> = {
+  ...{ zero: "0", oh: "0", o: "0", one: "1", two: "2", three: "3", four: "4", five: "5" },
+  ...{ six: "6", seven: "7", eight: "8", nine: "9", hundred: "00" },
+};
+const DIGIT_WORD = `(?:${Object.keys(DIGIT_WORDS).join("|")})(?![\\p{L}'\u2019])`;
+const SPOKEN_DIGITS = new RegExp(`(?<!\\p{L})${DIGIT_WORD}(?:[ -]${DIGIT_WORD})*`, "giu");
+const LETTER_O = /(?<!\p{L})o(?=\d)|(?<=\d)o(?!\p{L})/giu;
+const DIALLED = /\d(?:[ .()-]{0,3}\d){2,14}/g;
+const DIGIT_GROUP = /\d{3,15}/g;
 
-function phoneSized(digits: string): boolean {
-  return digits.length >= MIN_PHONE_DIGITS;
+function digitValue(character: string): string {
+  const code = character.codePointAt(0)!;
+  let first = code;
+  while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first -= 1;
+  return String((code - first) % 10);
 }
 
-function holdsMore({ text }: NumberRun): boolean {
-  const digits = digitsOf(text);
-  return (
-    !/^(?:\+|0)/.test(text) && digits.length >= MAX_NATIONAL_DIGITS && !isNationalLength(digits)
-  );
-}
-
-interface Part {
-  key: string;
-  before: string;
-  after: string;
-}
-
-function partsOf(run: NumberRun): Part[] {
-  const groups = run.text.match(/\p{Nd}+/gu) ?? [];
-  const parts: Part[] = [];
-  for (let from = 0; from < groups.length; from += 1) {
-    let digits = "";
-    for (let to = from; to < groups.length; to += 1) {
-      digits += groups[to]!;
-      if (digits.length > MAX_NATIONAL_DIGITS) break;
-      if (!isNationalLength(digits)) continue;
-      parts.push({
-        key: keyOf(digits, to === groups.length - 1 ? run.extension : null),
-        before: groups.slice(0, from).join(""),
-        after: groups.slice(to + 1).join(""),
-      });
-    }
-  }
-  return parts;
+function readable(text: string): string {
+  return cleanText(text.replace(/[^\P{Nd}0-9]/gu, digitValue))
+    .replace(SPOKEN_DIGITS, (words) =>
+      words
+        .toLowerCase()
+        .split(/[ -]/)
+        .map((word) => DIGIT_WORDS[word])
+        .join(""),
+    )
+    .replace(LETTER_O, "0");
 }
 
 export function numbersSaid(message: string): string[] {
-  return numberRuns(message)
-    .filter((run) => !run.extensionUnclear)
-    .flatMap((run) => [
-      runKey(run),
-      ...(holdsMore(run) ? partsOf(run).map((part) => part.key) : []),
-    ]);
+  const text = readable(message);
+  return [
+    ...phonesIn(text).flatMap(keysOf),
+    ...[...(text.match(DIALLED) ?? []), ...(text.match(DIGIT_GROUP) ?? [])].map((run) =>
+      nationalDigits(digitsOf(run)),
+    ),
+  ];
 }
 
-function isKnown(run: NumberRun, known: ReadonlySet<string>): boolean {
-  if (known.has(runKey(run))) return true;
-  return (
-    holdsMore(run) &&
-    partsOf(run).some(
-      ({ key, before, after }) => known.has(key) && !phoneSized(before) && !phoneSized(after),
-    )
-  );
+export function phoneKeysIn(texts: string[]): string[] {
+  return phonesIn(texts.map(readable).join("\n")).flatMap(keysOf);
 }
 
-export function phonesInText(text: string): NumberRun[] {
-  return numberRuns(text.replace(DATE, "date")).filter((run) => phoneSized(digitsOf(run.text)));
+export interface UnknownNumber {
+  number: string;
+  extension: string | null;
 }
 
-export function unknownPhone(text: string, known: ReadonlySet<string>): string | null {
-  return phonesInText(text).find((run) => !isKnown(run, known))?.text ?? null;
+export function unknownNumber(texts: string[], known: ReadonlySet<string>): UnknownNumber | null {
+  for (const phone of phonesIn(texts.map(readable).join("\n"))) {
+    const number = phone.text.trim().replace(/\s+/g, " ");
+    const [base, ...extended] = keysOf(phone);
+    if (!known.has(base!)) return { number, extension: null };
+    const at = extended.findIndex((key) => !known.has(key));
+    if (at !== -1) return { number, extension: phone.extensions[at]! };
+  }
+  return null;
 }
