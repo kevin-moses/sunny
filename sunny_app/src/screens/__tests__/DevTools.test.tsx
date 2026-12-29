@@ -9,9 +9,7 @@ jest.mock('../DevSettingsSheet', () => ({ DevSettingsSheet: () => null }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
-jest.mock('../../theme/ThemeProvider', () => ({
-  useTheme: () => ({ accentColor: '#000000' }),
-}));
+jest.mock('../../theme/ThemeProvider');
 
 const renderers: ReactTestRenderer[] = [];
 

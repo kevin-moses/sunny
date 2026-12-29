@@ -22,9 +22,9 @@ export function DevTools({ display }: { display: boolean }) {
         onPress={display ? undefined : openSheet}
         onLongPress={display ? openSheet : undefined}
         delayLongPress={DISPLAY_DEV_HOLD_MS}
-        style={[styles.pill, { top: insets.top + 8, borderColor: `${theme.accentColor}66` }]}
+        style={[styles.pill, { top: insets.top + 8, borderColor: theme.accentTextColor }]}
       >
-        <View style={[styles.dot, { backgroundColor: theme.accentColor }]} />
+        <View style={[styles.dot, { backgroundColor: theme.accentTextColor }]} />
         <Text style={styles.pillText}>DEV</Text>
       </Pressable>
       <Modal

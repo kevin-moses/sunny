@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 
 import { PrimaryButton } from '../components/PrimaryButton';
-import { colors, statusTones } from '../theme/colors';
+import { colors, statusTones, withAlpha } from '../theme/colors';
 import { useTheme } from '../theme/ThemeProvider';
 import { type } from '../theme/typography';
 import {
@@ -388,7 +388,7 @@ export function CategoryChips({
   value: LifeCategory;
   onChange: (category: LifeCategory) => void;
 }) {
-  const { accentColor } = useTheme();
+  const { accentColor, accentTextColor } = useTheme();
   return (
     <View accessibilityRole="radiogroup" style={styles.chips}>
       {CATEGORIES.map(({ category, chip }) => {
@@ -401,7 +401,10 @@ export function CategoryChips({
             onPress={() => onChange(category)}
             style={({ pressed }) => [
               styles.chip,
-              selected && { backgroundColor: `${accentColor}40`, borderColor: colors.accentText },
+              selected && {
+                backgroundColor: withAlpha(accentColor, 0.25),
+                borderColor: accentTextColor,
+              },
               pressed && styles.pressed,
             ]}
           >

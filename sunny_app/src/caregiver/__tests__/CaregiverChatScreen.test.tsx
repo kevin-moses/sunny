@@ -35,14 +35,7 @@ jest.mock('expo-speech', () => ({
 
 jest.mock('expo-audio', () => ({ setAudioModeAsync: () => Promise.resolve() }));
 
-jest.mock('../../theme/ThemeProvider', () => ({
-  useTheme: () => ({
-    accentColor: '#FFC300',
-    cornerRadius: 12,
-    buttonFontSize: 20,
-    bodyFontSize: 17,
-  }),
-}));
+jest.mock('../../theme/ThemeProvider');
 
 const mockQuery = useQueryWithStatus as unknown as jest.Mock<
   (ref: unknown, args: unknown) => unknown

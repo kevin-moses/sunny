@@ -90,14 +90,7 @@ jest.mock('@clerk/expo/legacy', () => ({
 
 jest.mock('../../backend/pairing', () => ({ pair: jest.fn() }));
 
-jest.mock('../../theme/ThemeProvider', () => ({
-  useTheme: () => ({
-    accentColor: '#FFC300',
-    cornerRadius: 12,
-    buttonFontSize: 20,
-    bodyFontSize: 17,
-  }),
-}));
+jest.mock('../../theme/ThemeProvider');
 
 const mockCall = callMutation as unknown as jest.Mock<(...a: unknown[]) => Promise<unknown>>;
 

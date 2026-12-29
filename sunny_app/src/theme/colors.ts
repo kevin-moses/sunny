@@ -1,22 +1,22 @@
 export const BACKGROUND = '#FFF9E6';
 
-interface PaletteEntry {
-  name: string;
-  color: string;
-}
+export const CORE_YELLOW = '#FFC300';
 
-export const PALETTE: readonly PaletteEntry[] = [
-  { name: 'Core', color: '#FFC300' },
-  { name: 'Deep', color: '#FFB200' },
-  { name: 'Bright', color: '#FFD000' },
+export const PALETTE = [
+  { name: 'Core yellow', color: CORE_YELLOW },
+  { name: 'Deep amber', color: '#FFB200' },
+  { name: 'Bright lemon', color: '#FFD000' },
   { name: 'Gold', color: '#FFBF00' },
-];
+] as const;
+
+export type PaletteEntry = (typeof PALETTE)[number];
+
+export const ACCENT_TEXT_ON_LIGHT = '#8A5A00';
 
 export const colors = {
   text: '#121212',
   secondaryText: '#4D4D4D',
   onAccent: '#000000',
-  accentText: '#8A5A00',
   ink: '#000000',
   surface: '#FFFFFF',
   overlayStrong: 'rgba(255,255,255,0.85)',
@@ -46,6 +46,13 @@ export const statusTones = {
     separator: colors.moderateSeparator,
   },
 } as const;
+
+export function withAlpha(hex: string, alpha: number): string {
+  const byte = Math.round(alpha * 255)
+    .toString(16)
+    .padStart(2, '0');
+  return `${hex}${byte.toUpperCase()}`;
+}
 
 export const ROUNDED_FONT = 'ui-rounded';
 
