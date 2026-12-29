@@ -1,17 +1,17 @@
 # Sun background
 
-Dec 28, 2026. A set of animated sun backgrounds for the phone's intro and setup screens: black screen, light coming up from the bottom edge. No design is chosen yet and nothing in the app uses this code. The designs are tuned in a web page built from `sunny_app/sun-lab`.
+Dec 28, 2026. A set of animated sun backgrounds for the phone's intro and setup screens: black screen, light coming up from the bottom edge. Eclipse in the All yellow colours is the chosen design, and its settings are the defaults in `designs.js`. Nothing in the app uses this code yet. The designs are tuned in a web page built from `sunny_app/sun-lab`.
 
 ## Designs
 
 | Design | What it draws |
 |---|---|
+| Eclipse | A black disc with a ring, a corona and one bright bead |
 | Limb | The edge of the solar disc: granules, dark filaments, a thin rim, spicules, glowing air above |
 | First light | Beams from a point on the horizon, with a floor reflection |
 | Lens | A low sun with a starburst and a chain of aperture ghosts |
 | Surface | A close view of plasma that breaks up into black |
 | Prominence | Plasma moving along magnetic arches above a dark limb |
-| Eclipse | A black disc with a ring, a corona and one bright bead |
 | Halo | A flat sun in the app's yellows, with rings that move outward |
 
 Every design also takes `rise` (0 is before dawn, 1 is fully up), `energy` (0 to 1, meant for the voice level), four palette colours, exposure, and `calm`, which darkens the upper screen behind text. Each has a "quiet" preset.
@@ -20,8 +20,8 @@ Every design also takes `rise` (0 is before dawn, 1 is fully up), `energy` (0 to
 
 The build reads the background, accents and dark amber from `src/theme/colors.ts`, so the page follows the app's theme after a rebuild. The page has three sets of sun colours, listed in `designs.js`:
 
-- Amber dusk, the default: the app's yellow and cream over a burnt orange that is not in the app's palette.
-- All yellow: only colours from the app's theme. The designs lose some depth, most of all Surface.
+- All yellow, the default: only colours from the app's theme.
+- Amber dusk: the app's yellow and cream over a burnt orange that is not in the app's palette. It gives some designs more depth, most of all Surface.
 - Red sun: the colours from before the app moved to yellow.
 
 ## Commands
@@ -69,8 +69,9 @@ The recommendation is the `MTKView` module, because these shaders are soft enoug
 
 ## Findings that affect the app
 
-- The join code and email screens open with the keyboard up, which hides the bottom 40% of the phone. The page moves the horizon to the top of the keyboard and lowers the sun, so that only its crest shows. With the sun at full height, the subtitle's lowest contrast was 2.9:1 on Surface and 3.6:1 on First light. Lowered, every design is at 7.9:1 or more.
-- These figures come from the brightest pixel behind the text in one frame per design, so a moving design can go a little lower. On the welcome screen the subtitle's lowest contrast is 7.4:1 (Lens) with `energy` at 0 and 4.2:1 (Lens) with `energy` at 1.
+- The join code and email screens open with the keyboard up, which hides the bottom 40% of the phone. The page moves the horizon to the top of the keyboard and lowers the sun, so that only its crest shows. With the sun at full height, the subtitle's lowest contrast was 2.9:1 on Surface and 3.6:1 on First light. Lowered, every design is at 7.6:1 or more.
+- These figures come from the brightest pixel behind the text in one frame per design, so a moving design can go a little lower. On the welcome screen the subtitle's lowest contrast is 6.9:1 (Lens) with `energy` at 0 and 3.6:1 (Lens) with `energy` at 1.
+- Eclipse was also measured over about a minute of its motion. The subtitle's lowest contrast was 12.5:1 on the welcome screen, 8.3:1 there with `energy` at 1, and 11.1:1 on the join code screen.
 - `FormScreen` uses dark text on `#FFF9E6`. A black background needs light text, a light status bar, a new input style and lighter error text.
 - `SENIOR_UI_RESEARCH.md` recommends a light ground and no animation for seniors. Most setup screens are read by a caregiver, but the join code screen is on the senior's phone.
 - Yellow buttons are close in colour to a yellow sun. The page can show the buttons in any of the app's four accents or in the cream of the background.

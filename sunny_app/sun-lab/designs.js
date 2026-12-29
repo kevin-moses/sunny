@@ -21,10 +21,6 @@ const DEEP_AMBER = ACCENTS.find(({ name }) => name === 'Deep amber').color;
 
 const SUN_COLOURS = [
   {
-    name: 'Amber dusk',
-    colours: { ember: '#8F3A00', flame: '#F58A00', gold: CORE_YELLOW, core: BACKGROUND },
-  },
-  {
     name: 'All yellow',
     colours: {
       ember: ACCENT_TEXT_ON_LIGHT,
@@ -34,6 +30,10 @@ const SUN_COLOURS = [
     },
   },
   {
+    name: 'Amber dusk',
+    colours: { ember: '#8F3A00', flame: '#F58A00', gold: CORE_YELLOW, core: BACKGROUND },
+  },
+  {
     name: 'Red sun',
     colours: { ember: '#A81C06', flame: '#F0620F', gold: '#FABF39', core: '#FFF3D6' },
   },
@@ -41,6 +41,22 @@ const SUN_COLOURS = [
 const PALETTE = SUN_COLOURS[0].colours;
 
 const DESIGNS = [
+  {
+    id: 'eclipse',
+    name: 'Eclipse',
+    about: 'The black screen is the moon: a thin ring, a combed corona, one diamond bead.',
+    params: [
+      param('height', 'Horizon height', 0, 1.2, 0.31),
+      param('radius', 'Disc radius', 0.3, 3, 0.92),
+      param('ring', 'Ring', 0, 2, 0.8),
+      param('corona', 'Corona', 0, 3, 1.28),
+      param('reach', 'Streamer length', 0.1, 3, 1.16),
+      param('detail', 'Combed detail', 0, 1, 1),
+      param('bead', 'Diamond bead', 0, 2, 1.45),
+      param('beadPlace', 'Bead position', -0.8, 0.8, 0.36),
+    ],
+    quiet: { ring: 0.4, corona: 0.6, detail: 0.4, bead: 0.2, speed: 0.5 },
+  },
   {
     id: 'limb',
     name: 'Limb',
@@ -136,22 +152,6 @@ const DESIGNS = [
       param('glow', 'Atmosphere', 0, 2, 0.7),
     ],
     quiet: { count: 3, bright: 0.8, flow: 0.4, rim: 0.4, exposure: 0.8, speed: 0.5 },
-  },
-  {
-    id: 'eclipse',
-    name: 'Eclipse',
-    about: 'The black screen is the moon: a thin ring, a combed corona, one diamond bead.',
-    params: [
-      param('height', 'Horizon height', 0, 1.2, 0.46),
-      param('radius', 'Disc radius', 0.3, 3, 0.62),
-      param('ring', 'Ring', 0, 2, 0.8),
-      param('corona', 'Corona', 0, 3, 1),
-      param('reach', 'Streamer length', 0.1, 3, 1.1),
-      param('detail', 'Combed detail', 0, 1, 0.85),
-      param('bead', 'Diamond bead', 0, 2, 0.7),
-      param('beadPlace', 'Bead position', -0.8, 0.8, 0.42),
-    ],
-    quiet: { ring: 0.4, corona: 0.6, detail: 0.4, bead: 0.2, speed: 0.5 },
   },
   {
     id: 'halo',
