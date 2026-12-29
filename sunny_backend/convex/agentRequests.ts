@@ -286,13 +286,12 @@ export const transcript = query({
   handler: async (ctx, { householdId, limit }): Promise<TranscriptItem[]> => {
     const actor = await requireCaregiverReader(ctx, householdId);
     const count = listCount(limit);
-    const posts = (await recentPosts(ctx, householdId, count)).map((post) => ({
+    const canEdit = EDITOR_ROLES.includes(actor.role);
+    const posts = (await recentPosts(ctx, householdId, count, canEdit)).map((post) => ({
       type: "post" as const,
       ...post,
     }));
-    const loadedRequests = EDITOR_ROLES.includes(actor.role)
-      ? await recentRequests(ctx, householdId, count)
-      : [];
+    const loadedRequests = canEdit ? await recentRequests(ctx, householdId, count) : [];
     const changed = new Map(loadedRequests.map(({ row }) => [row._id, row.changedTaskIds ?? []]));
     const requests = loadedRequests.map(({ view }) => ({ type: "request" as const, ...view }));
     const newest = [...posts, ...requests]

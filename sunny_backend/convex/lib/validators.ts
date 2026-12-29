@@ -411,6 +411,53 @@ export const verdictKind = v.union(
 );
 export type VerdictKind = Infer<typeof verdictKind>;
 
+export const phoneTarget = v.union(
+  v.object({ kind: v.literal("entry"), entryId: v.id("lifeProfileEntries"), name: v.string() }),
+  v.object({ kind: v.literal("office"), name: v.string() }),
+);
+export type PhoneTarget = Infer<typeof phoneTarget>;
+
+export const phoneFinding = v.object({
+  rule: v.string(),
+  offer: v.union(
+    v.null(),
+    v.object({
+      phone: v.string(),
+      target: phoneTarget,
+      previousPhone: v.union(v.null(), v.string()),
+      saysChanged: v.boolean(),
+    }),
+  ),
+});
+export type PhoneFinding = Infer<typeof phoneFinding>;
+
+export const phoneOnEntry = v.object({
+  phone: v.union(v.null(), v.string()),
+  wall: v.union(v.null(), wallSetting),
+  nowPin: v.union(v.null(), storedNowPin),
+});
+export type PhoneOnEntry = Infer<typeof phoneOnEntry>;
+
+export const phoneOfferState = v.union(
+  v.object({ kind: v.literal("pending") }),
+  v.object({
+    kind: v.literal("approved"),
+    by: v.string(),
+    at: v.number(),
+    entryId: v.id("lifeProfileEntries"),
+    before: v.union(v.null(), phoneOnEntry),
+    after: phoneOnEntry,
+  }),
+  v.object({ kind: v.literal("kept"), by: v.string(), at: v.number() }),
+  v.object({ kind: v.literal("undone"), by: v.string(), at: v.number() }),
+  v.object({
+    kind: v.literal("superseded"),
+    because: literals("newer_offer", "entry_changed"),
+    at: v.number(),
+  }),
+);
+export type PhoneOfferState = Infer<typeof phoneOfferState>;
+
 export const mailEffectRecord = v.union(
   v.object({ kind: v.literal("event_added"), eventId: v.id("events") }),
   v.object({
@@ -431,6 +478,11 @@ export const mailEffectRecord = v.union(
     pushed: v.boolean(),
     eventId: v.optional(v.id("events")),
     proposed: v.optional(proposed),
+  }),
+  v.object({
+    kind: v.literal("phone_offered"),
+    offerId: v.id("phoneOffers"),
+    pushed: v.boolean(),
   }),
 );
 export type MailEffectRecord = Infer<typeof mailEffectRecord>;

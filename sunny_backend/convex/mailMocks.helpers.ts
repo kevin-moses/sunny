@@ -83,10 +83,18 @@ export interface JevSays {
   kind?: AppointmentKind;
   when?: { date: string; time: string | null };
   before?: { date: string; time: string | null };
+  phones?: Record<string, PhoneSays>;
+}
+
+export interface PhoneSays {
+  who: string;
+  notForCalls?: boolean;
+  changed?: boolean;
 }
 
 interface WireQuestion {
   type: string;
+  instructions?: unknown;
   criteria?: object | null;
 }
 
@@ -110,6 +118,24 @@ function slotChoices(prefix: string, slot: JevSays["when"]): Record<string, stri
   };
 }
 
+const PHONE_QUESTION = /^(who|for_calls|changed)_\d+$/;
+
+function phoneAnswer(says: JevSays, name: string, q: WireQuestion): unknown {
+  const [, said] =
+    Object.entries(says.phones ?? {}).find(([phone]) => String(q.instructions).includes(phone)) ??
+    [];
+  if (name.startsWith("who_")) {
+    const [label] =
+      Object.entries(q.criteria ?? {}).find(
+        ([, describes]) => said !== undefined && String(describes).startsWith(said.who),
+      ) ?? [];
+    const choice = label ?? "someone_else";
+    return { type: "choice", choice, confidence: 0.9, probabilities: { [choice]: 0.95 } };
+  }
+  const yes = name.startsWith("changed_") ? said?.changed : said && !said.notForCalls;
+  return { type: "noul", noul: yes ? 0.95 : 0.02 };
+}
+
 const CHOICE_DEFAULTS = ["not_stated", "unqualified", "00", "am", "other"];
 
 export function jevAnswers(
@@ -123,6 +149,7 @@ export function jevAnswers(
   };
   return Object.fromEntries(
     Object.entries(questions).map(([name, q]) => {
+      if (PHONE_QUESTION.test(name)) return [name, phoneAnswer(says, name, q)];
       if (q.type === "noul") {
         const p = says.yes?.some((f) => f === name)
           ? 0.95
@@ -157,7 +184,14 @@ function wireQuestions(value: unknown): Record<string, WireQuestion> {
   return Object.fromEntries(
     Object.entries(value).map(([name, q]) => {
       if (!isJsonObject(q) || typeof q.type !== "string") throw new Error(`Bad question ${name}`);
-      return [name, { type: q.type, criteria: isJsonObject(q.criteria) ? q.criteria : undefined }];
+      return [
+        name,
+        {
+          type: q.type,
+          instructions: q.instructions,
+          criteria: isJsonObject(q.criteria) ? q.criteria : undefined,
+        },
+      ];
     }),
   );
 }
@@ -324,7 +358,15 @@ export async function item(h: MailHousehold, itemId: Id<"mailItems">): Promise<D
 }
 
 export async function rows<
-  T extends "events" | "mailEventLinks" | "chatPosts" | "notificationOutbox" | "seniorNotes",
+  T extends
+    | "phoneOffers"
+    | "lifeProfileEntries"
+    | "auditLog"
+    | "events"
+    | "mailEventLinks"
+    | "chatPosts"
+    | "notificationOutbox"
+    | "seniorNotes",
 >(h: MailHousehold, table: T): Promise<Doc<T>[]> {
   return await h.t.run(async (ctx) => await ctx.db.query(table).collect());
 }

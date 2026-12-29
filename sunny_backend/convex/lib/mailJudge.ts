@@ -63,7 +63,7 @@ function timed(r: Readings): { date: string; time: string } | null {
   return { date: slot.date, time: slot.time };
 }
 
-const SAFETY_FLAGS = flagsIn("safety", "pressure");
+export const SAFETY_FLAGS = flagsIn("safety", "pressure");
 const PRESSURE_FLAGS = flagsIn("pressure");
 const DECISION_FLAGS = flagsIn("decision");
 const SPECIFIC_DECISION_FLAGS = flagsIn("decision", "appointment");

@@ -161,7 +161,13 @@ describe("an appointment email", () => {
       receivedAt: email.receivedAt,
     };
     const apply = (attempt: number) =>
-      h.t.mutation(internal.mailTriage.applyTriage, { itemId, attempt, ics: null, triaged });
+      h.t.mutation(internal.mailTriage.applyTriage, {
+        itemId,
+        attempt,
+        ics: null,
+        triaged,
+        phone: null,
+      });
 
     await h.t.mutation(internal.mailTriage.claimItem, { itemId });
     vi.setSystemTime(NOW + 11 * MINUTE_MS);

@@ -73,6 +73,25 @@ async function postToCaregivers(
   await ctx.db.patch(item._id, { caregiverPost: { postId, line: effect.line } });
 }
 
+export async function pushEscalation(
+  ctx: MutationCtx,
+  household: Doc<"households">,
+  item: Doc<"mailItems">,
+  body: string,
+): Promise<boolean> {
+  return await pushToCaregivers(
+    ctx,
+    household,
+    {
+      kind: "mail_escalation",
+      title: `Email for ${household.seniorPreferredName} needs you`,
+      body,
+      payload: { mailItemId: item._id },
+    },
+    async () => (await rateLimiter.limit(ctx, "mailEscalationPush", { key: household._id })).ok,
+  );
+}
+
 const HANDLERS: Handlers = {
   add_event: async (scope, effect) => {
     const { date, time, durationMinutes } = effect.appointment;
@@ -161,19 +180,7 @@ const HANDLERS: Handlers = {
   escalate: async (scope, effect) => {
     const { ctx, household } = scope;
     await postToCaregivers(scope, effect);
-    const pushed =
-      effect.push &&
-      (await pushToCaregivers(
-        ctx,
-        household,
-        {
-          kind: "mail_escalation",
-          title: `Email for ${household.seniorPreferredName} needs you`,
-          body: effect.notice,
-          payload: { mailItemId: scope.item._id },
-        },
-        async () => (await rateLimiter.limit(ctx, "mailEscalationPush", { key: household._id })).ok,
-      ));
+    const pushed = effect.push && (await pushEscalation(ctx, household, scope.item, effect.notice));
     return {
       kind: "escalated",
       reason: effect.reason,

@@ -16,6 +16,10 @@ export type WallJevState = {
   notes: Record<string, { text: string; shown: string }>;
 };
 
+export type PhoneJevState = {
+  email: Record<string, string>;
+};
+
 type JevQuestions = Record<string, NoulQuestion | ChoiceQuestion>;
 
 interface JevRequest<State> {
@@ -86,7 +90,7 @@ export function compactAnswers(raw: Record<string, unknown>, questions: JevQuest
   );
 }
 
-export const askJev: AskJev<MailJevState | WallJevState> = async (request) => {
+export const askJev: AskJev<MailJevState | WallJevState | PhoneJevState> = async (request) => {
   const apiKey = process.env.TYPESAFE_API_KEY;
   if (!apiKey) throw new JevNotConfigured("Missing env var TYPESAFE_API_KEY");
   const client = new TypeSafeClient({

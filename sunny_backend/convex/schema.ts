@@ -12,6 +12,8 @@ import {
   mailEffectRecord,
   mailItemState,
   mailSender,
+  phoneOfferState,
+  phoneTarget,
   verdictKind,
   jevAnswers,
   oauthPurpose,
@@ -306,6 +308,7 @@ export default defineSchema({
         localDate: v.string(),
         mailItemId: v.id("mailItems"),
         mailHeader: v.optional(displayHeader),
+        phoneOfferId: v.optional(v.id("phoneOffers")),
       }),
       v.object({
         householdId: v.id("households"),
@@ -425,13 +428,31 @@ export default defineSchema({
     escalatedAt: v.optional(v.number()),
     calendarChangedAt: v.optional(v.number()),
     classifier: v.optional(classifierRecord),
+    phoneRule: v.optional(v.string()),
     caregiverPost: v.optional(v.object({ postId: v.id("chatPosts"), line: v.string() })),
   })
     .index("by_household_account_gmail", ["householdId", "account", "gmailId"])
     .index("by_state_lease", ["state", "leaseUntil"])
     .index("by_household_received", ["householdId", "receivedAt"])
+    .index("by_household_sender", ["householdId", "sender.address", "receivedAt"])
     .index("by_household_escalated", ["householdId", "escalatedAt"])
     .index("by_household_calendar_changed", ["householdId", "calendarChangedAt"]),
+
+  phoneOffers: defineTable({
+    householdId: v.id("households"),
+    mailItemId: v.id("mailItems"),
+    target: phoneTarget,
+    targetKey: v.string(),
+    phone: v.string(),
+    previousPhone: v.union(v.null(), v.string()),
+    saysChanged: v.boolean(),
+    senderIsNew: v.boolean(),
+    receivedAt: v.number(),
+    state: phoneOfferState,
+  })
+    .index("by_household", ["householdId"])
+    .index("by_household_target", ["householdId", "targetKey"])
+    .index("by_household_state", ["householdId", "state.kind"]),
 
   seniorNotes: defineTable({
     householdId: v.id("households"),
