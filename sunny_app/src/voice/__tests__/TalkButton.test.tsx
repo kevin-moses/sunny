@@ -4,6 +4,7 @@ import { ActivityIndicator, StyleSheet, type TextStyle, type ViewStyle } from 'r
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 
 import { paper, roles, shadows } from '../../phone/theme';
+import { withAlpha } from '../../theme/colors';
 import { TalkButton } from '../TalkButton';
 import type { VoiceConnectionState } from '../voiceContext';
 
@@ -58,7 +59,7 @@ function strings(root: ReactTestInstance): string[] {
 }
 
 describe('TalkButton', () => {
-  it('rests as the orange key with its glow, a microphone and "Talk to Sunny"', () => {
+  it('rests as the Talk key with its glow, a microphone and "Talk to Sunny"', () => {
     const root = render();
     expect(strings(root)).toEqual(['symbol:mic.fill', 'Talk to Sunny']);
     const label = root.find(
@@ -76,8 +77,20 @@ describe('TalkButton', () => {
     });
     expect(keyStyle(root, false).borderWidth).toBeUndefined();
     expect(shadows.talk).toEqual([
-      { offsetX: 0, offsetY: 10, blurRadius: 24, spreadDistance: 1, color: '#F0620FD9' },
-      { offsetX: 0, offsetY: 2, blurRadius: 4, spreadDistance: 0, color: '#F0620F73' },
+      {
+        offsetX: 0,
+        offsetY: 10,
+        blurRadius: 24,
+        spreadDistance: 1,
+        color: withAlpha(paper.talk, 0.85),
+      },
+      {
+        offsetX: 0,
+        offsetY: 2,
+        blurRadius: 4,
+        spreadDistance: 0,
+        color: withAlpha(paper.talk, 0.45),
+      },
     ]);
     expect(key(root).props.accessibilityLabel).toBe('Talk to Sunny');
     expect(key(root).props.accessibilityHint).toBe('Double-tap to connect and start speaking');

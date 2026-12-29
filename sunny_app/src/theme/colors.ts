@@ -1,20 +1,20 @@
-export const BACKGROUND = '#FAE6CC';
+export const BACKGROUND = '#FFF9E6';
 
-interface PaletteEntry {
-  name: string;
-  color: string;
-}
+export const CORE_YELLOW = '#FFC300';
 
-export const PALETTE: readonly PaletteEntry[] = [
-  { name: 'Orange', color: '#FA8539' },
-  { name: 'Golden', color: '#FABF39' },
-  { name: 'Amber', color: '#FAA739' },
-  { name: 'Deep Orange', color: '#FA6339' },
-  { name: 'Yellow', color: '#FADA54' },
-];
+export const PALETTE = [
+  { name: 'Core yellow', color: CORE_YELLOW },
+  { name: 'Deep amber', color: '#FFB200' },
+  { name: 'Bright lemon', color: '#FFD000' },
+  { name: 'Gold', color: '#FFBF00' },
+] as const;
+
+export type PaletteEntry = (typeof PALETTE)[number];
+
+export const ACCENT_TEXT_ON_LIGHT = '#8A5A00';
 
 export const colors = {
-  text: '#111111',
+  text: '#121212',
   secondaryText: '#4D4D4D',
   onAccent: '#000000',
   ink: '#000000',
@@ -29,9 +29,9 @@ export const colors = {
   seriousForeground: '#DB1B06',
   seriousBackground: '#FAE6E6',
   seriousSeparator: '#FDC2BC',
-  moderateForeground: '#A65006',
-  moderateBackground: '#FAEDD1',
-  moderateSeparator: '#FBD7A0',
+  moderateForeground: '#C2410C',
+  moderateBackground: '#FFEDE3',
+  moderateSeparator: '#FFCBAA',
 } as const;
 
 export const statusTones = {
@@ -46,6 +46,13 @@ export const statusTones = {
     separator: colors.moderateSeparator,
   },
 } as const;
+
+export function withAlpha(hex: string, alpha: number): string {
+  const byte = Math.round(alpha * 255)
+    .toString(16)
+    .padStart(2, '0');
+  return `${hex}${byte.toUpperCase()}`;
+}
 
 export const ROUNDED_FONT = 'ui-rounded';
 

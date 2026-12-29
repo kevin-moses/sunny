@@ -2,7 +2,7 @@ import { SymbolView } from 'expo-symbols';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors } from '../theme/colors';
+import { colors, withAlpha } from '../theme/colors';
 import { useTheme } from '../theme/ThemeProvider';
 import { type } from '../theme/typography';
 
@@ -20,7 +20,8 @@ const TABS = [
 ] as const;
 
 const PILL_PADDING = 4;
-const TAB_PADDING_VERTICAL = 8;
+const TAB_OUTLINE = 1;
+const TAB_PADDING_VERTICAL = 7;
 const ICON_SIZE = 22;
 const TAB_GAP = 4;
 const LABEL_LINE_HEIGHT = 16;
@@ -28,7 +29,7 @@ const TAB_BAR_BOTTOM_GAP = 8;
 const CONTENT_GAP = 16;
 
 export const TAB_BAR_HEIGHT =
-  PILL_PADDING * 2 + TAB_PADDING_VERTICAL * 2 + ICON_SIZE + TAB_GAP + LABEL_LINE_HEIGHT;
+  (PILL_PADDING + TAB_OUTLINE + TAB_PADDING_VERTICAL) * 2 + ICON_SIZE + TAB_GAP + LABEL_LINE_HEIGHT;
 
 export function tabBarClearance(bottomInset: number): number {
   return TAB_BAR_HEIGHT + TAB_BAR_BOTTOM_GAP + bottomInset + CONTENT_GAP;
@@ -41,7 +42,7 @@ interface CaregiverTabBarProps {
 }
 
 export function CaregiverTabBar({ active, onChange, aboutLabel }: CaregiverTabBarProps) {
-  const { accentColor } = useTheme();
+  const { accentColor, accentTextColor } = useTheme();
   const insets = useSafeAreaInsets();
   return (
     <View
@@ -60,7 +61,13 @@ export function CaregiverTabBar({ active, onChange, aboutLabel }: CaregiverTabBa
               accessibilityLabel={label}
               accessibilityState={{ selected }}
               onPress={() => onChange(tab.id)}
-              style={[styles.tab, selected && { backgroundColor: `${accentColor}40` }]}
+              style={[
+                styles.tab,
+                selected && {
+                  backgroundColor: withAlpha(accentColor, 0.25),
+                  borderColor: accentTextColor,
+                },
+              ]}
             >
               <SymbolView
                 name={selected ? tab.activeIcon : tab.icon}
@@ -99,6 +106,8 @@ const styles = StyleSheet.create({
     paddingVertical: TAB_PADDING_VERTICAL,
     gap: TAB_GAP,
     borderRadius: 999,
+    borderWidth: TAB_OUTLINE,
+    borderColor: 'transparent',
     alignItems: 'center',
   },
 });

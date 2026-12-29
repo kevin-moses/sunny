@@ -75,8 +75,8 @@ function WeekStripCell({
   selected: boolean;
   onSelect: (localDate: string) => void;
 }) {
-  const { accentColor } = useTheme();
-  const dateColor = selected ? colors.onAccent : day.isToday ? accentColor : undefined;
+  const { accentColor, accentTextColor } = useTheme();
+  const dateColor = selected ? colors.onAccent : day.isToday ? accentTextColor : undefined;
   return (
     <Pressable
       accessibilityRole="button"
@@ -86,7 +86,7 @@ function WeekStripCell({
       onPress={() => onSelect(day.localDate)}
       style={({ pressed }) => [
         styles.dayCell,
-        selected && { backgroundColor: accentColor },
+        selected && { backgroundColor: accentColor, borderColor: accentTextColor },
         pressed && styles.pressed,
       ]}
     >
@@ -97,7 +97,7 @@ function WeekStripCell({
       <View
         style={[
           styles.dot,
-          day.hasMarker && { backgroundColor: selected ? colors.onAccent : accentColor },
+          day.hasMarker && { backgroundColor: selected ? colors.onAccent : accentTextColor },
         ]}
       />
     </Pressable>
@@ -589,9 +589,11 @@ const styles = StyleSheet.create({
   weekStrip: { flexDirection: 'row', justifyContent: 'space-between' },
   dayCell: {
     width: 44,
-    paddingVertical: 8,
+    paddingVertical: 7,
     gap: 4,
     borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'transparent',
     alignItems: 'center',
   },
   pressed: { opacity: 0.6 },

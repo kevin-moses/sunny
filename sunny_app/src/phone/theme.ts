@@ -1,23 +1,16 @@
 import type { BoxShadowValue, TextStyle } from 'react-native';
 
 import { FONT_FAMILY, ink } from '../display/theme';
+import { CORE_YELLOW, withAlpha } from '../theme/colors';
 
 export const paper = {
   paper: ink.paper,
   ink: ink.ink,
   grey: ink.grey,
   panel: ink.keyPressed,
-  now: '#FABF39',
-  talk: '#FA8539',
-  talkGlow: '#F0620F',
+  now: CORE_YELLOW,
+  talk: '#FFB200',
 } as const;
-
-function withAlpha(hex: string, alpha: number): string {
-  const byte = Math.round(alpha * 255)
-    .toString(16)
-    .padStart(2, '0');
-  return `${hex}${byte.toUpperCase()}`;
-}
 
 export const layout = {
   side: 24,
@@ -96,12 +89,9 @@ export const shadows = {
   donePressed: [shadow(withAlpha(paper.now, 0.9), 4, 12), INK_SOFT],
   early: [shadow(withAlpha(paper.ink, 0.2), 8, 20), shadow(withAlpha(paper.ink, 0.25), 2, 4)],
   undo: [shadow(withAlpha(paper.ink, 0.22), 5, 12), shadow(withAlpha(paper.ink, 0.25), 2, 3)],
-  talk: [
-    shadow(withAlpha(paper.talkGlow, 0.85), 10, 24, 1),
-    shadow(withAlpha(paper.talkGlow, 0.45), 2, 4),
-  ],
+  talk: [shadow(withAlpha(paper.talk, 0.85), 10, 24, 1), shadow(withAlpha(paper.talk, 0.45), 2, 4)],
   talkPressed: [
-    shadow(withAlpha(paper.talkGlow, 0.9), 4, 12),
-    shadow(withAlpha(paper.talkGlow, 0.45), 2, 4),
+    shadow(withAlpha(paper.talk, 0.9), 4, 12),
+    shadow(withAlpha(paper.talk, 0.45), 2, 4),
   ],
 } as const satisfies Record<string, readonly BoxShadowValue[]>;
