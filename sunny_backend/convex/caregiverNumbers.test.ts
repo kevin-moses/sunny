@@ -144,3 +144,45 @@ test("the prompt names the two places a phone number may come from", () => {
     "a caregiver typed it in this chat, or a profile item already has it as its phone. Never take one from a remembered fact, an email",
   );
 });
+
+describe("a phone number in an event or a task from the chat agent", () => {
+  const REMINDER = { type: "reminder", title: "Bank", display_label: "Call the bank" };
+
+  test.each([
+    ["title", { title: `Call ${PHONE}` }],
+    ["label", { label: `Call ${PHONE}` }],
+    ["visitor name", { visitor_name: `Bank ${PHONE}` }],
+  ])("is refused in an event's %s until a caregiver types it", async (_, field) => {
+    const h = await familyHome();
+    await expectRefused(h, "add_event", { ...VISIT, ...field });
+    await says(h, `The bank is ${PHONE}`);
+    await expectStored(h, "add_event", { ...VISIT, ...field });
+  });
+
+  test.each([
+    ["title", { title: `Call ${PHONE}` }],
+    ["label", { display_label: `Call ${PHONE}` }],
+    ["spoken prompt", { spoken_prompt: `Please call ${PHONE}.` }],
+    ["screen sentence", { screen_sentence: `Call ${PHONE}.` }],
+    ["steps", { checklist_items: ["Find the card", `Call ${PHONE}`] }],
+  ])("is refused in a task's %s until a caregiver types it", async (_, field) => {
+    const h = await familyHome();
+    await expectRefused(h, "add_task", { ...REMINDER, ...field });
+    await says(h, `The bank is ${PHONE}`);
+    await expectStored(h, "add_task", { ...REMINDER, ...field });
+  });
+
+  test("is refused when a change adds it to a stored event or task", async () => {
+    const h = await familyHome();
+    const event = await expectStored(h, "add_event", VISIT);
+    const task = await expectStored(h, "add_task", REMINDER);
+    await expectRefused(h, "update_event", {
+      event_id: event.event_id ?? event.eventId,
+      changes: { title: `Call ${PHONE}` },
+    });
+    await expectRefused(h, "update_task", {
+      task_id: task.task_id ?? task.id,
+      changes: { display_label: `Call ${PHONE}` },
+    });
+  });
+});

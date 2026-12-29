@@ -583,12 +583,39 @@ function occurrenceForModel(o: OccurrenceJson): Record<string, unknown> {
   };
 }
 
-function leaveCardTexts({
-  place,
-  driver,
-  directions,
-}: Pick<EventChanges, "place" | "driver" | "directions">): string[] {
-  return [place, driver, ...(directions ?? [])].filter((text) => typeof text === "string");
+type TaskTexts = Pick<
+  TaskChanges,
+  | "title"
+  | "displayLabel"
+  | "spokenPrompt"
+  | "screenSentence"
+  | "pillDescription"
+  | "checklistItems"
+>;
+
+function taskTexts(task: TaskTexts): string[] {
+  const { title, displayLabel, spokenPrompt, screenSentence, pillDescription, checklistItems } =
+    task;
+  return [
+    title,
+    displayLabel,
+    spokenPrompt,
+    screenSentence,
+    pillDescription,
+    ...(checklistItems ?? []),
+  ].filter((text) => typeof text === "string");
+}
+
+type EventTexts = Pick<
+  EventChanges,
+  "title" | "label" | "visitorName" | "place" | "driver" | "directions"
+>;
+
+function eventTexts(event: EventTexts): string[] {
+  const { title, label, visitorName, place, driver, directions } = event;
+  return [title, label, visitorName, place, driver, ...(directions ?? [])].filter(
+    (text) => typeof text === "string",
+  );
 }
 
 function removedPlanNotes({ leaveAt, directions }: LeavePlan): string[] {
@@ -638,16 +665,23 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
     const tasks = await listTasksCore(ctx, householdId, !withStopped);
     return tasks.filter((t) => only === undefined || t.type === only).map(taskForModel);
   },
-  add_task: async (ctx, { householdId, actor, now }, input) => {
+  add_task: async (ctx, toolCtx, input) => {
+    const { householdId, actor, now } = toolCtx;
     const args = toAddTaskArgs(input);
+    await requireCaregiverNumbers(ctx, toolCtx, { texts: taskTexts(args), alreadyShown: [] });
     await rejectDuplicateTask(ctx, householdId, { ...args, times: args.times ?? [] });
     const task = await createTaskCore(ctx, actor, householdId, args, now);
     return taskForModel(task);
   },
-  update_task: async (ctx, { householdId, actor, now }, input) => {
+  update_task: async (ctx, toolCtx, input) => {
+    const { householdId, actor, now } = toolCtx;
     const taskId = idOf(ctx, "tasks", input);
     const changes = toTaskChanges(changesOf(input));
     const current = await ctx.db.get(taskId);
+    await requireCaregiverNumbers(ctx, toolCtx, {
+      texts: taskTexts(changes),
+      alreadyShown: current?.householdId === householdId ? taskTexts(current) : [],
+    });
     if (current && current.householdId === householdId) {
       if (isAsNeededTask(current)) throw appError("invalid", AS_NEEDED_REFUSAL);
       const merged = mergedForDuplicateCheck(current, changes);
@@ -672,7 +706,7 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
   add_event: async (ctx, toolCtx, input) => {
     const { householdId, actor, now } = toolCtx;
     const args = toAddEventArgs(input);
-    await requireCaregiverNumbers(ctx, toolCtx, { texts: leaveCardTexts(args), alreadyShown: [] });
+    await requireCaregiverNumbers(ctx, toolCtx, { texts: eventTexts(args), alreadyShown: [] });
     const event = await addEventCore(ctx, actor, householdId, args, now);
     return { ...event, ...leaveCardNote(event, {}) };
   },
@@ -682,8 +716,8 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
     const changes = toEventChanges(changesOf(input));
     const current = await ctx.db.get(eventId);
     await requireCaregiverNumbers(ctx, toolCtx, {
-      texts: leaveCardTexts(changes),
-      alreadyShown: current?.householdId === householdId ? leaveCardTexts(current) : [],
+      texts: eventTexts(changes),
+      alreadyShown: current?.householdId === householdId ? eventTexts(current) : [],
     });
     const { removedPlan, ...event } = await updateEventCore(
       ctx,
