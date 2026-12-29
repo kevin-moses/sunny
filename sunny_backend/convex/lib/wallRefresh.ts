@@ -3,8 +3,8 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { canonicalJson } from "./contentHash";
 import { SECOND_MS, localDate } from "./time";
-import { loadWallSources, numberChoice, rankingOf } from "./wallData";
-import type { WallSources } from "./wallData";
+import { loadJudgedWall, numberChoice, rankingOf } from "./wallData";
+import type { JudgedWall } from "./wallData";
 import { judgementOf } from "./wallQuestions";
 import type { Judgement } from "./wallQuestions";
 
@@ -12,9 +12,9 @@ const JUDGE_AFTER_MS = 5 * SECOND_MS;
 
 export function judgementFor(
   household: Doc<"households">,
-  { notes, plan, today }: WallSources,
+  { notes, labels, today }: JudgedWall,
 ): Judgement | null {
-  return household.backgroundPaused ? null : judgementOf(notes, plan.labels, today);
+  return household.backgroundPaused ? null : judgementOf(notes, labels, today);
 }
 
 export async function refreshWall(
@@ -24,7 +24,7 @@ export async function refreshWall(
 ): Promise<void> {
   const household = await ctx.db.get(householdId);
   if (household === null) return;
-  const sources = await loadWallSources(ctx, household, now);
+  const sources = await loadJudgedWall(ctx, household, now);
   const { ranking, today } = sources;
   const fingerprint = judgementFor(household, sources)?.fingerprint ?? null;
   const next = {

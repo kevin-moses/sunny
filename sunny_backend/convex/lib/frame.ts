@@ -1,6 +1,7 @@
 import { canonicalJson, fnv1a64 } from "./contentHash";
 import type { DeviceState, ItemType, NextItem, NowTask, TodayRow } from "./deviceState";
 import { nextUpTail } from "./deviceWording";
+import { dueNowTask, taskLead } from "./nowPage";
 import type { LeavingCard } from "./leaving";
 import type { FrameIcon } from "./frameIcons";
 import { drawIcon } from "./frameIcons";
@@ -144,18 +145,9 @@ function labelOr(text: string, type: ItemType): string {
   return cleanText(text) || TYPE_WORDS[type];
 }
 
-function dueNowTask(state: DeviceState): NowTask | null {
-  const task = state.now.task;
-  return task !== null && !task.early ? task : null;
-}
-
-function isSnoozed(state: DeviceState, task: NowTask): boolean {
-  return state.cues.some((c) => c.instanceId === task.instanceId && c.snoozed);
-}
-
 function taskView(state: DeviceState, task: NowTask): NowView {
   const label = labelOr(task.label, task.type);
-  const lead = isSnoozed(state, task) ? "Later" : task.overdue ? "Still to do" : "Now";
+  const lead = taskLead(state, task);
   if (task.steps !== null) {
     const steps = task.steps.map((s, i) => cleanText(s) || `Step ${i + 1}`);
     return {
@@ -219,7 +211,7 @@ export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameMo
   const header = { header: cleanText(state.header), date: cleanText(state.fullDate) };
   const task = dueNowTask(state);
   if (page === "today") {
-    const nowMark = task === null ? "none" : isSnoozed(state, task) ? "later" : "now";
+    const nowMark = task === null ? "none" : taskLead(state, task) === "Later" ? "later" : "now";
     const rows = state.rows.map((r): FrameRow => ({
       time: r.time,
       label: labelOr(r.label, r.type),
@@ -563,16 +555,26 @@ function fitLeaving(
   }
 }
 
+function leavingArea(r: Ruler, card: LeavingView, next: FrameNext | null, inner: Rect): Rect {
+  const area = contentArea(r, inner, next);
+  if (card.clock === null) return area;
+  return { ...area, y: area.y - r.u(12), h: area.h + r.u(16) };
+}
+
+function fitBesideNext(
+  r: Ruler,
+  card: LeavingView,
+  next: FrameNext,
+  inner: Rect,
+): LeavingBlock[] | null {
+  return fitLeaving(r, card, leavingArea(r, card, next, inner), 1, 2);
+}
+
 function drawLeavingBody(ctx: Ctx, card: LeavingView, next: FrameNext | null, inner: Rect): void {
   const { r } = ctx;
-  const areaWith = (item: FrameNext | null): Rect => {
-    const area = contentArea(r, inner, item);
-    if (card.clock === null) return area;
-    return { ...area, y: area.y - r.u(12), h: area.h + r.u(16) };
-  };
-  const beside = next === null ? null : fitLeaving(r, card, areaWith(next), 1, 2);
+  const beside = next === null ? null : fitBesideNext(r, card, next, inner);
   const floor = Math.max(LEAVING_SCALE.smallest, MIN_TEXT_PX / r.text("direction").size);
-  const area = areaWith(null);
+  const area = leavingArea(r, card, null, inner);
   const blocks =
     beside ??
     fitLeaving(r, card, area, floor, 2) ??
@@ -812,6 +814,14 @@ export function drawFrame(model: FrameModel, screen: Screen): Frame {
 
 export function renderFrame(state: DeviceState, screen: Screen, page: CarouselPage): Frame {
   return drawFrame(buildFrameModel(state, page), screen);
+}
+
+export function drawsNextUp(state: DeviceState, screen: Screen): boolean {
+  if (state.nextUpAfterDue === null) return false;
+  const now = nowView(state);
+  if (now.kind !== "leaving") return true;
+  const { inner } = nowCardGeometry(screen);
+  return fitBesideNext(new Ruler(screen), now, nextView(state.nextUpAfterDue), inner) !== null;
 }
 
 export function isDrawableScreen(screen: Screen): boolean {

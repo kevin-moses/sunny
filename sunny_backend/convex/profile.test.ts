@@ -447,18 +447,34 @@ describe("life profile entries", () => {
     await update({ details: "Daughter" });
     expect(await listed()).toMatchObject(shown);
     await update({ phone: null });
-    expect(await listed()).toMatchObject({ phone: null, wall: shown.wall, nowPin: null });
-    await update({ wall: null });
     expect(await listed()).toMatchObject(OFF_WALL);
     const details = (await auditRows(w, "lifeProfileEntry")).map((row) => row.detail);
     expect(details).toContainEqual(expect.objectContaining(shown));
     expect(details).toContainEqual(
       expect.objectContaining({
-        phone: null,
-        nowPin: null,
+        ...OFF_WALL,
         previous: expect.objectContaining(shown),
       }),
     );
+  });
+
+  test("a phone removed together with a wall setting leaves a note on the wall", async () => {
+    const w = await setup();
+    const { householdId } = w;
+    const { id: entryId } = await w.pat.mutation(api.profile.addEntry, {
+      householdId,
+      category: "person",
+      name: "Sarah",
+      phone: "718-555-0142",
+      wall: { show: "always" },
+    });
+    const update = (changes: Omit<EntryChanges, "category">) =>
+      w.pat.mutation(api.profile.updateEntry, { householdId, entryId, ...changes });
+    const listed = async () => (await w.pat.query(api.profile.listEntries, { householdId }))[0]!;
+    await update({ phone: null, wall: ALWAYS });
+    expect(await listed()).toMatchObject({ phone: null, wall: ALWAYS });
+    await update({ phone: null });
+    expect(await listed()).toMatchObject({ phone: null, wall: ALWAYS });
   });
 
   test("taking a pinned number off the wall removes the pin", async () => {

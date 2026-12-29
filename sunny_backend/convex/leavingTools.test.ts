@@ -1,33 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { Id } from "./_generated/dataModel";
 import { AGENT_SYSTEM_PROMPT } from "./lib/agentConfig";
 import { buildBriefing } from "./lib/agentBriefing";
-import { executeAgentTool } from "./lib/agentTools";
-import { createFamilyHousehold, makeBackend } from "./testing.helpers";
-import type { TestConvex } from "./testing.helpers";
+import { familyHome, runTool } from "./testing.helpers";
+import type { Home } from "./testing.helpers";
 
 const TODAY = "2026-11-12";
 
-interface Home {
-  t: TestConvex;
-  householdId: Id<"households">;
-}
-
-async function home(): Promise<Home> {
-  const t = makeBackend();
-  return { t, householdId: await createFamilyHousehold(t) };
-}
-
 async function tool(h: Home, name: string, input: Record<string, unknown>) {
-  const actor = { kind: "agent", onBehalfOf: "pat", requestId: undefined } as const;
-  const { text, isError } = await h.t.run(
-    async (ctx) =>
-      await executeAgentTool(
-        ctx,
-        { householdId: h.householdId, actor, now: Date.now() },
-        { name, input },
-      ),
-  );
+  const { text, isError } = await runTool(h.t, h.householdId, name, input);
   return { text, isError, result: isError ? null : JSON.parse(text) };
 }
 
@@ -50,7 +30,7 @@ describe("the chat tools", () => {
   };
 
   test("add, read back and clear the fields", async () => {
-    const h = await home();
+    const h = await familyHome();
     const added = await tool(h, "add_event", MALL);
     expect(added.result).toMatchObject({ leaveAt: "13:15", directions: ["Take the B12 bus."] });
     expect(added.result.leave_note).toBeUndefined();
@@ -71,7 +51,7 @@ describe("the chat tools", () => {
   });
 
   test("tell the agent when a leave time was removed or is missing", async () => {
-    const h = await home();
+    const h = await familyHome();
     const { result } = await tool(h, "add_event", MALL);
     const moved = await tool(h, "update_event", {
       event_id: result.eventId,
@@ -88,7 +68,7 @@ describe("the chat tools", () => {
   });
 
   test("refuse a long step with a message the agent can act on", async () => {
-    const h = await home();
+    const h = await familyHome();
     const long = await tool(h, "add_event", { ...MALL, directions: ["x".repeat(60)] });
     expect(long).toMatchObject({
       isError: true,

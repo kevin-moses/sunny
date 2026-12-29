@@ -163,16 +163,14 @@ async function escalatedMailLines(
 }
 
 async function pendingPhoneLines(ctx: QueryCtx, householdId: Id<"households">): Promise<string[]> {
-  const [offers, entries] = await Promise.all([
-    ctx.db
-      .query("phoneOffers")
-      .withIndex("by_household_state", (q) =>
-        q.eq("householdId", householdId).eq("state.kind", "pending"),
-      )
-      .order("desc")
-      .take(MAX_BRIEFING_PHONES),
-    entriesInOrder(ctx, householdId),
-  ]);
+  const offers = await ctx.db
+    .query("phoneOffers")
+    .withIndex("by_household_state", (q) =>
+      q.eq("householdId", householdId).eq("state.kind", "pending"),
+    )
+    .order("desc")
+    .take(MAX_BRIEFING_PHONES);
+  const entries = offers.length === 0 ? [] : await entriesInOrder(ctx, householdId);
   const lines = offers
     .filter((offer) => targetIsUnchanged(entries, offer))
     .map((offer) => `  ${JSON.stringify(joinLines(offer.target.name))}`);

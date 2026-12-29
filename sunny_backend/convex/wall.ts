@@ -1,45 +1,31 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
-import { action, internalAction, internalMutation, query } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { internalAction, internalMutation, query } from "./_generated/server";
 import type { ActionCtx } from "./_generated/server";
 import { loadHousehold, requireCaregiverReader } from "./lib/access";
+import { loadDeviceState } from "./lib/deviceState";
+import { displayStatus, lastFetchOf } from "./lib/displayFetches";
+import type { DisplayStatus } from "./lib/displayFetches";
 import { askJev } from "./lib/jevClient";
 import { jevFailure } from "./lib/jevFailure";
-import { leavingCard, loadLeavingEvent } from "./lib/leaving";
-import type { LeavingCard } from "./lib/leaving";
+import { nowPageOf } from "./lib/nowPage";
+import type { NowPage } from "./lib/nowPage";
 import { PROBE_EVERY_MS, enterGate } from "./lib/serviceHolds";
 import { minutes } from "./lib/time";
-import type { CarouselPage } from "./lib/validators";
-import type { NowNumber, WallNote, WallNumber } from "./lib/wall";
-import { loadWall, loadWallSources, pairedDisplay, rankingOf } from "./lib/wallData";
+import { wallPlaces } from "./lib/wall";
+import type { Wall, WallPlace } from "./lib/wall";
+import { loadJudgedWall, pairedDisplay, rankingOf } from "./lib/wallData";
 import type { WallRequest } from "./lib/wallQuestions";
 import { judgementFor, refreshWall } from "./lib/wallRefresh";
 import { closeHolds, openHold } from "./serviceHolds";
 
 const RETRY_AFTER_MS = [minutes(1), minutes(5), minutes(30)];
 
-export interface WallDisplay {
-  name: string | null;
-  lastCheckedAt: number | null;
-  page: CarouselPage | null;
-}
-
-export interface WallView {
-  display: WallDisplay | null;
-  notes: WallNote[];
-  numbers: NowNumber[];
-  moreNumbers: WallNumber[];
-  leaving: LeavingCard | null;
-}
-
-function displayView(device: Doc<"devices">): WallDisplay {
-  const checks = [device.lastSeenAt, device.lastFrame?.checkedAt].filter((t) => t !== undefined);
-  return {
-    name: device.name ?? null,
-    lastCheckedAt: checks.length === 0 ? null : Math.max(...checks),
-    page: device.lastFrame?.page ?? null,
-  };
+export interface WallView extends Wall {
+  display: DisplayStatus | null;
+  places: Record<string, WallPlace>;
+  nowPage: NowPage;
 }
 
 export const view = query({
@@ -47,24 +33,21 @@ export const view = query({
   handler: async (ctx, { householdId }): Promise<WallView> => {
     await requireCaregiverReader(ctx, householdId);
     const now = Date.now();
-    const household = await loadHousehold(ctx, householdId);
-    const [device, wall, leaving] = await Promise.all([
+    const [device, state] = await Promise.all([
       pairedDisplay(ctx, householdId),
-      loadWall(ctx, householdId, now),
-      loadLeavingEvent(ctx, household, now),
+      loadDeviceState(ctx, householdId, now),
     ]);
+    const lastFetch = device === null ? null : await lastFetchOf(ctx, device._id);
     return {
-      display: device === null ? null : displayView(device),
-      ...wall,
-      leaving: leavingCard(leaving),
+      ...state.wall,
+      display:
+        device === null
+          ? null
+          : displayStatus(device.lastSeenAt, lastFetch, state.displayVersion, now),
+      places: Object.fromEntries(wallPlaces(state.wall)),
+      nowPage: nowPageOf(state),
     };
   },
-});
-
-export const preview = action({
-  args: { householdId: v.id("households") },
-  handler: async (ctx, { householdId }): Promise<ArrayBuffer> =>
-    await ctx.runAction(internal.deviceFrame.drawPreview, { householdId }),
 });
 
 export const refresh = internalMutation({
@@ -91,7 +74,7 @@ export const claimJudgement = internalMutation({
   handler: async (ctx, { householdId, fingerprint }): Promise<Claim> => {
     const now = Date.now();
     const household = await loadHousehold(ctx, householdId);
-    const judgement = judgementFor(household, await loadWallSources(ctx, household, now));
+    const judgement = judgementFor(household, await loadJudgedWall(ctx, household, now));
     if (judgement?.fingerprint !== fingerprint) return { kind: "stale" };
     const gate = await enterGate(ctx, ["jev"], now);
     if (gate === "held") return { kind: "held" };

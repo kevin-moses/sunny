@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api, internal } from "./_generated/api";
+import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { EventChanges } from "./calendar";
-import { loadDeviceState } from "./lib/deviceState";
-import type { DeviceState } from "./lib/deviceState";
 import { buildGoogleEvent, eventSyncPayload } from "./lib/googleEvent";
 import { followOutsideChange } from "./lib/movedEvent";
-import { addConnection, createFamilyHousehold, insertEvent, makeBackend } from "./testing.helpers";
-import type { TestConvex } from "./testing.helpers";
+import {
+  addConnection,
+  addEntry,
+  deviceStateOf,
+  familyHome,
+  insertEvent,
+  pairFetchingDisplay,
+} from "./testing.helpers";
+import type { Home } from "./testing.helpers";
 
 const NOW = Date.parse("2026-11-12T15:00:00Z");
 const TODAY = "2026-11-12";
@@ -20,20 +25,8 @@ const VISIT = {
   driver: "Sarah",
 };
 
-interface Home {
-  t: TestConvex;
-  householdId: Id<"households">;
-  pat: ReturnType<TestConvex["withIdentity"]>;
-}
-
 function clock(time: string): void {
   vi.setSystemTime(Date.parse(`${TODAY}T${time}:00-05:00`));
-}
-
-async function home(): Promise<Home> {
-  const t = makeBackend();
-  const householdId = await createFamilyHousehold(t);
-  return { t, householdId, pat: t.withIdentity({ subject: "pat" }) };
 }
 
 async function add(h: Home, fields: object = {}) {
@@ -50,10 +43,6 @@ async function update(h: Home, eventId: Id<"events">, changes: EventChanges) {
     eventId,
     changes,
   });
-}
-
-async function state(h: Home): Promise<DeviceState> {
-  return await h.t.run(async (ctx) => await loadDeviceState(ctx, h.householdId, Date.now()));
 }
 
 async function row(h: Home, eventId: Id<"events">): Promise<Doc<"events">> {
@@ -77,7 +66,7 @@ afterEach(() => {
 
 describe("the card in the device state", () => {
   test("opens and closes with the clock", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h);
     const versions: string[] = [];
     for (const [time, shown] of [
@@ -87,7 +76,7 @@ describe("the card in the device state", () => {
       ["14:00", false],
     ] as const) {
       clock(time);
-      const { leaving, displayVersion } = await state(h);
+      const { leaving, displayVersion } = await deviceStateOf(h);
       expect(leaving !== null, time).toBe(shown);
       versions.push(displayVersion);
     }
@@ -97,10 +86,10 @@ describe("the card in the device state", () => {
   });
 
   test("carries the caregiver's words, with clock times", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h);
     clock("13:00");
-    expect((await state(h)).leaving).toMatchObject({
+    expect((await deviceStateOf(h)).leaving).toMatchObject({
       label: "Dr. Patel",
       time: "2:00",
       leaveAt: "1:15",
@@ -111,21 +100,9 @@ describe("the card in the device state", () => {
   });
 
   test("goes at once when the event is cancelled, and gives the frame a new ETag", async () => {
-    const h = await home();
-    const { code } = await h.pat.mutation(api.households.createJoinCode, {
-      householdId: h.householdId,
-      grants: "home_display",
-    });
-    await h.t.mutation(internal.households.pairDevice, { code, userId: "display" });
-    const { deviceToken } = await h.t
-      .withIdentity({ subject: "display" })
-      .action(api.deviceApi.issueToken, {});
-    const etag = async () =>
-      (
-        await h.t.fetch("/device/frame?page=now&format=packed", {
-          headers: { Authorization: `Bearer ${deviceToken}` },
-        })
-      ).headers.get("ETag");
+    const h = await familyHome();
+    const { fetchPage } = await pairFetchingDisplay(h);
+    const etag = async () => (await fetchPage("now")).headers.get("ETag");
     const { eventId } = await add(h);
     clock("12:14");
     const before = await etag();
@@ -133,44 +110,40 @@ describe("the card in the device state", () => {
     const open = await etag();
     expect(open).not.toBe(before);
     await h.pat.mutation(api.calendar.cancelEvent, { householdId: h.householdId, eventId });
-    expect((await state(h)).leaving).toBeNull();
+    expect((await deviceStateOf(h)).leaving).toBeNull();
     expect(await etag()).not.toBe(open);
   });
 
   test("shows every date of a repeating event", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h, { repeatDays: [4] });
     clock("13:00");
-    expect((await state(h)).leaving?.localDate).toBe(TODAY);
+    expect((await deviceStateOf(h)).leaving?.localDate).toBe(TODAY);
     vi.setSystemTime(Date.parse("2026-11-19T18:00:00Z"));
-    expect((await state(h)).leaving?.localDate).toBe("2026-11-19");
+    expect((await deviceStateOf(h)).leaving?.localDate).toBe("2026-11-19");
   });
 
   test("wall.view tells the caregiver app what the left card shows", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h);
     const view = () => h.pat.query(api.wall.view, { householdId: h.householdId });
-    expect((await view()).leaving).toBeNull();
+    expect((await view()).nowPage.card).toEqual({ kind: "clear", allDone: false });
     clock("12:15");
-    expect((await view()).leaving).toMatchObject({ label: "Dr. Patel", leaveAt: "1:15" });
+    expect((await view()).nowPage).toMatchObject({
+      card: { kind: "leaving", label: "Dr. Patel", leaveAt: "1:15" },
+      next: null,
+    });
   });
 });
 
 describe("the visit's note", () => {
   test("is first until the card shows the visit, and again while a due task holds the card", async () => {
-    const h = await home();
-    const entry = async (name: string, category: "other" | "doctor", wall: boolean) =>
-      await h.pat.mutation(api.profile.addEntry, {
-        householdId: h.householdId,
-        category,
-        name,
-        ...(wall ? { wall: { show: "always" as const } } : {}),
-      });
-    await entry("Dr. Patel", "doctor", false);
-    await entry("Bring your list to Dr. Patel", "other", true);
-    await entry("The elevator is broken", "other", true);
+    const h = await familyHome();
+    await addEntry(h, "Dr. Patel", { category: "doctor" });
+    await addEntry(h, "Bring your list to Dr. Patel", { wall: { show: "always" } });
+    await addEntry(h, "The elevator is broken", { wall: { show: "always" } });
     await add(h);
-    const first = async () => (await state(h)).wall.notes[0]!.line;
+    const first = async () => (await deviceStateOf(h)).wall.notes[0]!.line;
     clock("12:14");
     expect(await first()).toBe("Bring your list to Dr. Patel.");
     clock("12:15");
@@ -187,7 +160,7 @@ describe("the visit's note", () => {
       const instance = (await ctx.db.query("taskInstances").first())!;
       await ctx.db.patch(instance._id, { state: "due" });
     });
-    expect((await state(h)).leaving).toBeNull();
+    expect((await deviceStateOf(h)).leaving).toBeNull();
     expect(await first()).toBe("Bring your list to Dr. Patel.");
     clock("15:00");
     expect(await first()).toBe("The elevator is broken.");
@@ -196,7 +169,7 @@ describe("the visit's note", () => {
 
 describe("storing the fields", () => {
   test("keeps them, clears each with null and refuses what the panel cannot draw", async () => {
-    const h = await home();
+    const h = await familyHome();
     const { eventId } = await add(h, { directions: ["Take the B12 bus."] });
     expect(await row(h, eventId)).toMatchObject({
       leaveAt: "13:15",
@@ -220,7 +193,7 @@ describe("storing the fields", () => {
   });
 
   test("never reaches Google, and a change to them alone queues no sync", async () => {
-    const h = await home();
+    const h = await familyHome();
     await addConnection(h.t, h.householdId, { userId: "pat" });
     const eventId = await insertEvent(h.t, h.householdId, {
       title: "Dr. Patel",
@@ -245,7 +218,7 @@ describe("a moved event", () => {
   test.each(["13:00", "15:00"])(
     "loses its leave time when the start moves to %s, and says so",
     async (startTime) => {
-      const h = await home();
+      const h = await familyHome();
       const { eventId } = await add(h);
       expect(await update(h, eventId, { startTime })).toMatchObject({
         leaveAt: null,
@@ -255,12 +228,12 @@ describe("a moved event", () => {
       const audits = await h.t.run(async (ctx) => await ctx.db.query("auditLog").collect());
       expect(audits.at(-1)!.detail).toMatchObject({ removedLeaveAt: "13:15" });
       clock("12:30");
-      expect((await state(h)).leaving).toBeNull();
+      expect((await deviceStateOf(h)).leaving).toBeNull();
     },
   );
 
   test("keeps it on another date at the same time, and takes a new one sent with the move", async () => {
-    const h = await home();
+    const h = await familyHome();
     const { eventId } = await add(h);
     expect(await update(h, eventId, { onDate: "2026-11-13", startTime: "14:00" })).toMatchObject({
       leaveAt: "13:15",
@@ -273,7 +246,7 @@ describe("a moved event", () => {
   });
 
   test("tells the caregivers in chat when the change came from a calendar or an email", async () => {
-    const h = await home();
+    const h = await familyHome();
     const { eventId } = await add(h);
     const follow = async (changes: EventChanges) =>
       await h.t.run(async (ctx) => {

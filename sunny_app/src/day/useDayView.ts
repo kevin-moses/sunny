@@ -10,7 +10,7 @@ import { api, type HouseholdId } from '../backend/convexApi';
 import { buildAgenda } from './format';
 import type { AgendaItem, DayViewData } from './types';
 
-export const MS_PER_MINUTE = 60_000;
+const MS_PER_MINUTE = 60_000;
 
 export interface DayViewState {
   day: DayViewData | null;

@@ -258,11 +258,20 @@ function taskRow(task: DayTask, options: { id: string; userId: string | null }):
   };
 }
 
-function leavingDetail({ leaveAt, driver, directions }: EventOccurrence): string | null {
-  const parts = [
-    ...(leaveAt === null ? [] : [`Leave at ${displayTime(leaveAt)}`]),
+export function travelParts({
+  driver,
+  directions,
+}: Pick<EventOccurrence, 'driver' | 'directions'>): string[] {
+  return [
     ...(driver === null ? [] : [`${driver} is driving`]),
     ...(directions ?? []).map((step, i) => `${i + 1}. ${step.replace(/\.$/, '')}`),
+  ];
+}
+
+function leavingDetail(event: EventOccurrence): string | null {
+  const parts = [
+    ...(event.leaveAt === null ? [] : [`Leave at ${displayTime(event.leaveAt)}`]),
+    ...travelParts(event),
   ];
   return parts.length === 0 ? null : `${parts.join('. ')}.`;
 }

@@ -96,15 +96,17 @@ export async function recentPosts(
     .withIndex("by_household", (q) => q.eq("householdId", householdId))
     .order("desc")
     .take(limit);
-  if (rows.every((row) => phoneOfferIdOf(row) === null)) {
-    return rows.map((row) => toPostView(row, null));
-  }
-  const reader = await offerReader(ctx, householdId, canEdit);
-  return await Promise.all(
+  const offers = await Promise.all(
     rows.map(async (row) => {
       const offerId = phoneOfferIdOf(row);
-      const offer = offerId === null ? null : await ctx.db.get(offerId);
-      return toPostView(row, offer === null ? null : showOffer(reader, offer));
+      return offerId === null ? null : await ctx.db.get(offerId);
     }),
   );
+  const found = offers.filter((offer) => offer !== null);
+  if (found.length === 0) return rows.map((row) => toPostView(row, null));
+  const reader = await offerReader(ctx, householdId, canEdit, found);
+  return rows.map((row, i) => {
+    const offer = offers[i] ?? null;
+    return toPostView(row, offer === null ? null : showOffer(reader, offer));
+  });
 }

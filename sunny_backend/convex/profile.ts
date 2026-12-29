@@ -244,9 +244,11 @@ function onWallAfter(
   now: number,
 ): OnWall {
   const phone = changes.phone === undefined ? current.phone : cleanPhone(changes.phone);
+  const phoneRemoved = current.phone !== undefined && phone === undefined;
+  const kept = phoneRemoved ? undefined : current.wall;
   const wall =
     changes.wall === undefined
-      ? current.wall
+      ? kept
       : changes.wall === null
         ? undefined
         : requireWallSetting(changes.wall);
@@ -298,7 +300,7 @@ export async function addEntryCore(
   await record(ctx, actor, householdId, "insert", "lifeProfileEntry", id, {
     ...entryContent(entry),
   });
-  await refreshWall(ctx, householdId, now);
+  if (entry.wall !== undefined) await refreshWall(ctx, householdId, now);
   const row = await loadOwned(ctx, householdId, id, "Entry");
   return { id, created: true, same: true, confirmed: false, row };
 }
@@ -352,7 +354,8 @@ export async function updateEntryCore(
     ...entryContent(next),
     previous: entryContent(entry),
   });
-  await refreshWall(ctx, householdId, now);
+  const touchesWall = entry.wall !== undefined || next.wall !== undefined;
+  if (touchesWall) await refreshWall(ctx, householdId, now);
   return { ...entry, ...next };
 }
 
@@ -383,7 +386,7 @@ export async function removeEntryCore(
 ): Promise<Doc<"lifeProfileEntries">> {
   const entry = await loadOwned(ctx, householdId, entryId, "Entry");
   await removeRow(ctx, actor, entry, "lifeProfileEntry", { ...entryContent(entry) });
-  await refreshWall(ctx, householdId, Date.now());
+  if (entry.wall !== undefined) await refreshWall(ctx, householdId, Date.now());
   return entry;
 }
 

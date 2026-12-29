@@ -9,8 +9,9 @@ import type { OfferFacts, OnDisplay } from "./phoneOfferText";
 import { entriesInOrder } from "./profileReads";
 import { textKey } from "./text";
 import type { PhoneOfferState, PhoneTarget } from "./validators";
-import { phoneOnEntryOf, wallPlaces } from "./wall";
-import { loadWall, pairedDisplay } from "./wallData";
+import { phoneOnEntryOf } from "./wall";
+import type { WallPlace } from "./wall";
+import { loadNumberPlaces, pairedDisplay } from "./wallData";
 
 type Entry = Doc<"lifeProfileEntries">;
 
@@ -25,12 +26,12 @@ export interface ShownOffer {
   offer: PhoneOfferView;
 }
 
-export interface OfferReader {
+interface OfferReader {
   canEdit: boolean;
   names: ReadonlyMap<string, string>;
   entries: Entry[];
   hasDisplay: boolean;
-  places: ReturnType<typeof wallPlaces>;
+  places: ReadonlyMap<string, WallPlace>;
 }
 
 export function isNoteOnWall(entry: Entry): boolean {
@@ -91,18 +92,26 @@ export async function setOfferState(
   });
 }
 
+function dependsOnEntry({ state }: Doc<"phoneOffers">): boolean {
+  return state.kind === "pending" || state.kind === "approved";
+}
+
 export async function offerReader(
   ctx: QueryCtx,
   householdId: Id<"households">,
   canEdit: boolean,
+  offers: Doc<"phoneOffers">[],
 ): Promise<OfferReader> {
-  const [names, entries, display, wall] = await Promise.all([
-    memberNames(ctx, householdId),
+  const names = await memberNames(ctx, householdId);
+  if (!offers.some(dependsOnEntry)) {
+    return { canEdit, names, entries: [], hasDisplay: false, places: new Map() };
+  }
+  const [entries, display] = await Promise.all([
     entriesInOrder(ctx, householdId),
     pairedDisplay(ctx, householdId),
-    loadWall(ctx, householdId, Date.now()),
   ]);
-  return { canEdit, names, entries, hasDisplay: display !== null, places: wallPlaces(wall) };
+  const places = await loadNumberPlaces(ctx, householdId, entries, Date.now());
+  return { canEdit, names, entries, hasDisplay: display !== null, places };
 }
 
 function onDisplay(reader: OfferReader, entry: Entry | null): OnDisplay {

@@ -20,6 +20,7 @@ import { audit } from "./lib/audit";
 import { NOT_DUE_YET } from "./lib/confirmRule";
 import { frameDoneTarget, loadDeviceState } from "./lib/deviceState";
 import type { DeviceState } from "./lib/deviceState";
+import { forgetFetch, seenLongAgo } from "./lib/displayFetches";
 import { generateDeviceToken, hashDeviceToken, parseBearerToken } from "./lib/deviceToken";
 import { isOpenState } from "./lib/escalation";
 import { phoneRevoked } from "./lib/liveActivitySync";
@@ -43,8 +44,6 @@ import type { DeviceKey, DeviceScreen, DeviceVia } from "./lib/validators";
 export const DONE_INSTANCE_HEADER = "Sunny-Done-Instance";
 
 export const DONE_STEP_HEADER = "Sunny-Done-Step";
-
-const LAST_SEEN_INTERVAL_MS = minutes(5);
 
 const MAX_BODY_CHARS = 4096;
 
@@ -133,16 +132,13 @@ export async function findDeviceByTokenHash(
     .unique();
 }
 
-export function seenLongAgo(lastSeenAt: number | null | undefined, now: number): boolean {
-  return lastSeenAt == null || now - lastSeenAt > LAST_SEEN_INTERVAL_MS;
-}
-
 export async function revokeTokenOf(
   ctx: MutationCtx,
   actor: Actor,
   device: Doc<"devices">,
 ): Promise<void> {
   await ctx.db.patch(device._id, { tokenHash: undefined, tokenIssuedAt: undefined });
+  await forgetFetch(ctx, device._id);
   await phoneRevoked(ctx, device._id);
   await audit(ctx, {
     householdId: device.householdId,

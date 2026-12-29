@@ -9,11 +9,13 @@ import { callAction, callMutation } from '../../backend/api';
 import { useQueryWithStatus } from '../../backend/convex';
 import type { DayViewState } from '../../day/useDayView';
 import { flatStyle } from '../../testing/flatStyle';
-import { makeDay, makeTask } from '../../testing/dayFixtures';
+import { makeDay } from '../../testing/dayFixtures';
+import { makeEntry, makeNowPage, makeWallView } from '../../testing/profileFixtures';
+import { inputLabelled, textsIn } from '../../testing/renderQueries';
 import type { ProfileEntry } from '../aboutFormat';
 import { CaregiverAboutScreen } from '../CaregiverAboutScreen';
 import { UNDO_TOAST_MS } from '../useUndoToast';
-import type { WallView } from '../wallFormat';
+import type { NowPage, WallView } from '../wallFormat';
 
 jest.mock('../../backend/convex', () => ({ convex: {}, useQueryWithStatus: jest.fn() }));
 
@@ -33,9 +35,11 @@ jest.mock('../../theme/ThemeProvider');
 
 jest.mock('../../theme/useReduceMotion', () => ({ useReduceMotion: () => true }));
 
-const mockQuery = useQueryWithStatus as unknown as jest.Mock<(ref: unknown) => unknown>;
+const mockQuery = useQueryWithStatus as unknown as jest.Mock<
+  (ref: unknown, args: unknown) => unknown
+>;
 const mockMutation = callMutation as unknown as jest.Mock<(...a: unknown[]) => Promise<unknown>>;
-const mockAction = callAction as unknown as jest.Mock<(...a: unknown[]) => Promise<ArrayBuffer>>;
+const mockAction = callAction as unknown as jest.Mock<(...a: unknown[]) => Promise<unknown>>;
 
 const NOW = Date.parse('2026-11-09T10:00:00Z');
 const MINUTE = 60_000;
@@ -47,51 +51,58 @@ function pngOf(width: number, height: number): ArrayBuffer {
   return view.buffer;
 }
 
-function entry(id: string, overrides: Partial<ProfileEntry>): ProfileEntry {
-  return {
-    id: id as ProfileEntry['id'],
-    category: 'other',
-    name: id,
-    details: null,
-    phone: null,
-    wall: null,
-    nowPin: null,
-    ...overrides,
-  };
+function preview(page: NowPage) {
+  return { png: pngOf(960, 680), page };
 }
 
-const ELEVATOR = entry('elevator', {
+const ELEVATOR = makeEntry('elevator', {
   name: 'The elevator is broken',
   details: 'Use the stairs',
   wall: { show: 'until', date: '2026-11-13' },
 });
-const SARAH = entry('sarah', {
+const SARAH = makeEntry('sarah', {
   category: 'person',
   name: 'Sarah',
   phone: '718-555-0142',
   wall: { show: 'always' },
 });
-const PLUMBER = entry('plumber', {
+const PLUMBER = makeEntry('plumber', {
   name: 'The plumber comes',
   wall: { show: 'on', date: '2026-11-12' },
 });
-const LIBRARY = entry('library', { category: 'place', name: 'Library' });
+const LIBRARY = makeEntry('library', { category: 'place', name: 'Library' });
+
+const CHECKED = { lastCheckedAt: NOW - MINUTE, offline: false, changePending: false };
+
+const PAGE = makeNowPage({
+  card: {
+    kind: 'task',
+    lead: 'Now',
+    label: 'Morning pills',
+    time: '9:30',
+    pillDescription: '2 small white pills',
+    step: null,
+  },
+  next: 'Lunch at 12:30',
+  notes: ['The elevator is broken.'],
+  numbers: [{ id: SARAH.id, name: 'Sarah', phone: '718-555-0142', slot: 1 }],
+});
 
 function wallView(overrides: Partial<WallView> = {}): WallView {
-  return {
-    display: { name: null, lastCheckedAt: NOW - MINUTE, page: 'today' },
+  return makeWallView({
+    display: CHECKED,
     notes: [
       {
         id: ELEVATOR.id,
-        line: 'The elevator is broken',
+        line: 'The elevator is broken.',
         full: 'The elevator is broken. Use the stairs.',
       },
     ],
-    numbers: [{ id: SARAH.id, name: 'Sarah', phone: '718-555-0142', slot: 1 }],
-    moreNumbers: [],
-    leaving: null,
+    numbers: PAGE.numbers,
+    places: { [ELEVATOR.id]: 'now_page', [SARAH.id]: 'now_page' },
+    nowPage: PAGE,
     ...overrides,
-  };
+  });
 }
 
 let entries: ProfileEntry[];
@@ -134,13 +145,6 @@ async function rerender(renderer: ReactTestRenderer, options?: ScreenOptions): P
   await act(async () => renderer.update(screen(options)));
 }
 
-function texts(renderer: ReactTestRenderer): string[] {
-  return renderer.root
-    .findAllByType(Text)
-    .map((t) => [t.props.children].flat().join(''))
-    .filter((s) => s !== '');
-}
-
 function pressables(renderer: ReactTestRenderer, label: string): ReactTestInstance[] {
   return renderer.root.findAll(
     (n) =>
@@ -159,17 +163,13 @@ async function press(renderer: ReactTestRenderer, label: string): Promise<void> 
   });
 }
 
-function input(renderer: ReactTestRenderer, label: string): ReactTestInstance {
-  return renderer.root.find((n) => n.type === TextInput && n.props.accessibilityLabel === label);
-}
-
 async function typeAndLeave(
   renderer: ReactTestRenderer,
   label: string,
   text: string,
 ): Promise<void> {
   await act(async () => {
-    const field = input(renderer, label);
+    const field = inputLabelled(renderer, label);
     field.props.onChangeText(text);
     field.props.onBlur({});
   });
@@ -189,9 +189,10 @@ describe('the display section of the About tab', () => {
     entries = [LIBRARY, PLUMBER, SARAH, ELEVATOR];
     view = wallView();
     mockMutation.mockReset().mockResolvedValue(null);
-    mockAction.mockReset().mockResolvedValue(pngOf(960, 680));
+    mockAction.mockReset().mockResolvedValue(preview(PAGE));
     const empty = { facts: [], olderUnverified: 0 };
-    mockQuery.mockReset().mockImplementation((ref) => {
+    mockQuery.mockReset().mockImplementation((ref, args) => {
+      if (args === 'skip') return { status: 'pending', data: undefined, error: undefined };
       const name = getFunctionName(ref as never);
       const data =
         name === 'profile:listEntries'
@@ -212,9 +213,7 @@ describe('the display section of the About tab', () => {
 
   describe('picture and status', () => {
     it('shows the Now page in its own shape and says in words what is on it', async () => {
-      const r = await render({
-        dayView: { day: makeDay({ seniorPreferredName: 'Ruth', tasks: [makeTask()] }) },
-      });
+      const r = await render();
       const image = r.root.findByType(Image);
       expect(image.props.source.uri).toMatch(/^data:image\/png;base64,/);
       expect(StyleSheet.flatten(image.props.style)).toMatchObject({
@@ -222,14 +221,16 @@ describe('the display section of the About tab', () => {
         borderRadius: 10,
       });
       expect(image.props.accessibilityLabel).toBe(
-        'Picture of the Now page. Monday morning. Now: Morning pills, 9:30 AM. Good to know: The elevator is broken. Phone numbers: Sarah, 718-555-0142.',
+        'Picture of the Now page. Monday morning. Now: Morning pills, 9:30. 2 small white pills. Next up: Lunch at 12:30. Good to know: The elevator is broken. Phone numbers: Sarah, 718-555-0142.',
       );
-      expect(texts(r)).toContain("On Ruth's display");
-      expect(texts(r)).toContain("This is the Now page. Ruth's display checked at 9:59 AM.");
+      expect(textsIn(r.root)).toContain("On Ruth's display");
+      expect(textsIn(r.root)).toContain("This is the Now page. Ruth's display checked at 9:59 AM.");
     });
 
     it('says the display is offline in the serious colour', async () => {
-      view = wallView({ display: { name: null, lastCheckedAt: NOW - 115 * MINUTE, page: 'now' } });
+      view = wallView({
+        display: { lastCheckedAt: NOW - 115 * MINUTE, offline: true, changePending: true },
+      });
       const r = await render();
       const line =
         "Ruth's display is offline, so Ruth still sees the page from 8:05 AM. It will catch up when it reconnects.";
@@ -242,23 +243,23 @@ describe('the display section of the About tab', () => {
       const r = await render();
       expect(r.root.findAllByType(Image)).toHaveLength(0);
       expect(mockAction).not.toHaveBeenCalled();
-      expect(texts(r)).toContain('No display is paired. Notes and numbers will show once one is.');
-      expect(texts(r)).toContain('The plumber comes');
+      expect(textsIn(r.root)).toContain(
+        'No display is paired. Notes and numbers will show once one is.',
+      );
+      expect(textsIn(r.root)).toContain('The plumber comes');
     });
 
     it('says a change may not have arrived until the display checks again', async () => {
+      view = wallView({ display: { ...CHECKED, changePending: true } });
       const r = await render();
-      view = wallView({ notes: [] });
-      await rerender(r);
-      expect(texts(r)).toContain(
+      expect(textsIn(r.root)).toContain(
         "This is the Now page. Ruth's display may not have the latest change yet. It last checked at 9:59 AM.",
       );
-      view = wallView({
-        notes: [],
-        display: { name: null, lastCheckedAt: NOW, page: 'now' },
-      });
+      view = wallView({ display: { ...CHECKED, lastCheckedAt: NOW } });
       await rerender(r);
-      expect(texts(r)).toContain("This is the Now page. Ruth's display checked at 10:00 AM.");
+      expect(textsIn(r.root)).toContain(
+        "This is the Now page. Ruth's display checked at 10:00 AM.",
+      );
     });
 
     it('does not call the display offline from an answer that is itself old', async () => {
@@ -268,13 +269,13 @@ describe('the display section of the About tab', () => {
         jest.advanceTimersByTime(30 * MINUTE);
       });
       await rerender(r);
-      expect(texts(r)).toContain("This is the Now page. Ruth's display checked at 9:59 AM.");
+      expect(textsIn(r.root)).toContain("This is the Now page. Ruth's display checked at 9:59 AM.");
     });
 
     it('fetches the picture again only when the content changes', async () => {
       const r = await render();
       expect(mockAction).toHaveBeenCalledTimes(1);
-      view = wallView({ display: { name: null, lastCheckedAt: NOW, page: 'know' } });
+      view = wallView({ display: { ...CHECKED, lastCheckedAt: NOW }, moreNumbers: [] });
       await rerender(r);
       await act(async () => {
         jest.advanceTimersByTime(5 * MINUTE);
@@ -286,19 +287,37 @@ describe('the display section of the About tab', () => {
       });
       expect(mockAction).toHaveBeenCalledTimes(1);
 
-      mockAction.mockReturnValue(new Promise(() => undefined));
-      view = wallView({ notes: [] });
+      const bare = makeNowPage();
+      let draw!: (value: unknown) => void;
+      mockAction.mockReturnValue(new Promise((resolve) => (draw = resolve)));
+      view = wallView({ nowPage: bare });
       await rerender(r);
       expect(mockAction).toHaveBeenCalledTimes(2);
-      expect(r.root.findAllByType(Image)).toHaveLength(1);
+      const label = () => r.root.findByType(Image).props.accessibilityLabel;
+      expect(label()).toContain('Morning pills');
+      await act(async () => draw(preview(bare)));
+      expect(label()).toBe('Picture of the Now page. Monday morning. Nothing to do right now.');
+    });
+
+    it('leaves out of the words what the picture had no room for', async () => {
+      mockAction.mockResolvedValue(preview({ ...PAGE, next: null }));
+      const r = await render();
+      expect(r.root.findByType(Image).props.accessibilityLabel).not.toContain('Next up');
     });
 
     it('waits for the tab to be on screen before it fetches', async () => {
       const r = await render({ active: false });
+      const wallArgs = () =>
+        mockQuery.mock.calls
+          .filter(([ref]) => getFunctionName(ref as never) === 'wall:view')
+          .map(([, args]) => args);
+      expect(new Set(wallArgs())).toEqual(new Set(['skip']));
       expect(mockAction).not.toHaveBeenCalled();
       await rerender(r, { active: true });
       expect(mockAction).toHaveBeenCalledTimes(1);
       await rerender(r, { active: false });
+      expect(wallArgs().at(-1)).toBe('skip');
+      expect(r.root.findAllByType(Image)).toHaveLength(1);
       await rerender(r, { active: true });
       expect(mockAction).toHaveBeenCalledTimes(1);
     });
@@ -306,8 +325,8 @@ describe('the display section of the About tab', () => {
     it('offers a retry when the picture fails, with the rows still there', async () => {
       mockAction.mockRejectedValueOnce(new Error('Network request failed'));
       const r = await render();
-      expect(texts(r)).toContain('Could not load the picture.');
-      expect(texts(r)).toContain("Ruth's display checked at 9:59 AM.");
+      expect(textsIn(r.root)).toContain('Could not load the picture.');
+      expect(textsIn(r.root)).toContain("Ruth's display checked at 9:59 AM.");
       expect(pressables(r, 'Note: The elevator is broken')).toHaveLength(1);
       await press(r, 'Load the picture again');
       expect(r.root.findAllByType(Image)).toHaveLength(1);
@@ -330,8 +349,8 @@ describe('the display section of the About tab', () => {
         'When Sarah shows: Always',
         'When The plumber comes shows: Thursday only',
       ]);
-      expect(texts(r)).toContain('Not on the display today');
-      expect(texts(r)).toContain("Ruth's display: Always");
+      expect(textsIn(r.root)).toContain('Not on the display today');
+      expect(textsIn(r.root)).toContain("Ruth's display: Always");
     });
 
     it('edits only the copy that was tapped and saves the number on blur', async () => {
@@ -354,10 +373,10 @@ describe('the display section of the About tab', () => {
       const r = await render();
       await press(r, 'Phone number for Sarah: 718-555-0142');
       await typeAndLeave(r, 'Phone number for Sarah', '71');
-      expect(texts(r)).toContain(reason);
-      expect(texts(r)).toContain('Unsaved edit. Tap the text to see it.');
+      expect(textsIn(r.root)).toContain(reason);
+      expect(textsIn(r.root)).toContain('Unsaved edit. Tap the text to see it.');
       await press(r, 'Phone number for Sarah: 718-555-0142');
-      expect(input(r, 'Phone number for Sarah').props.defaultValue).toBe('71');
+      expect(inputLabelled(r, 'Phone number for Sarah').props.defaultValue).toBe('71');
     });
 
     it('saves a date only once a day is chosen', async () => {
@@ -436,16 +455,16 @@ describe('the display section of the About tab', () => {
       entries = [{ ...SARAH, nowPin: pin }];
       const r = await render();
       await press(r, 'Name: Sarah');
-      act(() => input(r, 'Name').props.onChangeText('Sarah Lee'));
+      act(() => inputLabelled(r, 'Name').props.onChangeText('Sarah Lee'));
       await press(r, 'Not shown');
-      expect(texts(r)).toContain("Taken off Ruth's display");
+      expect(textsIn(r.root)).toContain("Taken off Ruth's display");
       await press(r, 'Undo');
       expect(mutations().map(([, args]) => args)).toEqual([
         { householdId: 'h1', entryId: 'sarah', name: 'Sarah Lee' },
         { householdId: 'h1', entryId: 'sarah', wall: null },
         { householdId: 'h1', entryId: 'sarah', wall: { show: 'always' }, nowPin: pin },
       ]);
-      expect(texts(r)).not.toContain("Taken off Ruth's display");
+      expect(textsIn(r.root)).not.toContain("Taken off Ruth's display");
     });
 
     it('offers no Undo when taking it off fails', async () => {
@@ -453,8 +472,8 @@ describe('the display section of the About tab', () => {
       await openShowControls(r, 'Sarah', 'Always');
       mockMutation.mockRejectedValueOnce(new Error('Network request failed'));
       await press(r, 'Not shown');
-      expect(texts(r)).not.toContain("Taken off Ruth's display");
-      expect(texts(r)).toContain('Could not reach Sunny. Check the internet connection.');
+      expect(textsIn(r.root)).not.toContain("Taken off Ruth's display");
+      expect(textsIn(r.root)).toContain('Could not reach Sunny. Check the internet connection.');
     });
 
     it('still has Show on display after the Undo is gone', async () => {
@@ -466,7 +485,7 @@ describe('the display section of the About tab', () => {
         jest.advanceTimersByTime(UNDO_TOAST_MS);
       });
       await rerender(r);
-      expect(texts(r)).not.toContain("Taken off Ruth's display");
+      expect(textsIn(r.root)).not.toContain("Taken off Ruth's display");
       await press(r, 'Show Sarah on the display');
       expect(mutations().at(-1)).toEqual([
         'profile:updateEntry',
@@ -478,7 +497,9 @@ describe('the display section of the About tab', () => {
       mockMutation.mockResolvedValue({ created: true, same: true, confirmed: false });
       const r = await render();
       act(() => {
-        input(r, 'Note, for example The elevator is broken').props.onChangeText('Trash tonight');
+        inputLabelled(r, 'Note, for example The elevator is broken').props.onChangeText(
+          'Trash tonight',
+        );
       });
       await press(r, 'Add to display');
       expect(mutations()).toEqual([
@@ -501,10 +522,10 @@ describe('the display section of the About tab', () => {
       await press(r, 'Phone number');
       await press(r, 'Doctor');
       act(() => {
-        input(r, 'Whose number, for example Dr. Patel').props.onChangeText('Dr. Patel');
+        inputLabelled(r, 'Whose number, for example Dr. Patel').props.onChangeText('Dr. Patel');
       });
       expect(pressables(r, 'Add to display')[0]!.props.accessibilityState.disabled).toBe(true);
-      act(() => input(r, 'Phone number').props.onChangeText('718-555-0177'));
+      act(() => inputLabelled(r, 'Phone number').props.onChangeText('718-555-0177'));
       await press(r, 'Add to display');
       expect(mutations()[0]![1]).toEqual({
         householdId: 'h1',
@@ -518,7 +539,7 @@ describe('the display section of the About tab', () => {
 
   it('shows a viewer everything with nothing to press or type', async () => {
     const r = await render({ canEdit: false });
-    const shown = texts(r);
+    const shown = textsIn(r.root);
     for (const text of ['The elevator is broken', 'Until Friday', '718-555-0142', 'Always']) {
       expect(shown).toContain(text);
     }

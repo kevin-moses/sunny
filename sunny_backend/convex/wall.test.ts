@@ -7,16 +7,19 @@ import { DEFAULT_SCREEN, renderFrame } from "./lib/frame";
 import { encodePng } from "./lib/framePng";
 import { DAY_MS, MINUTE_MS } from "./lib/time";
 import type { Wall } from "./lib/wall";
-import { JEV_URL } from "./mailMocks.helpers";
+import { JEV_URL, jevSays } from "./mailMocks.helpers";
 import type { EntryFields } from "./profile";
 import { tickHouseholdCore } from "./scheduler";
 import {
-  createFamilyHousehold,
+  addEntry,
   createHousehold,
+  deviceStateOf,
+  familyHome,
   insertEvent,
-  makeBackend,
+  pairDisplay,
+  pairFetchingDisplay,
 } from "./testing.helpers";
-import type { TestConvex } from "./testing.helpers";
+import type { Home } from "./testing.helpers";
 
 const NOW = Date.parse("2026-11-12T15:00:00Z");
 const TODAY = "2026-11-12";
@@ -52,14 +55,6 @@ function scores(byText: Record<string, number>): void {
   );
 }
 
-function jevFails(status: number): void {
-  vi.stubEnv("TYPESAFE_API_KEY", "test-key");
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(JSON.stringify({ detail: "no" }), { status })),
-  );
-}
-
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
@@ -75,27 +70,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-interface Home {
-  t: TestConvex;
-  householdId: Id<"households">;
-  pat: ReturnType<TestConvex["withIdentity"]>;
-}
-
-async function home(): Promise<Home> {
-  const t = makeBackend();
-  const householdId = await createFamilyHousehold(t);
-  return { t, householdId, pat: t.withIdentity({ subject: "pat" }) };
-}
-
 async function add(h: Home, name: string, fields: Partial<EntryFields> = {}) {
-  const { id } = await h.pat.mutation(api.profile.addEntry, {
-    householdId: h.householdId,
-    category: "other",
-    name,
-    wall: { show: "always" },
-    ...fields,
-  });
-  return id;
+  return await addEntry(h, name, { wall: { show: "always" }, ...fields });
 }
 
 async function addNumber(h: Home, name: string, fields: Partial<EntryFields> = {}) {
@@ -103,7 +79,7 @@ async function addNumber(h: Home, name: string, fields: Partial<EntryFields> = {
 }
 
 async function wallNow(h: Home): Promise<Wall> {
-  return (await h.t.run(async (ctx) => await loadDeviceState(ctx, h.householdId, Date.now()))).wall;
+  return (await deviceStateOf(h)).wall;
 }
 
 async function lines(h: Home): Promise<string[]> {
@@ -152,7 +128,7 @@ async function judgesWaiting(h: Home): Promise<{ attempt: number; inMinutes: num
 
 describe("what is on the wall", () => {
   test("an entry is on no wall unless a caregiver put it there", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h, "Dr. Patel", { category: "doctor", phone: "718-555-0177", wall: undefined });
     await add(h, "Likes tea", { wall: undefined });
     expect(await wallNow(h)).toEqual({ notes: [], numbers: [], moreNumbers: [] });
@@ -160,8 +136,31 @@ describe("what is on the wall", () => {
     expect(state.tuning.carousel.pages).toEqual(["now", "today"]);
   });
 
+  test("the device state reads the day's tables once each", async () => {
+    const h = await familyHome();
+    await insertEvent(h.t, h.householdId, { title: "Lunch", startsOn: TODAY, startTime: "13:00" });
+    await add(h, "Elevator is broken");
+    await add(h, "Trash goes out");
+    const reads: string[] = [];
+    const state = await h.t.run(async (ctx) => {
+      const query: typeof ctx.db.query = (table) => {
+        reads.push(table);
+        return ctx.db.query(table);
+      };
+      const db = { ...ctx.db, get: ctx.db.get.bind(ctx.db), query };
+      return await loadDeviceState({ ...ctx, db }, h.householdId, NOW);
+    });
+    expect(state.wall.notes).toHaveLength(2);
+    for (const table of ["events", "lifeProfileEntries", "seniorNotes", "wallRankings"]) {
+      expect(
+        reads.filter((read) => read === table),
+        table,
+      ).toHaveLength(1);
+    }
+  });
+
   test("until and on change at the household's own midnight", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h, "Until today", { wall: { show: "until", date: TODAY } });
     await add(h, "On tomorrow", { wall: { show: "on", date: TOMORROW } });
     vi.setSystemTime(MIDNIGHT - 1);
@@ -173,7 +172,7 @@ describe("what is on the wall", () => {
   });
 
   test("shows package and prescription news once each, and never a personal email", async () => {
-    const h = await home();
+    const h = await familyHome();
     await h.t.run(async (ctx) => {
       const mailItemId = await ctx.db.insert("mailItems", {
         householdId: h.householdId,
@@ -200,7 +199,7 @@ describe("what is on the wall", () => {
 
 describe("ranking the notes", () => {
   test("Sunny's judgement orders the notes, and today's schedule is part of it", async () => {
-    const h = await home();
+    const h = await familyHome();
     await insertEvent(h.t, h.householdId, {
       title: "Lunch club",
       startsOn: TODAY,
@@ -225,7 +224,7 @@ describe("ranking the notes", () => {
   });
 
   test("asks once for the same notes, and again when a note or the day's plan changes", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h, "Trash goes out");
     expect(await settle(h).then(() => asked)).toHaveLength(0);
     const elevator = await add(h, "Elevator is broken");
@@ -252,8 +251,19 @@ describe("ranking the notes", () => {
     expect(asked[2]!.today.schedule).toEqual(["Lunch club"]);
   });
 
+  test("an entry that is on no wall before or after a change refreshes nothing", async () => {
+    const h = await familyHome();
+    const entryId = await addEntry(h, "Likes tea");
+    const args = { householdId: h.householdId, entryId };
+    await h.pat.mutation(api.profile.updateEntry, { ...args, details: "With milk" });
+    const rankings = () => h.t.run(async (ctx) => await ctx.db.query("wallRankings").collect());
+    expect(await rankings()).toEqual([]);
+    await h.pat.mutation(api.profile.updateEntry, { ...args, wall: { show: "always" } });
+    expect(await rankings()).toHaveLength(1);
+  });
+
   test("a judgement of notes that have since changed is dropped", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h, "Trash goes out");
     const id = await add(h, "Elevator is broken");
     const { fingerprint } = await ranking(h);
@@ -265,7 +275,7 @@ describe("ranking the notes", () => {
   });
 
   test("the first tick of a new local day judges again, and later ticks do not", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h, "Trash goes out");
     await add(h, "Elevator is broken");
     scores({ Trash: 0.9 });
@@ -286,7 +296,7 @@ describe("ranking the notes", () => {
   });
 
   test("a note about today's doctor goes above a higher score", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h, "Dr. Patel", { category: "doctor", wall: undefined });
     await add(h, "Bring your list to Dr. Patel");
     await add(h, "Elevator is broken");
@@ -302,7 +312,7 @@ describe("ranking the notes", () => {
   });
 
   test("a paused household sends nothing to Jev and keeps its notes; resuming asks", async () => {
-    const h = await home();
+    const h = await familyHome();
     const paused = (backgroundPaused: boolean) =>
       h.pat.mutation(api.households.update, { householdId: h.householdId, backgroundPaused });
     await paused(true);
@@ -319,7 +329,7 @@ describe("ranking the notes", () => {
 
 describe("when Jev fails", () => {
   async function twoNotes(): Promise<Home> {
-    const h = await home();
+    const h = await familyHome();
     await add(h, "Trash goes out");
     await add(h, "Elevator is broken");
     return h;
@@ -328,7 +338,7 @@ describe("when Jev fails", () => {
 
   test("an outage keeps every note in the plain order and is tried three more times", async () => {
     const h = await twoNotes();
-    jevFails(503);
+    jevSays({ status: 503 });
     for (const [attempt, wait] of [
       [1, 1],
       [2, 5],
@@ -347,7 +357,7 @@ describe("when Jev fails", () => {
 
   test("a rejected key opens the jev hold, and the judgement waits for the probe", async () => {
     const h = await twoNotes();
-    jevFails(401);
+    jevSays({ status: 401 });
     expect(await judge(h)).toBe("held");
     const hold = await h.t.run(async (ctx) => await ctx.db.query("serviceHolds").unique());
     expect(hold).toMatchObject({ service: "jev", open: true });
@@ -368,7 +378,7 @@ describe("when Jev fails", () => {
     scores({ Trash: 0.9, Elevator: 0.3 });
     await judge(h);
     await add(h, "Birthday on Friday");
-    jevFails(400);
+    jevSays({ status: 400 });
     expect(await judge(h)).toBe("gave_up");
     expect((await lines(h)).filter((line) => line !== "Birthday on Friday.")).toEqual([
       "Trash goes out.",
@@ -380,7 +390,7 @@ describe("when Jev fails", () => {
 
 describe("the two numbers on Now", () => {
   test("Sunny's choice stays all day; a removal takes effect at once and moves nothing", async () => {
-    const h = await home();
+    const h = await familyHome();
     await addNumber(h, "Plumber", { category: "other" });
     const linda = await addNumber(h, "Linda");
     expect(await slots(h)).toEqual([
@@ -403,7 +413,7 @@ describe("the two numbers on Now", () => {
   });
 
   test("a pin takes effect at once, and pinning again makes it the most recent", async () => {
-    const h = await home();
+    const h = await familyHome();
     const ids = {
       sarah: await addNumber(h, "Sarah"),
       patel: await addNumber(h, "Dr. Patel", { category: "doctor" }),
@@ -425,68 +435,130 @@ describe("the two numbers on Now", () => {
   });
 });
 
-describe("wall.view and wall.preview", () => {
-  async function paired(h: Home): Promise<string> {
-    const { code } = await h.pat.mutation(api.households.createJoinCode, {
-      householdId: h.householdId,
-      grants: "home_display",
-    });
-    await h.t.mutation(internal.households.pairDevice, { code, userId: "display" });
-    const display = h.t.withIdentity({ subject: "display" });
-    return (await display.action(api.deviceApi.issueToken, {})).deviceToken;
-  }
-
+describe("wall.view and the preview", () => {
   const view = (h: Home) => h.pat.query(api.wall.view, { householdId: h.householdId });
 
-  test("shows no display, then the paired one with its page and last check", async () => {
-    const h = await home();
+  const fetches = (h: Home) =>
+    h.t.run(async (ctx) => await ctx.db.query("displayFetches").collect());
+
+  test("says where each entry is, and what the Now page holds", async () => {
+    const h = await familyHome();
+    const names = ["Four", "Three", "Two", "One"];
+    const notes: string[] = [];
+    for (const name of names) {
+      notes.push(await add(h, name));
+      vi.setSystemTime(Date.now() + 1000);
+    }
+    const numbers: string[] = [];
+    for (const name of ["A", "B", "C", "D", "E"]) numbers.push(await addNumber(h, name));
+    const { places, nowPage, moreNumbers } = await view(h);
+    expect(notes.map((id) => places[id])).toEqual([
+      "good_to_know_page",
+      "now_page",
+      "now_page",
+      "now_page",
+    ]);
+    expect(numbers.map((id) => places[id])).toEqual([
+      "now_page",
+      "now_page",
+      "good_to_know_page",
+      "good_to_know_page",
+      "no_room",
+    ]);
+    expect(moreNumbers.map((n) => n.name)).toEqual(["C", "D", "E"]);
+    expect(nowPage).toMatchObject({
+      header: "Thursday morning",
+      card: { kind: "clear", allDone: true },
+      next: null,
+      notes: ["One.", "Two.", "Three."],
+      numbers: [{ name: "A" }, { name: "B" }],
+    });
+  });
+
+  test("a display that never fetched has no check, is not offline and waits for no change", async () => {
+    const h = await familyHome();
+    expect((await view(h)).display).toBeNull();
+    await pairFetchingDisplay(h);
     await add(h, "Elevator is broken");
-    expect(await view(h)).toMatchObject({
-      display: null,
-      notes: [{ line: "Elevator is broken." }],
-    });
-    const token = await paired(h);
-    expect((await view(h)).display).toMatchObject({ page: null });
-    const headers = { Authorization: `Bearer ${token}` };
-    const fetchPage = async (page: string): Promise<Response> =>
-      await h.t.fetch(`/device/frame?page=${page}&format=packed`, { headers });
-    const lastFrame = async () =>
-      (await h.t.run(async (ctx) => await ctx.db.query("devices").collect())).find(
-        (d) => d.kind === "home_display",
-      )!.lastFrame!;
-    expect((await fetchPage("know")).status).toBe(200);
+    vi.setSystemTime(NOW + DAY_MS);
     expect((await view(h)).display).toEqual({
-      name: null,
-      page: "know",
-      lastCheckedAt: (await lastFrame()).checkedAt,
+      lastCheckedAt: null,
+      offline: false,
+      changePending: false,
     });
-    const first = await lastFrame();
+  });
+
+  test("a change is pending until the next fetch, and turning a page is no change", async () => {
+    const h = await familyHome();
+    const { fetchPage } = await pairFetchingDisplay(h);
+    const pending = async () => (await view(h)).display!.changePending;
+    expect((await fetchPage("now")).status).toBe(200);
+    expect(await pending()).toBe(false);
+    await add(h, "Elevator is broken");
+    expect(await pending()).toBe(true);
+    await fetchPage("know");
+    expect(await pending()).toBe(false);
+    await fetchPage("today");
+    expect(await pending()).toBe(false);
+  });
+
+  test("a fetch is stored for a new version or after the interval, never for a page alone", async () => {
+    const h = await familyHome();
+    const { fetchPage } = await pairFetchingDisplay(h);
+    await fetchPage("now");
+    const first = await fetches(h);
+    expect(first).toHaveLength(1);
     vi.setSystemTime(NOW + 20_000);
     await fetchPage("know");
-    expect(await lastFrame()).toEqual(first);
+    expect(await fetches(h)).toEqual(first);
+    await add(h, "Elevator is broken");
+    await fetchPage("know");
+    const [changed] = await fetches(h);
+    expect(changed!.displayVersion).not.toBe(first[0]!.displayVersion);
     vi.setSystemTime(NOW + 6 * MINUTE_MS);
     await fetchPage("know");
-    const later = await lastFrame();
-    expect(later).toEqual({ ...first, checkedAt: later.checkedAt });
-    expect(later.checkedAt).toBeGreaterThanOrEqual(NOW + 6 * MINUTE_MS);
+    const later = await fetches(h);
+    expect(later).toEqual([{ ...changed!, checkedAt: later[0]!.checkedAt }]);
+    expect(later[0]!.checkedAt).toBeGreaterThanOrEqual(NOW + 6 * MINUTE_MS);
+    expect((await view(h)).display!.lastCheckedAt).toBe(later[0]!.checkedAt);
+  });
+
+  test("the display is offline once its last check is more than ten minutes old", async () => {
+    const h = await familyHome();
+    const { fetchPage } = await pairFetchingDisplay(h);
     await fetchPage("now");
-    const turned = await lastFrame();
-    expect(turned.page).toBe("now");
-    expect(turned.at).toBe(turned.checkedAt);
+    const checked = (await view(h)).display!.lastCheckedAt!;
+    for (const [after, offline] of [
+      [10 * MINUTE_MS, false],
+      [10 * MINUTE_MS + 1, true],
+    ] as const) {
+      vi.setSystemTime(checked + after);
+      expect((await view(h)).display!.offline).toBe(offline);
+    }
+    await fetchPage("now");
+    expect((await view(h)).display!.offline).toBe(false);
+  });
+
+  test("removing the display or its token removes the stored fetch", async () => {
+    const h = await familyHome();
+    const { deviceId, fetchPage } = await pairFetchingDisplay(h);
+    const args = { householdId: h.householdId, deviceId };
+    await fetchPage("now");
+    expect(await fetches(h)).toHaveLength(1);
+    await h.pat.mutation(api.households.revokeDeviceToken, args);
+    expect(await fetches(h)).toEqual([]);
+    await h.t.run(
+      async (ctx) =>
+        await ctx.db.insert("displayFetches", { deviceId, displayVersion: "v", checkedAt: NOW }),
+    );
+    await h.pat.mutation(api.households.removeDevice, args);
+    expect(await fetches(h)).toEqual([]);
   });
 
   test("counts a display that signs in with a user, and none whose token is gone", async () => {
-    const h = await home();
-    const { code } = await h.pat.mutation(api.households.createJoinCode, {
-      householdId: h.householdId,
-      grants: "home_display",
-    });
-    const { deviceId } = await h.t.mutation(internal.households.pairDevice, {
-      code,
-      userId: "display",
-    });
+    const h = await familyHome();
+    const { deviceId, display } = await pairDisplay(h);
     expect((await view(h)).display).not.toBeNull();
-    const display = h.t.withIdentity({ subject: "display" });
     const { deviceToken } = await display.action(api.deviceApi.issueToken, {});
     expect((await view(h)).display).not.toBeNull();
     await h.t.fetch("/device/state", { headers: { Authorization: `Bearer ${deviceToken}` } });
@@ -502,8 +574,8 @@ describe("wall.view and wall.preview", () => {
   });
 
   test("prefers a display that can fetch to a revoked one seen later", async () => {
-    const h = await home();
-    await paired(h);
+    const h = await familyHome();
+    await pairFetchingDisplay(h);
     await h.t.run(async (ctx) => {
       await ctx.db.insert("devices", {
         householdId: h.householdId,
@@ -515,18 +587,23 @@ describe("wall.view and wall.preview", () => {
         tokenRevokedAt: NOW,
       });
     });
-    expect((await view(h)).display).toMatchObject({ name: null });
+    expect((await view(h)).display).toMatchObject({ lastCheckedAt: null });
   });
 
   test("previews the Now page as the display draws it", async () => {
-    const h = await home();
+    const h = await familyHome();
     await add(h, "Elevator is broken");
     const state = await h.t.run(async (ctx) => await loadDeviceState(ctx, h.householdId, NOW));
-    const draw = () => h.pat.action(api.wall.preview, { householdId: h.householdId });
+    const draw = async () => {
+      const { householdId } = h;
+      const { png, page } = await h.pat.action(api.deviceFrame.preview, { householdId });
+      expect(page).toEqual((await view(h)).nowPage);
+      return png;
+    };
     expect(Buffer.from(await draw())).toEqual(
       Buffer.from(encodePng(renderFrame(state, DEFAULT_SCREEN, "now"))),
     );
-    await paired(h);
+    await pairFetchingDisplay(h);
     const screen = { width: 800, height: 480, greys: 2 };
     await h.t.run(async (ctx) => {
       const device = (await ctx.db.query("devices").collect()).find(
@@ -539,20 +616,39 @@ describe("wall.view and wall.preview", () => {
     );
   });
 
+  test("the preview's page has no Next up when the leaving card has no room for it", async () => {
+    const h = await familyHome();
+    const event = { startsOn: TODAY, startTime: "11:00", leaveAt: "10:30", driver: "Sarah" };
+    const eventId = await insertEvent(h.t, h.householdId, { title: "The mall", ...event });
+    await insertEvent(h.t, h.householdId, { title: "Lunch", startsOn: TODAY, startTime: "13:00" });
+    const { householdId } = h;
+    const next = async () =>
+      (await h.pat.action(api.deviceFrame.preview, { householdId })).page.next;
+    expect(await next()).toBe("Lunch at 1:00");
+    const directions = Array.from(
+      { length: 3 },
+      () => "Walk to the corner of Main Street and turn",
+    );
+    await h.t.run(async (ctx) => await ctx.db.patch(eventId, { directions }));
+    expect(await next()).toBeNull();
+    expect((await view(h)).nowPage.next).toBe("Lunch at 1:00");
+  });
+
   test("refuses strangers, other households' caregivers and the senior's own devices", async () => {
-    const h = await home();
+    const h = await familyHome();
     await createHousehold(h.t, { subject: "outsider" });
     const args = { householdId: h.householdId };
     const viewer = h.t.withIdentity({ subject: "val" });
     expect((await viewer.query(api.wall.view, args)).notes).toEqual([]);
-    expect((await viewer.action(api.wall.preview, args)).byteLength).toBeGreaterThan(0);
+    const { png } = await viewer.action(api.deviceFrame.preview, args);
+    expect(png.byteLength).toBeGreaterThan(0);
     for (const caller of [
       h.t,
       h.t.withIdentity({ subject: "outsider" }),
       h.t.withIdentity({ subject: "phone", sunny_kind: "device" }),
     ]) {
       await expect(caller.query(api.wall.view, args)).rejects.toThrow();
-      await expect(caller.action(api.wall.preview, args)).rejects.toThrow();
+      await expect(caller.action(api.deviceFrame.preview, args)).rejects.toThrow();
     }
   });
 });

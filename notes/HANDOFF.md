@@ -44,6 +44,7 @@ The entry points are all in `convex/`. The code has no comments, so the contract
 | Multi-step tasks: current step per instance, Done advances, undo of an advance, step text in prompts | `lib/taskSteps.ts`, `instances.ts` |
 | Calendar events, occurrences, day view (`calendar.dayView`) | `calendar.ts`, `lib/occurrences.ts`, `lib/today.ts`, `lib/eventNotices.ts` |
 | When to leave for an event: the window, the limits, which event the card shows, and what happens when an event moves | `lib/leaving.ts`, `lib/eventLimits.ts`, `lib/movedEvent.ts` (moves from a calendar or an email), `calendar.ts` `updateEventCore`; drawn by `lib/frame.ts`. Rules in `notes/SCHEMA.md` |
+| The notes and phone numbers on the wall display: the rules, the order, the numbers Sunny picks, and what the caregiver app shows about it | `lib/wall.ts` (rules), `lib/wallData.ts`, `lib/wallRefresh.ts` and `lib/wallQuestions.ts` (Jev), `wall.ts` (`wall.view`), `lib/nowPage.ts` (the Now page in words), `lib/displayFetches.ts` (last fetch, offline, change pending). Rules in `notes/SCHEMA.md` |
 | Time zones | `lib/time.ts` |
 | Google Calendar connect (browser-bound flow: `GET /google/start`, cookie, PKCE), push, sweepers | `googleOauth.ts` (the flow, shared with Gmail), `lib/oauthFlow.ts`, `googleCalendar.ts`, `calendarPush.ts`, `calendarFanOut.ts`, `lib/calendarSync.ts`, `lib/google.ts`, `lib/googleEvent.ts`, `lib/secretBox.ts` |
 | Calendar links: the senior's iCloud calendar copied into events every 15 minutes. Rules in `notes/AGENT_RUNTIME.md`, section Calendar links | `calendarFeeds.ts`, `lib/feedSync.ts`, `lib/icalFeed.ts` |
@@ -394,7 +395,7 @@ To change a screen:
 3. Bump `FRAME_RENDERER_VERSION`.
 4. Run `FRAME_GOLDENS=update npx vitest run convex/lib/frame.test.ts` (it refuses to update without the bump) and look at the changed goldens.
 
-To change fonts or the character set, use `scripts/buildFrameFonts.ts`, run from `sunny_backend`. It reads `sunny_app/node_modules/@expo-google-fonts`, so run `npm ci` in `sunny_app` first. Prettier must run on its output. The faces are Literata 0.4.3 and Atkinson Hyperlegible Next 0.4.1, both OFL 1.1 (license texts in `lib/fonts/`). `lib/fonts/frameFontData.ts` is generated: never edit it by hand. Its `FACE_DATA` is an int16 stream that `lib/frameText.ts` reads, so the generator and the reader change together. Only `deviceFrame.ts` may import `lib/frame`, because the font data is about 529 KB. That is why `wall.preview` calls `deviceFrame.drawPreview` instead of drawing.
+To change fonts or the character set, use `scripts/buildFrameFonts.ts`, run from `sunny_backend`. It reads `sunny_app/node_modules/@expo-google-fonts`, so run `npm ci` in `sunny_app` first. Prettier must run on its output. The faces are Literata 0.4.3 and Atkinson Hyperlegible Next 0.4.1, both OFL 1.1 (license texts in `lib/fonts/`). `lib/fonts/frameFontData.ts` is generated: never edit it by hand. Its `FACE_DATA` is an int16 stream that `lib/frameText.ts` reads, so the generator and the reader change together. Only `deviceFrame.ts` may import `lib/frame`, because the font data is about 529 KB. That is why the caregivers' preview is `deviceFrame.preview` and not in `wall.ts`, and why `wall.view` describes the Now page with `lib/nowPage.ts`, which `lib/frame.ts` shares.
 
 Packed format (`lib/framePacked.ts`; firmware is written against this):
 
@@ -466,7 +467,13 @@ The caregiver app (`src/caregiver`, shown to a signed-in caregiver) has three ta
 
 - Home: the week, alerts and tasks.
 - Chat: the household agent, with Sunny's daily summary posted in the same thread under a "Daily summary" label.
-- About: what Sunny knows, meaning the life profile, hard questions, memory facts to confirm and family messages.
+- About: what is on the wall display, and what Sunny knows: the life profile, hard questions, memory facts to confirm and family messages.
+
+The display section at the top of About (`DisplaySection.tsx`) shows a picture of the Now page, a status line, and a row for each note and phone number on the wall. In each row a caregiver can edit the text, choose the days it shows, pin a number to the Now page or take the entry off, with Undo. Viewers only read.
+
+- The server decides what is on the wall. `useWallView.ts` reads `wall.view` while the tab is active, and the app only puts the answer in words (`wallFormat.ts`).
+- `useNowPicture.ts` fetches `deviceFrame.preview` when `nowPage` changes. The spoken label comes from the `page` that arrived with the picture, so while a new picture loads it still describes the old one.
+- The status line names one state, the first that applies: no display, never connected, this phone offline, display offline, change pending, last check.
 
 In Chat, Sunny's reply to a request that added or changed tasks is followed by a wording card for each task (`WordingCard.tsx`). The card shows "On the display" (time and label), "On the phone" (the task's screen sentence, left out when the task has none) and "Sunny says" (the spoken sentence), with a play button. Sunny writes the screen sentence with the label and the spoken sentence; changing the label clears it unless the same change sends a new one (`screenSentenceAfter` in `tasks.ts`). Speech is in `useWordingPlayer.ts` and uses the display's language and default rate from `src/display/tuning.ts`. It plays one sentence at a time, and stops when the tab hides, the app leaves the foreground or the screen unmounts. The card has no edit control: wording changes go through Sunny.
 

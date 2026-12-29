@@ -25,13 +25,13 @@ import {
   messageMeta,
   type FamilyMessage,
   type FieldTarget,
-  type LifeCategory,
   type MemoryFact,
   type ProfileEntry,
   rowKey,
   type RowRef,
   type SensitiveTopic,
 } from './aboutFormat';
+import type { MAX_PHONE_LENGTH } from '../../../sunny_backend/convex/lib/wall';
 import type {
   MAX_DETAILS,
   MAX_FACT,
@@ -52,7 +52,7 @@ export const FIELD_MAX: {
   guidance: typeof MAX_GUIDANCE;
   fact: typeof MAX_FACT;
   message: typeof MAX_MESSAGE;
-  phone: number;
+  phone: typeof MAX_PHONE_LENGTH;
 } = {
   name: 120,
   details: 600,
@@ -337,7 +337,7 @@ function RowFrame({
   );
 }
 
-export interface EntryDisplay {
+interface EntryDisplay {
   caption: string | null;
   onShow: (entry: ProfileEntry) => void;
 }
@@ -541,29 +541,14 @@ export function ChipGroup<T extends string>({
   );
 }
 
-const CATEGORY_OPTIONS = CATEGORIES.map(({ category, chip }) => ({ value: category, label: chip }));
+export const CATEGORY_OPTIONS = CATEGORIES.map(({ category, chip }) => ({
+  value: category,
+  label: chip,
+}));
 
-const PHONE_CATEGORY_OPTIONS = CATEGORY_OPTIONS.filter(({ value }) =>
+export const PHONE_CATEGORY_OPTIONS = CATEGORY_OPTIONS.filter(({ value }) =>
   PHONE_CATEGORIES.includes(value),
 );
-
-export function CategoryChips({
-  value,
-  withPhoneOnly = false,
-  onChange,
-}: {
-  value: LifeCategory;
-  withPhoneOnly?: boolean;
-  onChange: (category: LifeCategory) => void;
-}) {
-  return (
-    <ChipGroup
-      options={withPhoneOnly ? PHONE_CATEGORY_OPTIONS : CATEGORY_OPTIONS}
-      value={value}
-      onChange={onChange}
-    />
-  );
-}
 
 export function LinkButton({
   label,

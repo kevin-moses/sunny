@@ -8,7 +8,7 @@ import type { WallCandidate } from "./wall";
 
 const MAX_JUDGED_NOTES = 30;
 
-const MIN_JUDGED_NOTES = 2;
+export const MIN_JUDGED_NOTES = 2;
 
 export interface WallRequest {
   model: string;

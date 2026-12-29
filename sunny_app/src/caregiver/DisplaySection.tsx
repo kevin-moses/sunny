@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { HouseholdId, ProfileEntryId } from '../backend/convexApi';
@@ -9,13 +9,13 @@ import { useTheme } from '../theme/ThemeProvider';
 import { type } from '../theme/typography';
 import {
   AddForm,
-  CategoryChips,
   Chip,
   ChipGroup,
   DetailsText,
   EditableText,
   FIELD_MAX,
   LinkButton,
+  PHONE_CATEGORY_OPTIONS,
   PHONE_KEYBOARD,
   PhoneText,
   RowStatus,
@@ -27,14 +27,13 @@ import { EmptyLine, Section, type Loaded } from './AboutSection';
 import type { InlineEditor } from './useInlineEditor';
 import { useNowPicture, type NowPictureState } from './useNowPicture';
 import type { ProfileActions, ProfileActionState, WallChange } from './useProfileActions';
-import { useWallView, type WallAnswer } from './useWallView';
+import { useWallView } from './useWallView';
 import {
   dayChoices,
   displayName,
   displayRows,
   displayStatus,
   isPinned,
-  nowPageContent,
   pictureLabel,
   pinLabel,
   whenLabel,
@@ -43,6 +42,7 @@ import {
   type DisplayStatus,
   type WallEntry,
   type WallSetting,
+  type WallView,
 } from './wallFormat';
 
 type ShowChoice = WallSetting['show'] | 'hidden';
@@ -96,7 +96,7 @@ const NEW_FIELDS: Record<NewKind, AddField[]> = {
 
 const PANEL_ASPECT_RATIO = 960 / 680;
 
-function NowPagePicture({ state, label }: { state: NowPictureState; label: string }) {
+function NowPagePicture({ state }: { state: NowPictureState }) {
   const { picture, status, retry } = state;
   if (status === 'failed') {
     return (
@@ -121,7 +121,7 @@ function NowPagePicture({ state, label }: { state: NowPictureState; label: strin
     <Image
       accessible
       accessibilityRole="image"
-      accessibilityLabel={label}
+      accessibilityLabel={pictureLabel(picture.page)}
       accessibilityState={{ busy: status === 'loading' }}
       source={{ uri: picture.uri }}
       style={[
@@ -337,7 +337,7 @@ function AddToDisplayForm({ actions }: { actions: ProfileActions }) {
         <>
           <ChipGroup label="What to add" options={KIND_OPTIONS} value={kind} onChange={setKind} />
           {kind === 'number' && (
-            <CategoryChips withPhoneOnly value={category} onChange={setCategory} />
+            <ChipGroup options={PHONE_CATEGORY_OPTIONS} value={category} onChange={setCategory} />
           )}
         </>
       }
@@ -345,11 +345,13 @@ function AddToDisplayForm({ actions }: { actions: ProfileActions }) {
       buttonLabel="Add to display"
       state={actions.states['add:display']}
       onSubmit={(v) =>
-        actions.addToDisplay(
-          kind === 'note'
-            ? { category: 'other', name: v.name, details: v.details || undefined }
-            : { category, name: v.name, phone: v.phone },
-        )
+        actions.addEntry('display', {
+          name: v.name,
+          wall: { show: 'always' },
+          ...(kind === 'note'
+            ? { category: 'other', details: v.details || undefined }
+            : { category, phone: v.phone }),
+        })
       }
     />
   );
@@ -368,7 +370,7 @@ interface DisplaySectionProps {
 }
 
 interface DisplayData {
-  answer: WallAnswer;
+  view: WallView;
   day: NonNullable<DayViewState['day']>;
   entries: ProfileEntry[];
 }
@@ -376,7 +378,7 @@ interface DisplayData {
 export function DisplaySection({
   householdId,
   seniorName,
-  dayView: { day, agenda, errorMessage, isOffline },
+  dayView: { day, errorMessage, isOffline },
   entries,
   canEdit,
   active,
@@ -384,23 +386,16 @@ export function DisplaySection({
   editor,
   onHide,
 }: DisplaySectionProps) {
-  const wall = useWallView(householdId);
+  const { data: view, error } = useWallView(householdId, active);
   const [expandedId, setExpandedId] = useState<ProfileEntryId | null>(null);
-  const { answer } = wall;
-  const page = useMemo(
-    () =>
-      answer === null || answer.view.display === null || day === null
-        ? null
-        : nowPageContent(day, agenda, answer.view),
-    [answer, day, agenda],
-  );
-  const picture = useNowPicture(householdId, page === null ? null : JSON.stringify(page), active);
+  const page = view === undefined || view.display === null ? null : view.nowPage;
+  const picture = useNowPicture(householdId, page, active);
   const state: Loaded<DisplayData> = {
     data:
-      answer === null || day === null || entries.data === undefined
+      view === undefined || day === null || entries.data === undefined
         ? undefined
-        : { answer, day, entries: entries.data },
-    error: wall.errorMessage ?? entries.error ?? errorMessage,
+        : { view, day, entries: entries.data },
+    error: error ?? entries.error ?? errorMessage,
   };
 
   const expand = (id: ProfileEntryId, expanded: boolean): void => {
@@ -415,10 +410,9 @@ export function DisplaySection({
       form={canEdit && <AddToDisplayForm actions={actions} />}
     >
       {(data) => {
-        const rows = displayRows(data.entries, data.answer.view);
+        const rows = displayRows(data.entries, data.view);
         const status = displayStatus({
-          ...data.answer,
-          changePending: wall.changePending,
+          display: data.view.display,
           pictured: picture.picture !== null,
           phoneOffline: isOffline,
           day: data.day,
@@ -426,7 +420,7 @@ export function DisplaySection({
         });
         return (
           <>
-            {page !== null && <NowPagePicture state={picture} label={pictureLabel(page)} />}
+            {page !== null && <NowPagePicture state={picture} />}
             <StatusLine status={status} />
             {rows.length === 0 && <EmptyLine text="No notes or phone numbers yet." />}
             {rows.map((row, i) => (

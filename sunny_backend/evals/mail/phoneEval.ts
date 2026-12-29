@@ -44,7 +44,7 @@ export type PhoneCase = Infer<typeof phoneCase>;
 
 const phoneCases = v.array(phoneCase);
 
-export interface PhoneResult {
+interface PhoneResult {
   rule: string;
   offer: PhoneCase["expect"];
 }

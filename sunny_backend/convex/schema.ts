@@ -5,7 +5,6 @@ import {
   activityContent,
   actorKind,
   calendarConnectionStatus,
-  carouselPage,
   classifierRecord,
   displayHeader,
   mailboxStatus,
@@ -110,18 +109,16 @@ export default defineSchema({
     screen: v.optional(deviceScreen),
     keys: v.optional(v.array(deviceKey)),
     firmware: v.optional(v.string()),
-    lastFrame: v.optional(
-      v.object({
-        page: carouselPage,
-        etag: v.string(),
-        at: v.number(),
-        checkedAt: v.number(),
-      }),
-    ),
   })
     .index("by_user", ["userId"])
     .index("by_household", ["householdId"])
     .index("by_token_hash", ["tokenHash"]),
+
+  displayFetches: defineTable({
+    deviceId: v.id("devices"),
+    displayVersion: v.string(),
+    checkedAt: v.number(),
+  }).index("by_device", ["deviceId"]),
 
   pushTokens: defineTable({
     userId: v.string(),

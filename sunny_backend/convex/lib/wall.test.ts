@@ -18,7 +18,7 @@ import { judgementOf } from "./wallQuestions";
 const TODAY = "2026-11-12";
 const YESTERDAY = "2026-11-11";
 const TOMORROW = "2026-11-13";
-const NO_PLAN: DayPlan = { labels: [], appointments: [], shownVisits: [] };
+const NO_PLAN: DayPlan = { appointments: [], shownVisits: [] };
 
 let created = 0;
 
@@ -174,9 +174,7 @@ describe("the doctor rule", () => {
   const order = (note: string, appointments: string[]): string[] => {
     const notes = noteCandidates([entry(note), entry("Important")], TODAY);
     const scores = (n: WallCandidate): number => (n.id === "Important" ? 0.99 : 0.01);
-    return named(
-      orderNotes(notes, scores, [patel, shah], { labels: [], appointments, shownVisits: [] }),
-    );
+    return named(orderNotes(notes, scores, [patel, shah], { appointments, shownVisits: [] }));
   };
 
   it.each([
@@ -208,7 +206,7 @@ describe("the doctor rule once the left card shows the visit", () => {
   );
   const scores = (note: WallCandidate): number => (note.id === "Important" ? 0.99 : 0.01);
   const first = (appointments: string[], shownVisits: string[]): string =>
-    orderNotes(notes, scores, doctors, { labels: [], appointments, shownVisits })[0]!.id;
+    orderNotes(notes, scores, doctors, { appointments, shownVisits })[0]!.id;
 
   it("puts the note back in its ordinary place", () => {
     expect(first(["Dr. Patel"], [])).toBe("Bring your list to Dr. Patel");

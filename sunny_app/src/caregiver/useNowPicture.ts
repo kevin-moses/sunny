@@ -3,10 +3,12 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { callAction } from '../backend/api';
 import { api, type HouseholdId } from '../backend/convexApi';
+import type { NowPage } from './wallFormat';
 
-export interface NowPicture {
+interface NowPicture {
   uri: string;
   aspectRatio: number;
+  page: NowPage;
 }
 
 export interface NowPictureState {
@@ -23,30 +25,31 @@ interface Settled {
 const PNG_WIDTH_OFFSET = 16;
 const PNG_HEIGHT_OFFSET = 20;
 
-export function pictureFrom(png: ArrayBuffer): NowPicture {
+function pictureFrom({ png, page }: { png: ArrayBuffer; page: NowPage }): NowPicture {
   const header = new DataView(png);
   return {
     uri: `data:image/png;base64,${Base64.fromByteArray(new Uint8Array(png))}`,
     aspectRatio: header.getUint32(PNG_WIDTH_OFFSET) / header.getUint32(PNG_HEIGHT_OFFSET),
+    page,
   };
 }
 
 export function useNowPicture(
   householdId: HouseholdId,
-  contentKey: string | null,
+  page: NowPage | null,
   active: boolean,
 ): NowPictureState {
   const [picture, setPicture] = useState<NowPicture | null>(null);
   const [settled, setSettled] = useState<Settled | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const request = contentKey === null ? null : `${attempt} ${contentKey}`;
+  const request = page === null ? null : `${attempt} ${JSON.stringify(page)}`;
   const isSettled = settled !== null && settled.request === request;
   const wanted = active && !isSettled ? request : null;
 
   useEffect(() => {
     if (wanted === null) return;
     let current = true;
-    callAction(api.wall.preview, { householdId })
+    callAction(api.deviceFrame.preview, { householdId })
       .then(pictureFrom)
       .then(
         (next) => {

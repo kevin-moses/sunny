@@ -20,6 +20,7 @@ import {
   requireUserId,
 } from "./lib/access";
 import { dropMemberConnections } from "./lib/calendarSync";
+import { forgetFetch } from "./lib/displayFetches";
 import { appError } from "./lib/errors";
 import {
   householdSettingsFields,
@@ -402,6 +403,7 @@ export const removeDevice = mutation({
       throw appError("not_found", "Device not found");
     }
     await ctx.db.delete(device._id);
+    await forgetFetch(ctx, device._id);
     const tokens = await ctx.db
       .query("pushTokens")
       .withIndex("by_user", (q) => q.eq("userId", device.userId))

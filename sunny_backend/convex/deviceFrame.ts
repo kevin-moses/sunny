@@ -1,32 +1,36 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { action, internalMutation, internalQuery } from "./_generated/server";
 import {
   deviceRoute,
   doneHeaders,
   findDeviceByTokenHash,
   gate,
   notModified,
-  seenLongAgo,
   unauthorizedResponse,
 } from "./deviceApi";
 import { requireCaregiverReader } from "./lib/access";
 import { loadDeviceState } from "./lib/deviceState";
 import type { DeviceState } from "./lib/deviceState";
+import { isFetchNews, lastFetchOf, recordFetch } from "./lib/displayFetches";
 import {
   DEFAULT_SCREEN,
   DRAWABLE_SCREEN,
   buildFrameModel,
   drawFrame,
+  drawsNextUp,
   frameEtag,
   isDrawableScreen,
+  renderFrame,
 } from "./lib/frame";
 import type { FrameFormat } from "./lib/frame";
 import { encodePacked } from "./lib/framePacked";
 import { encodePng } from "./lib/framePng";
 import { NO_STORE, errorResponse } from "./lib/httpResponse";
-import { CAROUSEL_PAGES, carouselPage } from "./lib/validators";
+import { nowPageOf } from "./lib/nowPage";
+import type { NowPage } from "./lib/nowPage";
+import { CAROUSEL_PAGES } from "./lib/validators";
 import type { CarouselPage, DeviceScreen } from "./lib/validators";
 import { pairedDisplay } from "./lib/wallData";
 
@@ -43,37 +47,23 @@ export const frameSourceByToken = internalQuery({
   ): Promise<{
     state: DeviceState;
     screen: DeviceScreen | null;
-    lastFrame: Doc<"devices">["lastFrame"];
+    lastFetch: Doc<"displayFetches"> | null;
   } | null> => {
     const device = await findDeviceByTokenHash(ctx, args.tokenHash);
     if (device === null) return null;
-    const state = await loadDeviceState(ctx, device.householdId, Date.now());
-    return { state, screen: device.screen ?? null, lastFrame: device.lastFrame };
+    const [state, lastFetch] = await Promise.all([
+      loadDeviceState(ctx, device.householdId, Date.now()),
+      lastFetchOf(ctx, device._id),
+    ]);
+    return { state, screen: device.screen ?? null, lastFetch };
   },
 });
 
-function sameFrame(last: Doc<"devices">["lastFrame"], page: CarouselPage, etag: string): boolean {
-  return last !== undefined && last.page === page && last.etag === etag;
-}
-
-function frameNews(
-  last: Doc<"devices">["lastFrame"],
-  page: CarouselPage,
-  etag: string,
-  now: number,
-): boolean {
-  return !sameFrame(last, page, etag) || seenLongAgo(last?.checkedAt, now);
-}
-
 export const recordFrame = internalMutation({
-  args: { tokenHash: v.string(), page: carouselPage, etag: v.string() },
-  handler: async (ctx, { tokenHash, page, etag }): Promise<null> => {
+  args: { tokenHash: v.string(), displayVersion: v.string() },
+  handler: async (ctx, { tokenHash, displayVersion }): Promise<null> => {
     const device = await findDeviceByTokenHash(ctx, tokenHash);
-    if (device === null) return null;
-    const now = Date.now();
-    const last = device.lastFrame;
-    const at = last !== undefined && sameFrame(last, page, etag) ? last.at : now;
-    await ctx.db.patch(device._id, { lastFrame: { page, etag, at, checkedAt: now } });
+    if (device !== null) await recordFetch(ctx, device._id, displayVersion, Date.now());
     return null;
   },
 });
@@ -93,13 +83,21 @@ export const previewSource = internalQuery({
   },
 });
 
-export const drawPreview = internalAction({
+interface NowPreview {
+  png: ArrayBuffer;
+  page: NowPage;
+}
+
+export const preview = action({
   args: { householdId: v.id("households") },
-  handler: async (ctx, args): Promise<ArrayBuffer> => {
+  handler: async (ctx, args): Promise<NowPreview> => {
     const { state, screen } = await ctx.runQuery(internal.deviceFrame.previewSource, args);
     const drawable = screen !== null && isDrawableScreen(screen) ? screen : DEFAULT_SCREEN;
-    const png = encodePng(drawFrame(buildFrameModel(state, "now"), drawable));
-    return png.slice().buffer;
+    const page = nowPageOf(state);
+    return {
+      png: encodePng(renderFrame(state, drawable, "now")).slice().buffer,
+      page: drawsNextUp(state, drawable) ? page : { ...page, next: null },
+    };
   },
 });
 
@@ -138,12 +136,9 @@ export const getFrame = deviceRoute("Could not draw the frame", async (ctx, requ
   const doneHeader = doneHeaders(source.state);
   const model = buildFrameModel(source.state, query.page);
   const etag = `"${frameEtag(model, screen, query.format)}"`;
-  if (frameNews(source.lastFrame, query.page, etag, Date.now())) {
-    await ctx.runMutation(internal.deviceFrame.recordFrame, {
-      tokenHash,
-      page: query.page,
-      etag,
-    });
+  const { displayVersion } = source.state;
+  if (isFetchNews(source.lastFetch, displayVersion, Date.now())) {
+    await ctx.runMutation(internal.deviceFrame.recordFrame, { tokenHash, displayVersion });
   }
   const cached = notModified(request, etag, doneHeader);
   if (cached !== null) return cached;

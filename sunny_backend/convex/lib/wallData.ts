@@ -2,10 +2,12 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { householdDevices, loadHousehold } from "./access";
 import { SENIOR_SENTENCES } from "./mailTypes";
-import { loadLeavingEvent } from "./leaving";
+import type { LeavingEvent } from "./leaving";
 import { householdOccurrences } from "./occurrences";
+import type { Occurrence } from "./occurrences";
 import { entriesInOrder } from "./profileReads";
 import { activeSeniorNotes } from "./seniorNotes";
+import type { SeniorNoteView } from "./seniorNotes";
 import { localDate } from "./time";
 import {
   activeNumbers,
@@ -15,16 +17,25 @@ import {
   phoneOnEntryOf,
   placeNumbers,
   plainOrder,
+  wallPlaces,
 } from "./wall";
-import type { DayPlan, NumberChoice, Wall, WallCandidate, WallEntry } from "./wall";
-import { noteKey } from "./wallQuestions";
+import type { DayPlan, NumberChoice, Wall, WallCandidate, WallEntry, WallPlace } from "./wall";
+import { MIN_JUDGED_NOTES, noteKey } from "./wallQuestions";
 
-export interface WallSources {
+interface WallSources {
   today: string;
   entries: WallEntry[];
   notes: WallCandidate[];
-  plan: DayPlan;
   ranking: Doc<"wallRankings"> | null;
+}
+
+export interface JudgedWall extends WallSources {
+  labels: string[];
+}
+
+export interface TodayItems {
+  occurrences: Occurrence[];
+  tasks: Doc<"tasks">[];
 }
 
 const WALL_NEWS: ReadonlySet<string> = new Set([
@@ -55,59 +66,31 @@ export async function rankingOf(
     .unique();
 }
 
-async function mailNotes(
-  ctx: QueryCtx,
-  household: Doc<"households">,
-  now: number,
-): Promise<WallCandidate[]> {
-  const news = (await activeSeniorNotes(ctx, household._id, now)).filter((note) =>
-    WALL_NEWS.has(note.text),
-  );
+function mailNotes(notes: SeniorNoteView[], timezone: string): WallCandidate[] {
+  const news = notes.filter((note) => WALL_NEWS.has(note.text));
   return news
     .filter((note, i) => news.findIndex((other) => other.text === note.text) === i)
     .map((note) => ({
       id: note.id,
       line: note.text,
       full: note.text,
-      shown: { show: "until", date: localDate(note.expiresAt - 1, household.timezone) },
+      shown: { show: "until", date: localDate(note.expiresAt - 1, timezone) },
       createdAt: note.receivedAt,
     }));
-}
-
-function distinct(texts: string[]): string[] {
-  return [...new Set(texts)].sort();
 }
 
 function visitWords(event: Pick<Doc<"events">, "title" | "label" | "visitorName">): string {
   return [event.title, event.label, event.visitorName].filter((t) => t !== undefined).join(" / ");
 }
 
-async function dayPlan(
-  ctx: QueryCtx,
-  household: Doc<"households">,
-  today: string,
+export function dayPlan(
+  { occurrences, tasks }: TodayItems,
+  leaving: Pick<LeavingEvent, "eventId"> | null,
   now: number,
-): Promise<DayPlan> {
-  const [occurrences, leaving, instances] = await Promise.all([
-    householdOccurrences(ctx, household._id, household.timezone, today, today),
-    loadLeavingEvent(ctx, household, now),
-    ctx.db
-      .query("taskInstances")
-      .withIndex("by_household_date", (q) =>
-        q.eq("householdId", household._id).eq("localDate", today),
-      )
-      .collect(),
-  ]);
-  const taskIds = [...new Set(instances.map((instance) => instance.taskId))];
-  const tasks = (await Promise.all(taskIds.map((id) => ctx.db.get(id)))).filter((t) => t !== null);
-  const events = occurrences.map(({ event }) => event);
+): DayPlan {
   return {
-    labels: distinct([
-      ...events.map((event) => event.label ?? event.title),
-      ...tasks.map((task) => task.displayLabel),
-    ]),
     appointments: [
-      ...events.map(visitWords),
+      ...occurrences.map(({ event }) => visitWords(event)),
       ...tasks
         .filter((task) => task.type === "appointment")
         .map((task) => `${task.title} / ${task.displayLabel}`),
@@ -121,48 +104,98 @@ async function dayPlan(
   };
 }
 
-export async function loadWallSources(
+function dayLabels({ occurrences, tasks }: TodayItems): string[] {
+  const labels = [
+    ...occurrences.map(({ event }) => event.label ?? event.title),
+    ...tasks.map((task) => task.displayLabel),
+  ];
+  return [...new Set(labels)].sort();
+}
+
+export function wallSources(
+  rows: Doc<"lifeProfileEntries">[],
+  seniorNotes: SeniorNoteView[],
+  ranking: Doc<"wallRankings"> | null,
+  { timezone, today }: { timezone: string; today: string },
+): WallSources {
+  const entries = rows.map(wallEntry);
+  const notes = [...noteCandidates(entries, today), ...mailNotes(seniorNotes, timezone)];
+  return { today, entries, notes: plainOrder(notes), ranking };
+}
+
+async function loadTodayItems(
+  ctx: QueryCtx,
+  { _id: householdId, timezone }: Doc<"households">,
+  today: string,
+): Promise<TodayItems> {
+  const [occurrences, instances] = await Promise.all([
+    householdOccurrences(ctx, householdId, timezone, today, today),
+    ctx.db
+      .query("taskInstances")
+      .withIndex("by_household_date", (q) =>
+        q.eq("householdId", householdId).eq("localDate", today),
+      )
+      .collect(),
+  ]);
+  const taskIds = [...new Set(instances.map((instance) => instance.taskId))];
+  const tasks = await Promise.all(taskIds.map((id) => ctx.db.get(id)));
+  return { occurrences, tasks: tasks.filter((task) => task !== null) };
+}
+
+export async function loadJudgedWall(
   ctx: QueryCtx,
   household: Doc<"households">,
   now: number,
-): Promise<WallSources> {
-  const today = localDate(now, household.timezone);
-  const [rows, news, ranking] = await Promise.all([
-    entriesInOrder(ctx, household._id),
-    mailNotes(ctx, household, now),
-    rankingOf(ctx, household._id),
+): Promise<JudgedWall> {
+  const { _id: householdId, timezone } = household;
+  const today = localDate(now, timezone);
+  const [rows, seniorNotes, ranking] = await Promise.all([
+    entriesInOrder(ctx, householdId),
+    activeSeniorNotes(ctx, householdId, now),
+    rankingOf(ctx, householdId),
   ]);
-  const entries = rows.map(wallEntry);
-  const notes = plainOrder([...noteCandidates(entries, today), ...news]);
-  const plan =
-    notes.length > 1
-      ? await dayPlan(ctx, household, today, now)
-      : { labels: [], appointments: [], shownVisits: [] };
-  return { today, entries, notes, plan, ranking };
+  const sources = wallSources(rows, seniorNotes, ranking, { timezone, today });
+  const labels =
+    sources.notes.length < MIN_JUDGED_NOTES
+      ? []
+      : dayLabels(await loadTodayItems(ctx, household, today));
+  return { ...sources, labels };
 }
 
-export function numberChoice({ entries, ranking, today }: WallSources): NumberChoice {
+type NumberSources = Pick<WallSources, "entries" | "ranking" | "today">;
+
+export function numberChoice({ entries, ranking, today }: NumberSources): NumberChoice {
   return chooseNumbers(activeNumbers(entries, today), ranking, today);
 }
 
-export function wallFrom(sources: WallSources): Wall {
-  const { entries, notes, plan, ranking, today } = sources;
+function numbersFrom(sources: NumberSources): Pick<Wall, "numbers" | "moreNumbers"> {
+  return placeNumbers(activeNumbers(sources.entries, sources.today), numberChoice(sources));
+}
+
+export function wallFrom(sources: WallSources, plan: DayPlan): Wall {
+  const { entries, notes, ranking, today } = sources;
   const scores = new Map(
     ranking?.localDate === today ? ranking.scores.map((s) => [s.noteKey, s.score]) : [],
   );
   const ordered = orderNotes(notes, (note) => scores.get(noteKey(note)) ?? null, entries, plan);
   return {
     notes: ordered.map(({ id, line, full }) => ({ id, line, full })),
-    ...placeNumbers(activeNumbers(entries, today), numberChoice(sources)),
+    ...numbersFrom(sources),
   };
 }
 
-export async function loadWall(
+export async function loadNumberPlaces(
   ctx: QueryCtx,
   householdId: Id<"households">,
+  rows: Doc<"lifeProfileEntries">[],
   now: number,
-): Promise<Wall> {
-  return wallFrom(await loadWallSources(ctx, await loadHousehold(ctx, householdId), now));
+): Promise<Map<string, WallPlace>> {
+  const [{ timezone }, ranking] = await Promise.all([
+    loadHousehold(ctx, householdId),
+    rankingOf(ctx, householdId),
+  ]);
+  const sources = { entries: rows.map(wallEntry), ranking, today: localDate(now, timezone) };
+  return wallPlaces({ notes: [], ...numbersFrom(sources) });
 }
 
 function canFetch(device: Doc<"devices">): boolean {

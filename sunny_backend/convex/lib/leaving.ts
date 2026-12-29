@@ -1,14 +1,10 @@
-import type { Doc } from "../_generated/dataModel";
-import type { QueryCtx } from "../_generated/server";
 import { clockTime } from "./deviceWording";
 import { isDue } from "./dueTask";
 import { appError } from "./errors";
 import { MAX_DIRECTION, MAX_DIRECTIONS } from "./eventLimits";
-import { householdOccurrences, occurrenceJson } from "./occurrences";
 import type { OccurrenceJson } from "./occurrences";
 import { oneLine } from "./text";
-import { addDays, isLocalTime, localDate, minutes, zonedInstant } from "./time";
-import { todayInstances } from "./today";
+import { isLocalTime, minutes, zonedInstant } from "./time";
 import type { DayTask } from "./today";
 
 export const LEAVE_CARD_LEAD_MS = minutes(60);
@@ -101,18 +97,4 @@ export function leavingCard(event: LeavingEvent | null): LeavingCard | null {
     place: event.place,
     directions: event.directions ?? [],
   };
-}
-
-export async function loadLeavingEvent(
-  ctx: QueryCtx,
-  household: Doc<"households">,
-  now: number,
-): Promise<OccurrenceJson | null> {
-  const { _id: householdId, timezone } = household;
-  const today = localDate(now, timezone);
-  const [occurrences, tasks] = await Promise.all([
-    householdOccurrences(ctx, householdId, timezone, today, addDays(today, 1)),
-    todayInstances(ctx, householdId, now, null),
-  ]);
-  return leavingEvent(occurrences.map(occurrenceJson), tasks, timezone, now);
 }

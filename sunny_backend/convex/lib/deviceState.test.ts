@@ -68,6 +68,7 @@ function makeInput(overrides: Partial<DeviceStateInput> = {}): DeviceStateInput 
     tasks: [],
     eventsToday: [],
     upcoming: [],
+    leaving: null,
     cueInputs: [],
     notes: [],
     wall: { notes: [], numbers: [], moreNumbers: [] },

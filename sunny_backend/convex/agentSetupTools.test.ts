@@ -2,7 +2,7 @@ import type { JSONValue } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { AGENT_TOOLS, executeAgentTool } from "./lib/agentTools";
+import { AGENT_TOOLS } from "./lib/agentTools";
 import { MAX_CHANGED_TASKS } from "./agentRuntime";
 import { updateHouseholdCore } from "./lib/householdSettings";
 import { rememberFactCore } from "./lib/seniorMemory";
@@ -11,6 +11,7 @@ import {
   createHousehold,
   insertRequest,
   makeBackend,
+  runTool,
   type TestConvex,
 } from "./testing.helpers";
 
@@ -20,11 +21,6 @@ interface World {
   t: TestConvex;
   home: Id<"households">;
   other: Id<"households">;
-}
-
-interface ToolResult {
-  text: string;
-  isError: boolean;
 }
 
 beforeEach(() => {
@@ -49,20 +45,6 @@ async function makeWorld(): Promise<World> {
   return { t, home, other };
 }
 
-async function tool(
-  t: TestConvex,
-  householdId: Id<"households">,
-  name: string,
-  input: Record<string, unknown>,
-  requestedBy = "pat",
-  requestId?: Id<"agentRequests">,
-): Promise<ToolResult> {
-  const actor = { kind: "agent", onBehalfOf: requestedBy, requestId } as const;
-  return await t.run(
-    async (ctx) => await executeAgentTool(ctx, { householdId, actor, now: NOW }, { name, input }),
-  );
-}
-
 type JsonObject = { [key: string]: JSONValue };
 
 function objectOf(value: JSONValue | undefined): JsonObject {
@@ -83,7 +65,7 @@ async function ok(
   name: string,
   input: Record<string, unknown>,
 ): Promise<JsonObject> {
-  const result = await tool(t, householdId, name, input);
+  const result = await runTool(t, householdId, name, input);
   if (result.isError) throw new Error(result.text);
   return objectOf(JSON.parse(result.text));
 }
@@ -134,7 +116,7 @@ describe("add_knowledge", () => {
   test("a profile entry is stored through the About tab's core and shown as stored", async () => {
     const { t, home } = await makeWorld();
     const requestId = await insertRequest(t, home, { requestedBy: "pat", status: "running" });
-    const result = await tool(
+    const result = await runTool(
       t,
       home,
       "add_knowledge",
@@ -240,9 +222,28 @@ describe("add_knowledge", () => {
       display_today: "now_page",
     });
     expect(await update({ now_pin: null })).not.toHaveProperty("now_pin");
-    const cleared = await update({ phone: null, wall: null });
+    const cleared = await update({ phone: null });
     expect(cleared).not.toHaveProperty("phone");
     expect(cleared).not.toHaveProperty("wall");
+    expect(cleared).not.toHaveProperty("display_today");
+    expect((await rows(t, "lifeProfileEntries"))[0]).not.toHaveProperty("wall");
+  });
+
+  test("a number can become a note in one change", async () => {
+    const { t, home } = await makeWorld();
+    const stored = await added(t, home, {
+      kind: "profile",
+      category: "other",
+      name: "Plumber",
+      phone: "718-555-0142",
+      wall: { show: "always" },
+    });
+    const changed = await ok(t, home, "update_knowledge", {
+      kind: "profile",
+      knowledge_id: stored.knowledge_id,
+      changes: { phone: null, wall: { show: "always" } },
+    });
+    expect(changed.stored).toMatchObject({ wall: { show: "always" }, display_today: "now_page" });
   });
 
   test.each([
@@ -256,7 +257,7 @@ describe("add_knowledge", () => {
   ])("refuses the display fields %j", async (fields, message) => {
     const { t, home } = await makeWorld();
     const input = { kind: "profile", category: "person", name: "Sarah", ...fields };
-    const result = await tool(t, home, "add_knowledge", input);
+    const result = await runTool(t, home, "add_knowledge", input);
     expect(result.isError).toBe(true);
     expect(result.text).toContain(message);
     expect(await rows(t, "lifeProfileEntries")).toEqual([]);
@@ -340,7 +341,7 @@ describe("add_knowledge", () => {
       .withIdentity({ subject: "pat" })
       .mutation(api.profile.addEntry, { householdId: home, category: "person", name: long })
       .catch((e: { data: { message: string } }) => e.data.message);
-    const viaChat = await tool(t, home, "add_knowledge", {
+    const viaChat = await runTool(t, home, "add_knowledge", {
       kind: "profile",
       category: "person",
       name: long,
@@ -348,7 +349,7 @@ describe("add_knowledge", () => {
     expect(viaChat).toEqual({ text: `Error: ${viaApp}`, isError: true });
     expect(
       (
-        await tool(t, home, "add_knowledge", {
+        await runTool(t, home, "add_knowledge", {
           kind: "topic",
           topic: "x",
           guidance: "y",
@@ -357,13 +358,18 @@ describe("add_knowledge", () => {
       ).text,
     ).toBe("Error: Unknown field name");
     expect(
-      (await tool(t, home, "add_knowledge", { kind: "profile", category: "pet", name: "Biscuit" }))
-        .text,
+      (
+        await runTool(t, home, "add_knowledge", {
+          kind: "profile",
+          category: "pet",
+          name: "Biscuit",
+        })
+      ).text,
     ).toMatch(/^Error: category must be one of person, place/);
-    expect((await tool(t, home, "add_knowledge", { kind: "memory", fact: "x" })).text).toBe(
+    expect((await runTool(t, home, "add_knowledge", { kind: "memory", fact: "x" })).text).toBe(
       "Error: kind must be one of profile, topic, fact",
     );
-    expect((await tool(t, home, "add_knowledge", { kind: "fact" })).text).toBe(
+    expect((await runTool(t, home, "add_knowledge", { kind: "fact" })).text).toBe(
       "Error: fact is missing or malformed",
     );
     expect(await rows(t, "lifeProfileEntries")).toHaveLength(0);
@@ -381,7 +387,7 @@ describe("add_knowledge", () => {
       }
     });
     expect(
-      (await tool(t, home, "add_knowledge", { kind: "topic", topic: "one more", guidance: "g" }))
+      (await runTool(t, home, "add_knowledge", { kind: "topic", topic: "one more", guidance: "g" }))
         .text,
     ).toBe("Error: The playbook holds at most 30 topics");
   });
@@ -431,7 +437,7 @@ describe("update_knowledge and remove_knowledge", () => {
     expect(confirmed.stored).toMatchObject({ fact: "I walk at noon", verified: true });
     expect(
       (
-        await tool(t, home, "update_knowledge", {
+        await runTool(t, home, "update_knowledge", {
           kind: "fact",
           knowledge_id: walk,
           changes: { verified: false },
@@ -439,8 +445,13 @@ describe("update_knowledge and remove_knowledge", () => {
       ).text,
     ).toBe("Error: verified can only be true; use remove_knowledge for a wrong fact");
     expect(
-      (await tool(t, home, "update_knowledge", { kind: "fact", knowledge_id: walk, changes: {} }))
-        .text,
+      (
+        await runTool(t, home, "update_knowledge", {
+          kind: "fact",
+          knowledge_id: walk,
+          changes: {},
+        })
+      ).text,
     ).toBe("Error: changes is empty");
   });
 
@@ -467,7 +478,7 @@ describe("update_knowledge and remove_knowledge", () => {
     const stored = await added(t, home, { kind: "fact", fact: "Likes jazz" });
     expect(
       (
-        await tool(t, home, "remove_knowledge", {
+        await runTool(t, home, "remove_knowledge", {
           kind: "profile",
           knowledge_id: stored.knowledge_id,
         })
@@ -580,7 +591,7 @@ describe("settings", () => {
       .catch((e: { data: { message: string } }) => e.data.message);
     expect(viaApp).toBe("Digest time must be HH:MM");
     for (const time of ["7pm", "25:00", "7:00"]) {
-      expect(await tool(t, home, "update_settings", { digest_time: time })).toEqual({
+      expect(await runTool(t, home, "update_settings", { digest_time: time })).toEqual({
         text: `Error: ${viaApp}`,
         isError: true,
       });
@@ -617,14 +628,14 @@ describe("settings", () => {
   test("update_settings refuses unknown fields, wrong types and an empty change", async () => {
     const { t, home } = await makeWorld();
     for (const key of ["timezone", "on_call"]) {
-      expect((await tool(t, home, "update_settings", { [key]: "x" })).text).toBe(
+      expect((await runTool(t, home, "update_settings", { [key]: "x" })).text).toBe(
         `Error: Unknown field ${key}`,
       );
     }
-    expect((await tool(t, home, "update_settings", { share_transcripts: "yes" })).text).toBe(
+    expect((await runTool(t, home, "update_settings", { share_transcripts: "yes" })).text).toBe(
       "Error: share_transcripts must be true or false",
     );
-    expect((await tool(t, home, "update_settings", {})).text).toBe("Error: Nothing to change");
+    expect((await runTool(t, home, "update_settings", {})).text).toBe("Error: Nothing to change");
   });
 });
 
@@ -642,7 +653,7 @@ describe("household scoping", () => {
       ],
       ["remove_knowledge", { kind: "fact", knowledge_id: stored.knowledge_id }],
     ] as const) {
-      expect(await tool(t, home, name, input)).toEqual({
+      expect(await runTool(t, home, name, input)).toEqual({
         text: "Error: Fact not found",
         isError: true,
       });
@@ -656,10 +667,10 @@ describe("household scoping", () => {
 
   test("no tool takes a household id", async () => {
     const { t, home } = await makeWorld();
-    expect((await tool(t, home, "get_settings", { household_id: "x" })).text).toBe(
+    expect((await runTool(t, home, "get_settings", { household_id: "x" })).text).toBe(
       "Error: Unknown field household_id",
     );
-    expect((await tool(t, home, "get_knowledge", { household_id: "x" })).text).toBe(
+    expect((await runTool(t, home, "get_knowledge", { household_id: "x" })).text).toBe(
       "Error: Unknown field household_id",
     );
   });

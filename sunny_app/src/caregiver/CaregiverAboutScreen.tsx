@@ -11,7 +11,8 @@ import { useReduceMotion } from '../theme/useReduceMotion';
 import {
   AddForm,
   type AddField,
-  CategoryChips,
+  CATEGORY_OPTIONS,
+  ChipGroup,
   EntryRow,
   FactRow,
   FIELD_MAX,
@@ -96,12 +97,12 @@ function AddEntryForm({ actions }: { actions: ProfileActions }) {
   const [category, setCategory] = useState<LifeCategory>('person');
   return (
     <AddForm
-      header={<CategoryChips value={category} onChange={setCategory} />}
+      header={<ChipGroup options={CATEGORY_OPTIONS} value={category} onChange={setCategory} />}
       fields={ENTRY_FIELDS}
       buttonLabel="Add"
       state={actions.states['add:entry']}
       onSubmit={(v) =>
-        actions.addEntry({ category, name: v.name, details: v.details || undefined })
+        actions.addEntry('entry', { category, name: v.name, details: v.details || undefined })
       }
     />
   );

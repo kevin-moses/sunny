@@ -24,18 +24,20 @@ export interface WallChange {
   nowPin?: NowPin | null;
 }
 
-export interface NewDisplayEntry {
+type EntrySlot = 'entry' | 'display';
+
+interface NewEntry {
   category: LifeCategory;
   name: string;
   details?: string;
   phone?: string;
+  wall?: WallSetting;
 }
 
 export interface ProfileActions {
   states: Partial<Record<string, ProfileActionState>>;
   saveField: (target: FieldTarget, value: string | null) => Promise<boolean>;
-  addEntry: (entry: { category: LifeCategory; name: string; details?: string }) => Promise<boolean>;
-  addToDisplay: (entry: NewDisplayEntry) => Promise<boolean>;
+  addEntry: (slot: EntrySlot, entry: NewEntry) => Promise<boolean>;
   changeWall: (id: ProfileEntry['id'], change: WallChange) => Promise<boolean>;
   addTopic: (topic: { topic: string; guidance: string }) => Promise<boolean>;
   addFact: (fact: string) => Promise<boolean>;
@@ -103,7 +105,7 @@ export function useProfileActions(householdId: HouseholdId): ProfileActions {
             return callMutation(api.profile.updateEntry, {
               householdId,
               entryId: target.id,
-              ...(value === null ? { phone: null, wall: null } : { phone: value }),
+              phone: value,
             });
           case 'topic':
             return callMutation(api.profile.updateTopic, {
@@ -129,22 +131,11 @@ export function useProfileActions(householdId: HouseholdId): ProfileActions {
   );
 
   const addEntry = useCallback(
-    (entry: { category: LifeCategory; name: string; details?: string }): Promise<boolean> =>
+    (slot: EntrySlot, entry: NewEntry): Promise<boolean> =>
       run(
-        'add:entry',
+        `add:${slot}`,
         () => callMutation(api.profile.addEntry, { householdId, ...entry }),
-        (result) => addOutcome('entry', result, entry.name),
-      ),
-    [householdId, run],
-  );
-
-  const addToDisplay = useCallback(
-    (entry: NewDisplayEntry): Promise<boolean> =>
-      run(
-        'add:display',
-        () =>
-          callMutation(api.profile.addEntry, { householdId, ...entry, wall: { show: 'always' } }),
-        (result) => addOutcome('display', result, entry.name),
+        (result) => addOutcome(slot, result, entry.name),
       ),
     [householdId, run],
   );
@@ -210,7 +201,6 @@ export function useProfileActions(householdId: HouseholdId): ProfileActions {
     states,
     saveField,
     addEntry,
-    addToDisplay,
     changeWall,
     addTopic,
     addFact,

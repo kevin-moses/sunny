@@ -51,7 +51,6 @@ export interface Wall {
 }
 
 export interface DayPlan {
-  labels: string[];
   appointments: string[];
   shownVisits: string[];
 }

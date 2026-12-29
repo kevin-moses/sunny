@@ -11,7 +11,7 @@ import type { EscalationStep, PromptTiming } from "./escalation";
 import { leavingCard, leavingEvent } from "./leaving";
 import type { LeavingCard, LeavingEvent } from "./leaving";
 import { householdWeek, occurrenceJson } from "./occurrences";
-import type { OccurrenceJson } from "./occurrences";
+import type { Occurrence, OccurrenceJson } from "./occurrences";
 import {
   DAY_MS,
   MINUTE_MS,
@@ -25,6 +25,7 @@ import {
 } from "./time";
 import { activeSeniorNotes } from "./seniorNotes";
 import type { SeniorNoteView } from "./seniorNotes";
+import { entriesInOrder } from "./profileReads";
 import { stepIndex } from "./taskSteps";
 import type { TaskStep } from "./taskSteps";
 import { instanceDayTask, todayInstances } from "./today";
@@ -32,7 +33,8 @@ import type { DayTask, TodayEntry } from "./today";
 import type { CarouselPage } from "./validators";
 import { isBareWall } from "./wall";
 import type { Wall } from "./wall";
-import { loadWall } from "./wallData";
+import { dayPlan, rankingOf, wallFrom, wallSources } from "./wallData";
+import type { TodayItems } from "./wallData";
 
 export const MAX_TODAY_ROWS = 7;
 
@@ -86,6 +88,7 @@ export interface DeviceStateInput {
   tasks: DayTask[];
   eventsToday: DayEvent[];
   upcoming: DayEvent[];
+  leaving: DayEvent | null;
   cueInputs: CueInput[];
   notes: SeniorNoteView[];
   wall: Wall;
@@ -392,8 +395,7 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
   const { rows, hidden } = todayRows(agenda, nowTaskId, MAX_TODAY_ROWS, now);
   const dueTaskId = target !== null && isDue(target) ? target.instanceId : null;
   const label = dateLabel(today);
-  const { eventsToday, upcoming } = input;
-  const leaving = leavingEvent([...eventsToday, ...upcoming], input.tasks, timezone, now);
+  const { eventsToday, upcoming, leaving } = input;
   const afterLeaving = buildAgenda(input.tasks, withoutEvent(eventsToday, leaving));
   const content = {
     seniorPreferredName: input.seniorPreferredName,
@@ -466,6 +468,7 @@ export interface DeviceDay {
   timezone: string;
   today: string;
   entries: TodayEntry[];
+  week: Occurrence[];
   events: OccurrenceJson[];
   instances: LoadedInstance[];
   notes: SeniorNoteView[];
@@ -502,6 +505,7 @@ export async function loadDeviceDay(
     timezone: household.timezone,
     today,
     entries,
+    week,
     events: week.map(occurrenceJson),
     instances,
     notes,
@@ -518,12 +522,52 @@ export function splitEvents<T extends Pick<DayEvent, "localDate">>(
   };
 }
 
-function deviceStateInput(day: DeviceDay, wall: Wall, now: number): DeviceStateInput {
+function todayItems({ week, instances, today }: DeviceDay): TodayItems {
+  const tasks = instances
+    .filter(({ instance }) => instance.localDate === today)
+    .map(({ task }) => [task._id, task] as const);
+  return {
+    occurrences: week.filter((occurrence) => occurrence.localDate === today),
+    tasks: [...new Map(tasks).values()],
+  };
+}
+
+interface WallDay {
+  day: DeviceDay;
+  leaving: OccurrenceJson | null;
+  wall: Wall;
+}
+
+async function loadWallDay(
+  ctx: QueryCtx,
+  householdId: Id<"households">,
+  now: number,
+): Promise<WallDay> {
+  const [day, rows, ranking] = await Promise.all([
+    loadDeviceDay(ctx, householdId, now),
+    entriesInOrder(ctx, householdId),
+    rankingOf(ctx, householdId),
+  ]);
+  const leaving = leavingEvent(day.events, day.entries, day.timezone, now);
+  const sources = wallSources(rows, day.notes, ranking, day);
+  return { day, leaving, wall: wallFrom(sources, dayPlan(todayItems(day), leaving, now)) };
+}
+
+export async function loadWall(
+  ctx: QueryCtx,
+  householdId: Id<"households">,
+  now: number,
+): Promise<Wall> {
+  return (await loadWallDay(ctx, householdId, now)).wall;
+}
+
+function deviceStateInput({ day, leaving, wall }: WallDay, now: number): DeviceStateInput {
   return {
     seniorPreferredName: day.seniorPreferredName,
     timezone: day.timezone,
     tasks: day.entries,
     ...splitEvents(day.events, day.today),
+    leaving,
     cueInputs: day.instances.map(({ instance, task }) => ({
       entry: instanceDayTask(instance, task, now),
       timing: instance,
@@ -539,9 +583,5 @@ export async function loadDeviceState(
   householdId: Id<"households">,
   now: number,
 ): Promise<DeviceState> {
-  const [day, wall] = await Promise.all([
-    loadDeviceDay(ctx, householdId, now),
-    loadWall(ctx, householdId, now),
-  ]);
-  return buildDeviceState(deviceStateInput(day, wall, now), now);
+  return buildDeviceState(deviceStateInput(await loadWallDay(ctx, householdId, now), now), now);
 }

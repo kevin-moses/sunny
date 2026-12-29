@@ -3,6 +3,7 @@ import type { DayTask } from "./today";
 import type { CueInput, DayEvent, DeviceState, DeviceStateInput } from "./deviceState";
 import { MAX_DIRECTION, MAX_DIRECTIONS, MAX_DRIVER } from "./eventLimits";
 import { DEFAULT_SCREEN } from "./frame";
+import { leavingEvent } from "./leaving";
 import { taskStep } from "./taskSteps";
 import { MINUTE_MS, zonedInstant } from "./time";
 import type { NowNumber, Wall, WallNote, WallNumber } from "./wall";
@@ -143,19 +144,21 @@ export const LONGEST_WALL: Wall = {
 };
 
 export function dayState(time: string, day: Partial<DeviceStateInput>): DeviceState {
-  const tasks = day.tasks ?? [];
+  const { tasks = [], eventsToday = [], upcoming = [] } = day;
+  const now = at(time);
   return buildDeviceState(
     {
       seniorPreferredName: "Margaret",
       timezone: TZ,
       tasks,
-      eventsToday: day.eventsToday ?? [],
-      upcoming: day.upcoming ?? [],
+      eventsToday,
+      upcoming,
+      leaving: leavingEvent([...eventsToday, ...upcoming], tasks, TZ, now),
       cueInputs: day.cueInputs ?? tasks.map(cue),
       notes: day.notes ?? [],
       wall: day.wall ?? BARE_WALL,
     },
-    at(time),
+    now,
   );
 }
 

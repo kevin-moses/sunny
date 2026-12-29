@@ -11,6 +11,7 @@ import {
   jsonResponse,
   rateLimitedResponse,
 } from "./lib/httpResponse";
+import { forgetFetch } from "./lib/displayFetches";
 import type { DeviceKind } from "./lib/validators";
 
 const CLERK_API = "https://api.clerk.com/v1";
@@ -261,6 +262,7 @@ export const rollbackPairing = internalMutation({
   args: { code: v.string(), deviceId: v.id("devices") },
   handler: async (ctx, args): Promise<null> => {
     await ctx.db.delete(args.deviceId);
+    await forgetFetch(ctx, args.deviceId);
     const row = await ctx.db
       .query("joinCodes")
       .withIndex("by_code", (q) => q.eq("code", args.code.trim().toUpperCase()))

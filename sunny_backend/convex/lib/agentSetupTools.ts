@@ -19,6 +19,7 @@ import {
 import type { AddResult, EntryChanges } from "../profile";
 import { householdCaregivers, loadHousehold } from "./access";
 import { isReachableMember } from "./delivery";
+import { loadWall } from "./deviceState";
 import { appError } from "./errors";
 import { updateHouseholdCore } from "./householdSettings";
 import type { HouseholdSettingsChanges } from "./householdSettings";
@@ -37,7 +38,6 @@ import { LIFE_CATEGORIES } from "./validators";
 import type { LifeCategory, NowPin, WallSetting } from "./validators";
 import { wallPlaces } from "./wall";
 import type { WallPlace } from "./wall";
-import { loadWall } from "./wallData";
 
 const KNOWLEDGE_KINDS = ["profile", "topic", "fact"] as const;
 
@@ -285,7 +285,9 @@ function entryForModel(
 async function displayPlaces(
   ctx: QueryCtx,
   { householdId, now }: ToolContext,
+  entries: (Doc<"lifeProfileEntries"> | null)[],
 ): Promise<Map<string, WallPlace>> {
+  if (entries.every((entry) => entry?.wall === undefined)) return new Map();
   return wallPlaces(await loadWall(ctx, householdId, now));
 }
 
@@ -329,7 +331,7 @@ async function addKnowledge(
       wall: clearable(fields.wall, wallField) ?? undefined,
       nowPin: clearable(fields.now_pin, nowPinField) ?? undefined,
     });
-    const places = await displayPlaces(ctx, toolCtx);
+    const places = await displayPlaces(ctx, toolCtx, [result.row]);
     return { status: addStatus(result), stored: entryForModel(result.row, places) };
   }
   if (kind === "topic") {
@@ -365,7 +367,7 @@ async function updateKnowledge(
     mapped.nowPin = clearable(changes.now_pin, nowPinField);
     const id = knowledgeId(ctx, "profile", input);
     const entry = await updateEntryCore(ctx, actor, householdId, id, mapped);
-    return entryForModel(entry, await displayPlaces(ctx, toolCtx));
+    return entryForModel(entry, await displayPlaces(ctx, toolCtx, [entry]));
   }
   if (kind === "topic") {
     const id = knowledgeId(ctx, "topic", input);
@@ -395,7 +397,7 @@ async function removeKnowledge(
   const { householdId, actor } = toolCtx;
   if (kind === "profile") {
     const id = knowledgeId(ctx, "profile", input);
-    const places = await displayPlaces(ctx, toolCtx);
+    const places = await displayPlaces(ctx, toolCtx, [await ctx.db.get(id)]);
     return entryForModel(await removeEntryCore(ctx, actor, householdId, id), places);
   }
   if (kind === "topic") {
@@ -459,8 +461,8 @@ export const SETUP_TOOL_HANDLERS: Record<SetupToolName, ToolHandler> = {
     const only = input.kind === undefined ? null : kindField(input.kind);
     const out: Record<string, unknown> = {};
     if (only === null || only === "profile") {
-      const places = await displayPlaces(ctx, toolCtx);
       const entries = await entriesInOrder(ctx, householdId);
+      const places = await displayPlaces(ctx, toolCtx, entries);
       out.profile = entries.map((entry) => entryForModel(entry, places));
     }
     if (only === null || only === "topic") {

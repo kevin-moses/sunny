@@ -1,7 +1,7 @@
 import type { FunctionReturnType } from 'convex/server';
 
 import type { api } from '../backend/convexApi';
-import { displayTime } from '../day/format';
+import { displayTime, relativeDayName } from '../day/format';
 import {
   addDays,
   currentLocalDate,
@@ -11,15 +11,13 @@ import {
   parseLocalDate,
   weekdayName,
 } from '../day/localDate';
-import type { AgendaItem, DayViewData, EventOccurrence } from '../day/types';
-import { nextItem, nowCard, type NowCard } from '../display/model';
-import type {
-  MORE_NUMBERS as BACKEND_MORE_NUMBERS,
-  NOW_NOTES as BACKEND_NOW_NOTES,
-} from '../../../sunny_backend/convex/lib/wall';
+import type { DayViewData } from '../day/types';
 import { shortDate, type LifeCategory, type ProfileEntry } from './aboutFormat';
+import { travelParts } from './format';
 
 export type WallView = FunctionReturnType<typeof api.wall.view>;
+
+export type NowPage = WallView['nowPage'];
 
 export type WallSetting = NonNullable<ProfileEntry['wall']>;
 
@@ -28,12 +26,6 @@ export type NowPin = NonNullable<ProfileEntry['nowPin']>;
 export type WallEntry = ProfileEntry & { wall: WallSetting };
 
 export type DatedShow = Exclude<WallSetting['show'], 'always'>;
-
-const NOW_NOTES: typeof BACKEND_NOW_NOTES = 3;
-
-const MORE_NUMBERS: typeof BACKEND_MORE_NUMBERS = 2;
-
-export const DISPLAY_OFFLINE_AFTER_MS = 10 * 60_000;
 
 const DAYS_OFFERED = 7;
 
@@ -68,7 +60,7 @@ export function whenLabel(wall: WallSetting, today: string): string {
   return day === 'today' ? 'Today only' : `${day} only`;
 }
 
-export interface DayChoice {
+interface DayChoice {
   date: string;
   label: string;
 }
@@ -77,13 +69,18 @@ export function dayChoices(today: string, chosen: string | null): DayChoice[] {
   const start = parseLocalDate(today);
   if (start === null) return [];
   const choices = Array.from({ length: DAYS_OFFERED }, (_, offset): DayChoice => {
-    const time = addDays(start, offset);
-    const label = offset === 0 ? 'Today' : offset === 1 ? 'Tomorrow' : weekdayName(time);
-    return { date: formatLocalDate(time), label };
+    const date = formatLocalDate(addDays(start, offset));
+    return { date, label: relativeDayName(date, today) ?? shortDate(date) };
   });
   if (chosen === null || choices.some(({ date }) => date === chosen)) return choices;
   return [...choices, { date: chosen, label: shortDate(chosen) }];
 }
+
+const PLACE_WORDS: Record<WallView['places'][string], string | null> = {
+  now_page: null,
+  good_to_know_page: 'On the Good to know page',
+  no_room: 'Not on the display: it has no room for more numbers',
+};
 
 export function isPinned(pin: NowPin | null, today: string): boolean {
   return pin !== null && pin.from <= today && (pin.to === null || today <= pin.to);
@@ -100,116 +97,63 @@ export interface DisplayRowData {
   place: string | null;
 }
 
-function placeTexts(view: WallView): Map<string, string | null> {
-  return new Map([
-    ...view.notes.map(
-      ({ id }, i) => [id as string, i < NOW_NOTES ? null : 'On the Good to know page'] as const,
-    ),
-    ...view.numbers.map(({ id }) => [id as string, null] as const),
-    ...view.moreNumbers.map(
-      ({ id }, i) =>
-        [
-          id as string,
-          i < MORE_NUMBERS
-            ? 'On the Good to know page'
-            : 'Not on the display: it has no room for more numbers',
-        ] as const,
-    ),
-  ]);
-}
-
 function isWallEntry(entry: ProfileEntry): entry is WallEntry {
   return entry.wall !== null;
 }
 
 export function displayRows(entries: ProfileEntry[], view: WallView): DisplayRowData[] {
-  const places = placeTexts(view);
+  const { places, notes, numbers, moreNumbers } = view;
   const onWall = entries.filter(isWallEntry);
-  const shown = [...places].flatMap(([id, place]) =>
-    onWall.filter((entry) => entry.id === id).map((entry) => ({ entry, place })),
+  const shown = [...notes, ...numbers, ...moreNumbers].flatMap(({ id }) =>
+    onWall.filter((entry) => entry.id === id),
   );
-  const waiting = onWall
-    .filter((entry) => !places.has(entry.id))
-    .map((entry) => ({ entry, place: 'Not on the display today' }));
-  return [...shown, ...waiting];
+  const waiting = onWall.filter((entry) => !shown.includes(entry));
+  return [...shown, ...waiting].map((entry) => {
+    const place = places[entry.id];
+    return { entry, place: place === undefined ? 'Not on the display today' : PLACE_WORDS[place] };
+  });
 }
 
-export function wallContentKey({ notes, numbers, moreNumbers }: WallView): string {
-  return JSON.stringify([notes, numbers, moreNumbers]);
-}
-
-function cardContent(card: NowCard, leaving: WallView['leaving']) {
-  if (card.kind === 'clear') {
-    return leaving === null
-      ? { kind: card.kind, allDone: card.allDone }
-      : { kind: 'leaving' as const, ...leaving };
+function taskWords(card: Extract<NowPage['card'], { kind: 'task' }>): string[] {
+  const { lead, label, time, pillDescription, step } = card;
+  if (step !== null) {
+    return [`${lead}: ${label}`, `Step ${step.index + 1} of ${step.count}: ${step.text}`];
   }
-  const { type, displayLabel, scheduledTime, pillDescription, step, snoozed } = card.task;
-  return {
-    kind: card.kind,
-    type,
-    label: displayLabel,
-    time: scheduledTime,
-    pillDescription,
-    step,
-    steps: card.steps,
-    lead: snoozed ? 'Later' : card.overdue ? 'Still to do' : 'Now',
-  };
+  return [`${lead}: ${label}, ${time}`, ...(pillDescription === null ? [] : [pillDescription])];
 }
 
-export function nowPageContent(day: DayViewData, agenda: AgendaItem[], view: WallView) {
-  const card = nowCard(day);
-  const onCard = card.kind === 'clear' ? view.leaving : null;
-  const isAhead = (event: EventOccurrence): boolean =>
-    event.eventId !== onCard?.eventId || event.localDate !== onCard.localDate;
-  const next = nextItem(
-    { ...day, upcoming: day.upcoming.filter(isAhead) },
-    agenda.filter((item) => item.kind !== 'event' || isAhead(item.event)),
-    card.kind === 'task' ? card.task.instanceId : null,
-  );
-  return {
-    header: day.header,
-    date: day.localDate,
-    card: cardContent(card, onCard),
-    next: next === null ? null : `${next.title}, ${next.when}`,
-    notes: view.notes.slice(0, NOW_NOTES).map(({ line }) => line),
-    numbers: view.numbers.map(({ name, phone, slot }) => ({ name, phone, slot })),
-  };
-}
-
-export type NowPageContent = ReturnType<typeof nowPageContent>;
-
-function leavingWords(card: Extract<NowPageContent['card'], { kind: 'leaving' }>): string {
+function leavingWords(card: Extract<NowPage['card'], { kind: 'leaving' }>): string[] {
   const outing = card.directions.length > 0;
   return [
     `Leave at ${card.leaveAt}: ${card.label}${outing ? '' : ` at ${card.time}`}`,
-    ...(card.driver === null ? [] : [`${card.driver} is driving`]),
-    ...card.directions.map((step, i) => `${i + 1}. ${step.replace(/\.$/, '')}`),
+    ...travelParts(card),
     ...(outing || card.place === null ? [] : [card.place]),
-  ].join('. ');
+  ];
 }
 
-function cardWords(card: NowPageContent['card']): string {
-  if (card.kind === 'clear') return card.allDone ? 'Everything is done' : 'Nothing to do right now';
-  if (card.kind === 'leaving') return leavingWords(card);
-  return `${card.lead}: ${card.label}, ${displayTime(card.time)}`;
+function cardWords(card: NowPage['card']): string[] {
+  switch (card.kind) {
+    case 'clear':
+      return [card.allDone ? 'Everything is done' : 'Nothing to do right now'];
+    case 'task':
+      return taskWords(card);
+    case 'leaving':
+      return leavingWords(card);
+  }
 }
 
-export function pictureLabel(page: NowPageContent): string {
+export function pictureLabel({ header, card, next, notes, numbers }: NowPage): string {
   const parts = [
     'Picture of the Now page',
-    page.header,
-    cardWords(page.card),
-    page.next === null ? null : `Next up: ${page.next}`,
-    page.notes.length === 0 ? null : `Good to know: ${page.notes.join('; ')}`,
-    page.numbers.length === 0
-      ? null
-      : `Phone numbers: ${page.numbers.map(({ name, phone }) => `${name}, ${phone}`).join('; ')}`,
+    header,
+    ...cardWords(card),
+    ...(next === null ? [] : [`Next up: ${next}`]),
+    ...(notes.length === 0 ? [] : [`Good to know: ${notes.join('; ')}`]),
+    ...(numbers.length === 0
+      ? []
+      : [`Phone numbers: ${numbers.map(({ name, phone }) => `${name}, ${phone}`).join('; ')}`]),
   ];
-  return `${parts
-    .filter((part) => part !== null)
-    .map((part) => part.replace(/\.$/, ''))
-    .join('. ')}.`;
+  return `${parts.map((part) => part.replace(/\.$/, '')).join('. ')}.`;
 }
 
 function checkedTime(at: number, timezone: string, today: string): string | null {
@@ -226,9 +170,7 @@ function checkedTime(at: number, timezone: string, today: string): string | null
 }
 
 export interface DisplayStatusInput {
-  view: WallView;
-  asOf: number;
-  changePending: boolean;
+  display: WallView['display'];
   pictured: boolean;
   phoneOffline: boolean;
   day: Pick<DayViewData, 'timezone' | 'localDate'>;
@@ -245,12 +187,12 @@ function calm(text: string): DisplayStatus {
 }
 
 export function displayStatus(input: DisplayStatusInput): DisplayStatus {
-  const { view, asOf, changePending, pictured, phoneOffline, day, seniorName } = input;
+  const { display, pictured, phoneOffline, day, seniorName } = input;
   const subject = displayTitle(seniorName);
-  if (view.display === null) {
+  if (display === null) {
     return calm('No display is paired. Notes and numbers will show once one is.');
   }
-  const { lastCheckedAt } = view.display;
+  const { lastCheckedAt, offline, changePending } = display;
   if (lastCheckedAt === null) {
     return calm(`${subject} has not connected yet. Notes and numbers will show when it does.`);
   }
@@ -261,7 +203,7 @@ export function displayStatus(input: DisplayStatusInput): DisplayStatus {
       `This phone is offline, so this may be out of date. ${subject} last checked ${checked}.`,
     );
   }
-  if (asOf - lastCheckedAt > DISPLAY_OFFLINE_AFTER_MS) {
+  if (offline) {
     const viewer = seniorName === null ? 'it still shows' : `${seniorName} still sees`;
     return {
       text: `${subject} is offline, so ${viewer} the page from ${time ?? 'earlier'}. It will catch up when it reconnects.`,
