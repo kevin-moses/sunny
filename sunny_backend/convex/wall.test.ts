@@ -165,9 +165,9 @@ describe("what is on the wall", () => {
     await add(h, "Until today", { wall: { show: "until", date: TODAY } });
     await add(h, "On tomorrow", { wall: { show: "on", date: TOMORROW } });
     vi.setSystemTime(MIDNIGHT - 1);
-    expect(await lines(h)).toEqual(["Until today"]);
+    expect(await lines(h)).toEqual(["Until today."]);
     vi.setSystemTime(MIDNIGHT);
-    expect(await lines(h)).toEqual(["On tomorrow"]);
+    expect(await lines(h)).toEqual(["On tomorrow."]);
     vi.setSystemTime(MIDNIGHT + DAY_MS);
     expect(await lines(h)).toEqual([]);
   });
@@ -209,10 +209,18 @@ describe("ranking the notes", () => {
     await add(h, "Trash goes out");
     await add(h, "Elevator is broken");
     await add(h, "Birthday on Friday");
-    expect(await lines(h)).toEqual(["Birthday on Friday", "Elevator is broken", "Trash goes out"]);
+    expect(await lines(h)).toEqual([
+      "Birthday on Friday.",
+      "Elevator is broken.",
+      "Trash goes out.",
+    ]);
     scores({ Elevator: 0.9, Trash: 0.7, Birthday: 0.2 });
     await settle(h);
-    expect(await lines(h)).toEqual(["Elevator is broken", "Trash goes out", "Birthday on Friday"]);
+    expect(await lines(h)).toEqual([
+      "Elevator is broken.",
+      "Trash goes out.",
+      "Birthday on Friday.",
+    ]);
     expect(asked.at(-1)!.today.schedule).toEqual(["Lunch club"]);
   });
 
@@ -262,11 +270,11 @@ describe("ranking the notes", () => {
     await add(h, "Elevator is broken");
     scores({ Trash: 0.9 });
     await judge(h);
-    expect(await lines(h)).toEqual(["Trash goes out", "Elevator is broken"]);
+    expect(await lines(h)).toEqual(["Trash goes out.", "Elevator is broken."]);
     const tick = () =>
       h.t.run(async (ctx) => await tickHouseholdCore(ctx, h.householdId, Date.now()));
     vi.setSystemTime(MIDNIGHT);
-    expect(await lines(h)).toEqual(["Elevator is broken", "Trash goes out"]);
+    expect(await lines(h)).toEqual(["Elevator is broken.", "Trash goes out."]);
     await tick();
     const first = await ranking(h);
     expect(first).toMatchObject({ localDate: TOMORROW, scores: [] });
@@ -274,7 +282,7 @@ describe("ranking the notes", () => {
     await tick();
     expect((await judgesWaiting(h)).length).toBe(waiting);
     expect(await judge(h)).toBe("saved");
-    expect(await lines(h)).toEqual(["Trash goes out", "Elevator is broken"]);
+    expect(await lines(h)).toEqual(["Trash goes out.", "Elevator is broken."]);
   });
 
   test("a note about today's doctor goes above a higher score", async () => {
@@ -284,13 +292,13 @@ describe("ranking the notes", () => {
     await add(h, "Elevator is broken");
     scores({ Elevator: 0.99, Bring: 0.01 });
     await judge(h);
-    expect(await lines(h)).toEqual(["Elevator is broken", "Bring your list to Dr. Patel"]);
+    expect(await lines(h)).toEqual(["Elevator is broken.", "Bring your list to Dr. Patel."]);
     await insertEvent(h.t, h.householdId, {
       title: "Checkup with Dr. Patel",
       startsOn: TODAY,
       startTime: "16:00",
     });
-    expect(await lines(h)).toEqual(["Bring your list to Dr. Patel", "Elevator is broken"]);
+    expect(await lines(h)).toEqual(["Bring your list to Dr. Patel.", "Elevator is broken."]);
   });
 
   test("a paused household sends nothing to Jev and keeps its notes; resuming asks", async () => {
@@ -302,7 +310,7 @@ describe("ranking the notes", () => {
     await add(h, "Elevator is broken");
     await settle(h);
     expect(asked).toHaveLength(0);
-    expect(await lines(h)).toEqual(["Elevator is broken", "Trash goes out"]);
+    expect(await lines(h)).toEqual(["Elevator is broken.", "Trash goes out."]);
     await paused(false);
     await settle(h);
     expect(asked).toHaveLength(1);
@@ -316,7 +324,7 @@ describe("when Jev fails", () => {
     await add(h, "Elevator is broken");
     return h;
   }
-  const PLAIN = ["Elevator is broken", "Trash goes out"];
+  const PLAIN = ["Elevator is broken.", "Trash goes out."];
 
   test("an outage keeps every note in the plain order and is tried three more times", async () => {
     const h = await twoNotes();
@@ -352,7 +360,7 @@ describe("when Jev fails", () => {
     expect(await judge(h)).toBe("saved");
     const closed = await h.t.run(async (ctx) => await ctx.db.query("serviceHolds").unique());
     expect(closed!.open).toBe(false);
-    expect(await lines(h)).toEqual(["Trash goes out", "Elevator is broken"]);
+    expect(await lines(h)).toEqual(["Trash goes out.", "Elevator is broken."]);
   });
 
   test("a failure keeps the scores of the notes that were already judged that day", async () => {
@@ -362,9 +370,9 @@ describe("when Jev fails", () => {
     await add(h, "Birthday on Friday");
     jevFails(400);
     expect(await judge(h)).toBe("gave_up");
-    expect((await lines(h)).filter((line) => line !== "Birthday on Friday")).toEqual([
-      "Trash goes out",
-      "Elevator is broken",
+    expect((await lines(h)).filter((line) => line !== "Birthday on Friday.")).toEqual([
+      "Trash goes out.",
+      "Elevator is broken.",
     ]);
     expect(await lines(h)).toHaveLength(3);
   });
@@ -435,7 +443,7 @@ describe("wall.view and wall.preview", () => {
     await add(h, "Elevator is broken");
     expect(await view(h)).toMatchObject({
       display: null,
-      notes: [{ line: "Elevator is broken" }],
+      notes: [{ line: "Elevator is broken." }],
     });
     const token = await paired(h);
     expect((await view(h)).display).toMatchObject({ page: null });
@@ -465,6 +473,49 @@ describe("wall.view and wall.preview", () => {
     const turned = await lastFrame();
     expect(turned.page).toBe("now");
     expect(turned.at).toBe(turned.checkedAt);
+  });
+
+  test("counts a display that signs in with a user, and none whose token is gone", async () => {
+    const h = await home();
+    const { code } = await h.pat.mutation(api.households.createJoinCode, {
+      householdId: h.householdId,
+      grants: "home_display",
+    });
+    const { deviceId } = await h.t.mutation(internal.households.pairDevice, {
+      code,
+      userId: "display",
+    });
+    expect((await view(h)).display).not.toBeNull();
+    const display = h.t.withIdentity({ subject: "display" });
+    const { deviceToken } = await display.action(api.deviceApi.issueToken, {});
+    expect((await view(h)).display).not.toBeNull();
+    await h.t.fetch("/device/state", { headers: { Authorization: `Bearer ${deviceToken}` } });
+    await display.mutation(api.deviceApi.revokeOwnToken, {});
+    expect((await view(h)).display).toBeNull();
+    await display.action(api.deviceApi.issueToken, {});
+    expect((await view(h)).display).not.toBeNull();
+    await h.pat.mutation(api.households.revokeDeviceToken, {
+      householdId: h.householdId,
+      deviceId,
+    });
+    expect((await view(h)).display).toBeNull();
+  });
+
+  test("prefers a display that can fetch to a revoked one seen later", async () => {
+    const h = await home();
+    await paired(h);
+    await h.t.run(async (ctx) => {
+      await ctx.db.insert("devices", {
+        householdId: h.householdId,
+        userId: "old",
+        kind: "home_display",
+        name: "Old display",
+        pairedAt: NOW,
+        lastSeenAt: NOW + MINUTE_MS,
+        tokenRevokedAt: NOW,
+      });
+    });
+    expect((await view(h)).display).toMatchObject({ name: null });
   });
 
   test("previews the Now page as the display draws it", async () => {

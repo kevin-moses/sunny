@@ -83,7 +83,7 @@ function cue(entry: DayTask): CueInput {
 
 export function fixtureNote(id: string, name: string, details: string | null = null): WallNote {
   const full = details === null ? `${name}.` : `${name}. ${details}.`;
-  return { id, line: name, full } as WallNote;
+  return { id, line: `${name}.`, full } as WallNote;
 }
 
 export function fixtureNumber(name: string, phone: string): WallNumber {

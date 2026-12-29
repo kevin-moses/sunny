@@ -46,7 +46,7 @@ function pinned(from: string, to: string | null, pinnedAt: number): Partial<Wall
 }
 
 function named(notes: WallCandidate[]): string[] {
-  return notes.map((note) => note.line);
+  return notes.map((note) => note.id);
 }
 
 const unjudged = (): null => null;
@@ -116,7 +116,7 @@ describe("notes", () => {
       TODAY,
     );
     expect(notes.map((n) => [n.line, n.full])).toEqual([
-      ["The elevator is broken", "The elevator is broken. Use the stairs until Friday."],
+      ["The elevator is broken.", "The elevator is broken. Use the stairs until Friday."],
       ["The elevator is broken.", "The elevator is broken. Use the stairs!"],
       ["Is it Tuesday?", "Is it Tuesday?"],
       ['The sign says "closed."', 'The sign says "closed."'],
@@ -157,7 +157,7 @@ describe("notes", () => {
       "until later": 0.2,
       "new always": 0.1,
     };
-    const order = orderNotes(FALLBACK, (note) => scores[note.line] ?? null, [], NO_PLAN);
+    const order = orderNotes(FALLBACK, (note) => scores[note.id] ?? null, [], NO_PLAN);
     expect(named(order)).toEqual([
       "until soon",
       "old always",
@@ -173,7 +173,7 @@ describe("the doctor rule", () => {
   const shah = entry("Dr. Anita Shah", { category: "doctor", wall: null });
   const order = (note: string, appointments: string[]): string[] => {
     const notes = noteCandidates([entry(note), entry("Important")], TODAY);
-    const scores = (n: WallCandidate): number => (n.line === "Important" ? 0.99 : 0.01);
+    const scores = (n: WallCandidate): number => (n.id === "Important" ? 0.99 : 0.01);
     return named(orderNotes(notes, scores, [patel, shah], { labels: [], appointments }));
   };
 

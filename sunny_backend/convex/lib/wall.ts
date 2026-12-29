@@ -129,7 +129,7 @@ export function noteCandidates(entries: WallEntry[], today: string): WallCandida
     const { id, name, details, wall, createdAt } = entry;
     if (entry.phone !== null || wall === null || !isShownOn(wall, today)) return [];
     const full = [name, ...(details === null ? [] : [details])].map(sentence).join(" ");
-    return [{ id, line: name, full, shown: wall, createdAt }];
+    return [{ id, line: sentence(name), full, shown: wall, createdAt }];
   });
 }
 

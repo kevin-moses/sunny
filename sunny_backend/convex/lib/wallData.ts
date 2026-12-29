@@ -153,6 +153,11 @@ export async function loadWall(
   return wallFrom(await loadWallSources(ctx, await loadHousehold(ctx, householdId), now));
 }
 
+function canFetch(device: Doc<"devices">): boolean {
+  const neverHadAToken = device.lastSeenAt === undefined && device.tokenRevokedAt === undefined;
+  return device.tokenHash !== undefined || neverHadAToken;
+}
+
 export async function pairedDisplay(
   ctx: QueryCtx,
   householdId: Id<"households">,
@@ -162,7 +167,7 @@ export async function pairedDisplay(
     .withIndex("by_household", (q) => q.eq("householdId", householdId))
     .collect();
   return devices
-    .filter((device) => device.kind === "home_display")
+    .filter((device) => device.kind === "home_display" && canFetch(device))
     .reduce<Doc<"devices"> | null>(
       (latest, device) =>
         latest === null || (device.lastSeenAt ?? 0) > (latest.lastSeenAt ?? 0) ? device : latest,

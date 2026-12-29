@@ -460,7 +460,7 @@ describe("notes and phone numbers", () => {
   it("draws at most three notes in one line on Now, and the full wording on the know page", () => {
     const state = withWall(USUAL_WALL);
     expect(buildFrameModel(state, "now")).toMatchObject({
-      notes: ["The elevator is broken", "A package comes today", "The trash goes out tonight"],
+      notes: ["The elevator is broken.", "A package comes today.", "The trash goes out tonight."],
     });
     const know = buildFrameModel(state, "know");
     expect(know.page === "know" && know.notes.map((n) => n.full)).toEqual([
@@ -552,7 +552,7 @@ describe("notes and phone numbers", () => {
       moreNumbers: [],
     });
     expect(buildFrameModel(state, "now")).toMatchObject({
-      notes: ["The elevator is broken", "A package comes today", "The trash goes out tonight"],
+      notes: ["The elevator is broken.", "A package comes today.", "The trash goes out tonight."],
       numbers: [{ slot: 1, name: "Phone", phone: "911" }],
     });
   });

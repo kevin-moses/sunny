@@ -14,7 +14,7 @@ import type { NowNumber, WallNumber } from "./wall";
 
 export type { Frame, Screen } from "./frameRaster";
 
-export const FRAME_RENDERER_VERSION = 3;
+export const FRAME_RENDERER_VERSION = 4;
 
 export const FRAME_PAGES: readonly CarouselPage[] = CAROUSEL_PAGES;
 
@@ -177,7 +177,7 @@ function moreNumberViews(numbers: WallNumber[]): FrameNumber[] {
 function noteViews(state: DeviceState): FrameNote[] {
   return state.wall.notes
     .map(({ line, full }) => ({ line: cleanText(line), full: cleanText(full) }))
-    .filter((note) => note.line !== "");
+    .filter((note) => /[\p{L}\p{N}]/u.test(note.line));
 }
 
 export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameModel {
