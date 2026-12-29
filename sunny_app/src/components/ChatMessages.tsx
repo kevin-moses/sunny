@@ -1,10 +1,10 @@
 import { StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
 
-import { colors } from '../theme/colors';
+import { colors, withAlpha } from '../theme/colors';
 import { useTheme } from '../theme/ThemeProvider';
 import { type } from '../theme/typography';
 
-const USER_BUBBLE_TINT = '1F';
+const USER_BUBBLE_TINT = 0.25;
 
 interface MessageProps {
   text: string;
@@ -28,7 +28,7 @@ export function UserBubble({ text, textStyle, inset = 16, speaker = null }: User
       <View
         style={[
           styles.bubble,
-          { borderRadius: cornerRadius, backgroundColor: `${accentColor}${USER_BUBBLE_TINT}` },
+          { borderRadius: cornerRadius, backgroundColor: withAlpha(accentColor, USER_BUBBLE_TINT) },
         ]}
       >
         <Text style={[styles.text, { fontSize: bodyFontSize }, textStyle]}>{text}</Text>

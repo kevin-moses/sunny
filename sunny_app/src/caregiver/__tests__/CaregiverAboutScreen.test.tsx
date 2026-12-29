@@ -23,14 +23,7 @@ jest.mock('react-native-safe-area-context', () => ({
 
 jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 
-jest.mock('../../theme/ThemeProvider', () => ({
-  useTheme: () => ({
-    accentColor: '#FA8539',
-    cornerRadius: 12,
-    buttonFontSize: 20,
-    bodyFontSize: 17,
-  }),
-}));
+jest.mock('../../theme/ThemeProvider');
 
 const mockQuery = useQueryWithStatus as unknown as jest.Mock<(ref: unknown) => unknown>;
 const mockCall = callMutation as unknown as jest.Mock<(...a: unknown[]) => Promise<unknown>>;

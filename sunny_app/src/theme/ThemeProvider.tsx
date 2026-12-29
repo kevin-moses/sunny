@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { PALETTE } from './colors';
+import { ACCENT_TEXT_ON_LIGHT, PALETTE, type PaletteEntry } from './colors';
 
 const STORAGE_KEY = 'sunny.theme';
 
@@ -18,14 +18,14 @@ export const BUTTON_FONT_RANGE: readonly [number, number] = [15, 28];
 export const CORNER_RADIUS_RANGE: readonly [number, number] = [4, 32];
 
 interface ThemeSettings {
-  accentColorIndex: number;
+  accentColorName: PaletteEntry['name'];
   bodyFontSize: number;
   buttonFontSize: number;
   cornerRadius: number;
 }
 
 const DEFAULTS: ThemeSettings = {
-  accentColorIndex: 0,
+  accentColorName: PALETTE[0].name,
   bodyFontSize: 17,
   buttonFontSize: 19,
   cornerRadius: 12,
@@ -33,8 +33,8 @@ const DEFAULTS: ThemeSettings = {
 
 interface Theme extends ThemeSettings {
   accentColor: string;
-  accentColorName: string;
-  setAccentColorIndex: (index: number) => void;
+  accentTextColor: string;
+  setAccentColorName: (name: PaletteEntry['name']) => void;
   setBodyFontSize: (size: number) => void;
   setButtonFontSize: (size: number) => void;
   setCornerRadius: (radius: number) => void;
@@ -48,13 +48,14 @@ function clamp(value: unknown, range: readonly [number, number], fallback: numbe
   return Math.min(range[1], Math.max(range[0], Math.round(value)));
 }
 
+function paletteEntry(name: unknown): PaletteEntry {
+  return PALETTE.find((entry) => entry.name === name) ?? PALETTE[0];
+}
+
 function sanitizeSettings(raw: unknown): ThemeSettings {
   const source = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
-  const index = source.accentColorIndex;
-  const validIndex =
-    typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < PALETTE.length;
   return {
-    accentColorIndex: validIndex ? index : DEFAULTS.accentColorIndex,
+    accentColorName: paletteEntry(source.accentColorName).name,
     bodyFontSize: clamp(source.bodyFontSize, BODY_FONT_RANGE, DEFAULTS.bodyFontSize),
     buttonFontSize: clamp(source.buttonFontSize, BUTTON_FONT_RANGE, DEFAULTS.buttonFontSize),
     cornerRadius: clamp(source.cornerRadius, CORNER_RADIUS_RANGE, DEFAULTS.cornerRadius),
@@ -93,9 +94,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       commit(sanitizeSettings({ ...settings, ...patch }));
     return {
       ...settings,
-      accentColor: PALETTE[settings.accentColorIndex].color,
-      accentColorName: PALETTE[settings.accentColorIndex].name,
-      setAccentColorIndex: (index) => update({ accentColorIndex: index }),
+      accentColor: paletteEntry(settings.accentColorName).color,
+      accentTextColor: ACCENT_TEXT_ON_LIGHT,
+      setAccentColorName: (name) => update({ accentColorName: name }),
       setBodyFontSize: (size) => update({ bodyFontSize: size }),
       setButtonFontSize: (size) => update({ buttonFontSize: size }),
       setCornerRadius: (radius) => update({ cornerRadius: radius }),
@@ -104,6 +105,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [settings, commit]);
 
   return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;
+}
+
+export function AccentScope({ color, children }: { color: string; children: ReactNode }) {
+  const theme = useTheme();
+  const scoped = useMemo<Theme>(() => ({ ...theme, accentColor: color }), [theme, color]);
+  return <ThemeContext.Provider value={scoped}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme(): Theme {

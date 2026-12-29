@@ -11,7 +11,7 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#FAE6CC"
+      "backgroundColor": "#FFF9E6"
     },
     "ios": {
       "bundleIdentifier": "com.kmsunny.sunny",

@@ -16,15 +16,15 @@ interface ControlButtonProps {
   disabled?: boolean;
   toggled?: boolean;
   serious?: boolean;
-  accentColor: string;
   children?: ReactElement;
 }
 
 function ControlButton(props: ControlButtonProps): ReactElement {
-  const { label, symbol, onPress, disabled, toggled, serious, accentColor, children } = props;
+  const { label, symbol, onPress, disabled, toggled, serious, children } = props;
+  const { accentColor } = useTheme();
   const foreground = serious ? colors.seriousForeground : colors.text;
   const background = serious ? colors.seriousBackground : toggled ? accentColor : colors.card;
-  const border = serious ? colors.seriousSeparator : colors.separator;
+  const border = serious ? colors.seriousSeparator : toggled ? colors.text : colors.separator;
   return (
     <Pressable
       onPress={onPress}
@@ -51,7 +51,6 @@ function ControlButton(props: ControlButtonProps): ReactElement {
 
 export function ControlBar(props: { isText: boolean; onToggleMode: () => void }): ReactElement {
   const { isText, onToggleMode } = props;
-  const { accentColor } = useTheme();
   const { isMicrophoneEnabled, toggleMicrophone, agentJoined, localAudioTrack } = useConversation();
   const { disconnect } = useVoice();
 
@@ -63,7 +62,6 @@ export function ControlBar(props: { isText: boolean; onToggleMode: () => void })
         onPress={() => {
           void toggleMicrophone();
         }}
-        accentColor={accentColor}
       >
         <BarVisualizer
           trackRef={localAudioTrack}
@@ -78,7 +76,6 @@ export function ControlBar(props: { isText: boolean; onToggleMode: () => void })
         onPress={onToggleMode}
         disabled={!agentJoined}
         toggled={isText}
-        accentColor={accentColor}
       />
       <ControlButton
         label="End conversation"
@@ -87,7 +84,6 @@ export function ControlBar(props: { isText: boolean; onToggleMode: () => void })
           void disconnect();
         }}
         serious
-        accentColor={accentColor}
       />
     </View>
   );

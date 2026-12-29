@@ -16,7 +16,7 @@ enum Palette {
     static let paper = Color(hex: 0xF7F4EC)
     static let ink = Color(hex: 0x121212)
     static let restingPanel = Color(hex: 0xD9D5CB)
-    static let nowYellow = Color(hex: 0xFABF39)
+    static let nowYellow = Color(hex: 0xFFC300)
 }
 
 enum Face: String {

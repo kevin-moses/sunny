@@ -2,7 +2,9 @@ import { useState, type ReactElement } from 'react';
 import { Keyboard, KeyboardAvoidingView, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { paper } from '../phone/theme';
 import { BACKGROUND } from '../theme/colors';
+import { AccentScope } from '../theme/ThemeProvider';
 import { useKeyboardVisible } from '../theme/useKeyboardVisible';
 import { AgentListeningHint } from './AgentListeningHint';
 import { AgentVisualizer } from './AgentVisualizer';
@@ -21,38 +23,40 @@ export function ConversationScreen(): ReactElement {
   const isText = interactionMode === 'text';
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.screen, { paddingTop: insets.top }]}
-      behavior="padding"
-      accessibilityViewIsModal
-    >
-      {isText ? (
-        <Pressable style={styles.textArea} onPress={Keyboard.dismiss} accessible={false}>
-          <View style={styles.compactAgent}>
-            <AgentVisualizer />
-          </View>
-          <TranscriptList />
-        </Pressable>
-      ) : (
-        <View style={styles.voiceArea}>
-          <AgentVisualizer />
-          {messages.length === 0 ? (
-            <View style={styles.hint}>
-              <AgentListeningHint />
+    <AccentScope color={paper.talk}>
+      <KeyboardAvoidingView
+        style={[styles.screen, { paddingTop: insets.top }]}
+        behavior="padding"
+        accessibilityViewIsModal
+      >
+        {isText ? (
+          <Pressable style={styles.textArea} onPress={Keyboard.dismiss} accessible={false}>
+            <View style={styles.compactAgent}>
+              <AgentVisualizer />
             </View>
-          ) : null}
-        </View>
-      )}
-      {isText ? <ChatInput /> : null}
-      {keyboardVisible ? null : (
-        <View style={[styles.controls, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-          <ControlBar
-            isText={isText}
-            onToggleMode={() => setInteractionMode(isText ? 'voice' : 'text')}
-          />
-        </View>
-      )}
-    </KeyboardAvoidingView>
+            <TranscriptList />
+          </Pressable>
+        ) : (
+          <View style={styles.voiceArea}>
+            <AgentVisualizer />
+            {messages.length === 0 ? (
+              <View style={styles.hint}>
+                <AgentListeningHint />
+              </View>
+            ) : null}
+          </View>
+        )}
+        {isText ? <ChatInput /> : null}
+        {keyboardVisible ? null : (
+          <View style={[styles.controls, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <ControlBar
+              isText={isText}
+              onToggleMode={() => setInteractionMode(isText ? 'voice' : 'text')}
+            />
+          </View>
+        )}
+      </KeyboardAvoidingView>
+    </AccentScope>
   );
 }
 

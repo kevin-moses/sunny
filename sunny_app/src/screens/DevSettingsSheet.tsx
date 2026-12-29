@@ -6,7 +6,7 @@ import { unpair } from '../backend/pairing';
 import { useLatest } from '../display/timers';
 import { TUNING_KEYS, TUNING_SPECS, formatTuning } from '../display/tuning';
 import { useTuningControls } from '../display/TuningProvider';
-import { colors, PALETTE, ROUNDED_FONT } from '../theme/colors';
+import { colors, PALETTE, ROUNDED_FONT, withAlpha } from '../theme/colors';
 import {
   BODY_FONT_RANGE,
   BUTTON_FONT_RANGE,
@@ -138,15 +138,15 @@ export function DevSettingsSheet({ display, onClose }: { display: boolean; onClo
       <ScrollView contentContainerStyle={styles.content}>
         {display && <DisplayTuningSection />}
         <Section title="Accent Color">
-          {PALETTE.map((entry, index) => {
-            const selected = theme.accentColorIndex === index;
+          {PALETTE.map((entry) => {
+            const selected = theme.accentColorName === entry.name;
             return (
               <Pressable
                 key={entry.name}
                 accessibilityRole="button"
                 accessibilityLabel={`${entry.name}${selected ? ', selected' : ''}`}
                 accessibilityState={{ selected }}
-                onPress={() => theme.setAccentColorIndex(index)}
+                onPress={() => theme.setAccentColorName(entry.name)}
                 style={styles.row}
               >
                 <View style={[styles.swatch, { backgroundColor: entry.color }]} />
@@ -203,9 +203,9 @@ export function DevSettingsSheet({ display, onClose }: { display: boolean; onClo
                 styles.shape,
                 {
                   borderRadius: theme.cornerRadius,
-                  borderColor: theme.accentColor,
+                  borderColor: theme.accentTextColor,
                   borderWidth: 1.5,
-                  backgroundColor: `${theme.accentColor}26`,
+                  backgroundColor: withAlpha(theme.accentColor, 0.15),
                 },
               ]}
             />

@@ -2,7 +2,7 @@ import { SymbolView } from 'expo-symbols';
 import { useEffect } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors } from '../theme/colors';
+import { colors, withAlpha } from '../theme/colors';
 import { useTheme } from '../theme/ThemeProvider';
 import { type } from '../theme/typography';
 import {
@@ -25,7 +25,7 @@ const HIT_SIZE = 44;
 
 const BUTTON_SIZE = 32;
 
-const BUTTON_TINT = '33';
+const BUTTON_TINT = 0.2;
 
 interface WordingCardProps {
   wording: TaskWording;
@@ -35,7 +35,7 @@ interface WordingCardProps {
 }
 
 export function WordingCard({ wording, playing, failed, onToggle }: WordingCardProps) {
-  const { accentColor } = useTheme();
+  const { accentColor, accentTextColor } = useTheme();
   const others = otherTimesCaption(wording);
   const label = failed ? `${wordingSpeech(wording)} ${PLAY_FAILED_TEXT}` : wordingSpeech(wording);
 
@@ -75,7 +75,15 @@ export function WordingCard({ wording, playing, failed, onToggle }: WordingCardP
             onPress={onToggle}
             style={styles.hit}
           >
-            <View style={[styles.button, { backgroundColor: `${accentColor}${BUTTON_TINT}` }]}>
+            <View
+              style={[
+                styles.button,
+                {
+                  backgroundColor: withAlpha(accentColor, BUTTON_TINT),
+                  borderColor: accentTextColor,
+                },
+              ]}
+            >
               <SymbolView
                 name={playing ? 'stop.fill' : 'play.fill'}
                 size={14}
@@ -114,6 +122,7 @@ const styles = StyleSheet.create({
     width: BUTTON_SIZE,
     height: BUTTON_SIZE,
     borderRadius: BUTTON_SIZE / 2,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
