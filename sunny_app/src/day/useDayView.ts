@@ -10,7 +10,7 @@ import { api, type HouseholdId } from '../backend/convexApi';
 import { buildAgenda } from './format';
 import type { AgendaItem, DayViewData } from './types';
 
-const MS_PER_MINUTE = 60_000;
+export const MS_PER_MINUTE = 60_000;
 
 export interface DayViewState {
   day: DayViewData | null;
@@ -25,7 +25,7 @@ export function isOfflineFrom(connection: ConnectionLike): boolean {
   return connection.hasEverConnected && !connection.isWebSocketConnected;
 }
 
-function useMinute(): number {
+export function useMinute(): number {
   const [minute, setMinute] = useState(() => Math.floor(Date.now() / MS_PER_MINUTE));
 
   useEffect(() => {

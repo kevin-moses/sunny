@@ -49,6 +49,7 @@ export interface EntryGroup {
 export type FieldTarget =
   | { kind: 'entryName'; id: ProfileEntryId; current: string }
   | { kind: 'entryDetails'; id: ProfileEntryId; current: string | null }
+  | { kind: 'entryPhone'; id: ProfileEntryId; current: string | null }
   | { kind: 'topic'; id: TopicId; current: string }
   | { kind: 'guidance'; id: TopicId; current: string }
   | { kind: 'fact'; id: FactId; current: string };
@@ -82,12 +83,17 @@ export function rowKey(row: RowRef): string {
 }
 
 function fieldRow(target: FieldTarget): RowRef {
-  if (target.kind === 'entryName' || target.kind === 'entryDetails') {
-    return { kind: 'entry', id: target.id };
+  switch (target.kind) {
+    case 'entryName':
+    case 'entryDetails':
+    case 'entryPhone':
+      return { kind: 'entry', id: target.id };
+    case 'topic':
+    case 'guidance':
+      return { kind: 'topic', id: target.id };
+    case 'fact':
+      return { kind: 'fact', id: target.id };
   }
-  if (target.kind === 'topic' || target.kind === 'guidance')
-    return { kind: 'topic', id: target.id };
-  return { kind: 'fact', id: target.id };
 }
 
 export function fieldRowKey(target: FieldTarget): string {
@@ -98,7 +104,8 @@ export function draftToSave(draft: string, target: FieldTarget): DraftDecision {
   const text = draft.trim();
   if (text === (target.current ?? '').trim()) return { save: false };
   if (text !== '') return { save: true, value: text };
-  return target.kind === 'entryDetails' ? { save: true, value: null } : { save: false };
+  const clearable = target.kind === 'entryDetails' || target.kind === 'entryPhone';
+  return clearable ? { save: true, value: null } : { save: false };
 }
 
 export function shortDate(localDate: string): string {
@@ -128,8 +135,17 @@ export function messageMeta(message: FamilyMessage): string {
   return `${message.mine ? 'You' : message.senderName}, ${when}${seen}`;
 }
 
+const NOT_ADDED: Record<'entry' | 'display' | 'topic', (name: string) => string> = {
+  entry: (name) =>
+    `Not saved: ${name} is already listed with other details. Tap them in the list above to change them.`,
+  display: (name) =>
+    `Not saved: ${name} is already under People and places. Change it there, then tap Show on display.`,
+  topic: (name) =>
+    `Not saved: "${name}" already has guidance. Tap it in the list above to change it.`,
+};
+
 export function addOutcome(
-  kind: 'entry' | 'topic' | 'fact',
+  kind: 'entry' | 'display' | 'topic' | 'fact',
   result: AddResult,
   name: string,
 ): AddOutcome {
@@ -138,9 +154,5 @@ export function addOutcome(
   if (result.same || kind === 'fact') {
     return { clear: true, message: { status: 'notice', text: 'Already saved.' } };
   }
-  const text =
-    kind === 'entry'
-      ? `Not saved: ${name} is already listed with other details. Tap them in the list above to change them.`
-      : `Not saved: "${name}" already has guidance. Tap it in the list above to change it.`;
-  return { clear: false, message: { status: 'error', text } };
+  return { clear: false, message: { status: 'error', text: NOT_ADDED[kind](name) } };
 }

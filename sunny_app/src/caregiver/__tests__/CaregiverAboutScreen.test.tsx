@@ -4,8 +4,9 @@ import React from 'react';
 import { Alert, Text, TextInput } from 'react-native';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 
-import { callMutation } from '../../backend/api';
+import { callAction, callMutation } from '../../backend/api';
 import { useQueryWithStatus } from '../../backend/convex';
+import { makeDay } from '../../testing/dayFixtures';
 import { AboutInput } from '../AboutComponents';
 import { CaregiverAboutScreen } from '../CaregiverAboutScreen';
 import { NoteFocusContext } from '../tabBarInset';
@@ -14,6 +15,7 @@ jest.mock('../../backend/convex', () => ({ convex: {}, useQueryWithStatus: jest.
 
 jest.mock('../../backend/api', () => ({
   ...jest.requireActual<typeof import('../../backend/api')>('../../backend/api'),
+  callAction: jest.fn(() => new Promise(() => undefined)),
   callMutation: jest.fn(),
 }));
 
@@ -25,15 +27,34 @@ jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 
 jest.mock('../../theme/ThemeProvider');
 
+jest.mock('../../theme/useReduceMotion', () => ({ useReduceMotion: () => true }));
+
 const mockQuery = useQueryWithStatus as unknown as jest.Mock<(ref: unknown) => unknown>;
 const mockCall = callMutation as unknown as jest.Mock<(...a: unknown[]) => Promise<unknown>>;
 
 const CREATED = { id: 'x', created: true, same: true, confirmed: false };
 
 const DATA: Record<string, unknown> = {
+  'wall:view': { display: null, notes: [], numbers: [], moreNumbers: [] },
   'profile:listEntries': [
-    { id: 'e1', category: 'person', name: 'Sarah', details: 'Daughter' },
-    { id: 'e2', category: 'place', name: 'Library', details: null },
+    {
+      id: 'e1',
+      category: 'person',
+      name: 'Sarah',
+      details: 'Daughter',
+      phone: null,
+      wall: null,
+      nowPin: null,
+    },
+    {
+      id: 'e2',
+      category: 'place',
+      name: 'Library',
+      details: null,
+      phone: null,
+      wall: null,
+      nowPin: null,
+    },
   ],
   'profile:listTopics': [{ id: 't1', topic: 'her husband', guidance: 'Be gentle.' }],
   'profile:listMemory': {
@@ -89,13 +110,25 @@ const DATA: Record<string, unknown> = {
   ],
 };
 
+const DAY_VIEW = {
+  day: makeDay({ seniorPreferredName: 'Mom' }),
+  agenda: [],
+  errorMessage: null,
+  isOffline: false,
+};
+
 const mounted: ReactTestRenderer[] = [];
 
 function renderScreen(canEdit: boolean): ReactTestRenderer {
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(
-      <CaregiverAboutScreen householdId={'h1' as never} seniorName="Mom" canEdit={canEdit} />,
+      <CaregiverAboutScreen
+        householdId={'h1' as never}
+        dayView={DAY_VIEW}
+        canEdit={canEdit}
+        active
+      />,
     );
   });
   mounted.push(renderer);
@@ -168,6 +201,11 @@ describe('CaregiverAboutScreen', () => {
     ]) {
       expect(shown).toContain(text);
     }
+  });
+
+  it('asks for no picture while no display is paired', () => {
+    renderScreen(true);
+    expect(callAction).not.toHaveBeenCalled();
   });
 
   it('confirms an unconfirmed fact with one tap', async () => {

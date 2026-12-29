@@ -7,6 +7,7 @@ import {
   Text,
   TextInput,
   View,
+  type KeyboardTypeOptions,
   type StyleProp,
   type TextInputProps,
   type TextStyle,
@@ -40,8 +41,9 @@ import type {
   MAX_TOPIC,
 } from '../../../sunny_backend/convex/profile';
 import { useReportNoteFocus } from './tabBarInset';
-import type { InlineEditor } from './useInlineEditor';
+import type { EditorPlace, InlineEditor } from './useInlineEditor';
 import type { ProfileActionState } from './useProfileActions';
+import { PHONE_CATEGORIES } from './wallFormat';
 
 export const FIELD_MAX: {
   name: typeof MAX_NAME;
@@ -50,6 +52,7 @@ export const FIELD_MAX: {
   guidance: typeof MAX_GUIDANCE;
   fact: typeof MAX_FACT;
   message: typeof MAX_MESSAGE;
+  phone: number;
 } = {
   name: 120,
   details: 600,
@@ -57,7 +60,10 @@ export const FIELD_MAX: {
   guidance: 1500,
   fact: 300,
   message: 1000,
+  phone: 32,
 };
+
+export const PHONE_KEYBOARD: KeyboardTypeOptions = 'numbers-and-punctuation';
 
 const moderate = statusTones.moderate;
 const red = statusTones.serious;
@@ -106,36 +112,41 @@ interface RowProps {
   divided: boolean;
 }
 
-function EditableText({
+export function EditableText({
   row,
+  place = 'profile',
   target,
   text,
   placeholder,
   textStyle,
   multiline = false,
+  keyboardType,
   maxLength,
   label,
 }: {
   row: Pick<RowProps, 'canEdit' | 'editor'>;
+  place?: EditorPlace;
   target: FieldTarget;
   text: string | null;
   placeholder: string;
   textStyle: StyleProp<TextStyle>;
   multiline?: boolean;
+  keyboardType?: KeyboardTypeOptions;
   maxLength: number;
   label: string;
 }) {
   const { canEdit, editor } = row;
   const key = fieldKey(target);
-  if (canEdit && editor.open?.key === key) {
+  if (canEdit && editor.open?.key === key && editor.open.place === place) {
     return (
       <AboutInput
         autoFocus
         multiline={multiline}
+        keyboardType={keyboardType}
         defaultValue={editor.open.initialDraft}
         onChangeText={editor.setDraft}
         onBlur={() => {
-          editor.close(key);
+          editor.close(key, place);
         }}
         placeholder={placeholder}
         accessibilityLabel={label}
@@ -152,13 +163,80 @@ function EditableText({
       accessibilityRole="button"
       accessibilityLabel={text === null ? placeholder : `${label}: ${text}`}
       accessibilityHint="Edits this; it saves when you are done"
-      onPress={() => editor.toggle(target)}
+      onPress={() => editor.toggle(target, place)}
       style={({ pressed }) => [styles.editable, pressed && styles.pressed]}
     >
       <Text style={text === null ? [type.callout, styles.prompt] : textStyle}>
         {text ?? placeholder}
       </Text>
     </Pressable>
+  );
+}
+
+export function PhoneText({
+  row,
+  place,
+  entry,
+}: {
+  row: Pick<RowProps, 'canEdit' | 'editor'>;
+  place?: EditorPlace;
+  entry: ProfileEntry;
+}) {
+  return (
+    <EditableText
+      row={row}
+      place={place}
+      target={{ kind: 'entryPhone', id: entry.id, current: entry.phone }}
+      text={entry.phone}
+      placeholder="Add phone number"
+      textStyle={type.callout}
+      keyboardType={PHONE_KEYBOARD}
+      maxLength={FIELD_MAX.phone}
+      label={`Phone number for ${entry.name}`}
+    />
+  );
+}
+
+export function DetailsText({
+  row,
+  place,
+  entry,
+}: {
+  row: Pick<RowProps, 'canEdit' | 'editor'>;
+  place?: EditorPlace;
+  entry: ProfileEntry;
+}) {
+  return (
+    <EditableText
+      row={row}
+      place={place}
+      target={{ kind: 'entryDetails', id: entry.id, current: entry.details }}
+      text={entry.details}
+      placeholder="Add details"
+      textStyle={[type.callout, styles.secondary]}
+      multiline
+      maxLength={FIELD_MAX.details}
+      label={`Details about ${entry.name}`}
+    />
+  );
+}
+
+export function RowStatus({
+  unsaved,
+  state,
+}: {
+  unsaved: boolean;
+  state: ProfileActionState | undefined;
+}) {
+  return (
+    <>
+      {unsaved && (
+        <Text style={[type.caption, styles.moderateText]}>
+          Unsaved edit. Tap the text to see it.
+        </Text>
+      )}
+      <SlotStatus state={state} />
+    </>
   );
 }
 
@@ -244,12 +322,7 @@ function RowFrame({
     <View style={[styles.row, row.divided && styles.divider, style]}>
       <View style={styles.rowText}>
         {children}
-        {unsaved && (
-          <Text style={[type.caption, styles.moderateText]}>
-            Unsaved edit. Tap the text to see it.
-          </Text>
-        )}
-        <SlotStatus state={row.state} />
+        <RowStatus unsaved={unsaved} state={row.state} />
       </View>
       {row.canEdit && (
         <RemoveButton
@@ -264,7 +337,18 @@ function RowFrame({
   );
 }
 
-export function EntryRow({ entry, ...row }: RowProps & { entry: ProfileEntry }) {
+export interface EntryDisplay {
+  caption: string | null;
+  onShow: (entry: ProfileEntry) => void;
+}
+
+export function EntryRow({
+  entry,
+  display,
+  ...row
+}: RowProps & { entry: ProfileEntry; display: EntryDisplay }) {
+  const takesPhone = entry.phone !== null || PHONE_CATEGORIES.includes(entry.category);
+  const busy = row.state?.status === 'working';
   return (
     <RowFrame row={row} removeTarget={{ kind: 'entry', id: entry.id }} what={entry.name}>
       <EditableText
@@ -276,16 +360,19 @@ export function EntryRow({ entry, ...row }: RowProps & { entry: ProfileEntry }) 
         maxLength={FIELD_MAX.name}
         label="Name"
       />
-      <EditableText
-        row={row}
-        target={{ kind: 'entryDetails', id: entry.id, current: entry.details }}
-        text={entry.details}
-        placeholder="Add details"
-        textStyle={[type.callout, styles.secondary]}
-        multiline
-        maxLength={FIELD_MAX.details}
-        label={`Details about ${entry.name}`}
-      />
+      <DetailsText row={row} entry={entry} />
+      {takesPhone && <PhoneText row={row} entry={entry} />}
+      {display.caption !== null && (
+        <Text style={[type.caption, styles.secondary]}>{display.caption}</Text>
+      )}
+      {entry.wall === null && row.canEdit && (
+        <LinkButton
+          label="Show on display"
+          accessibilityLabel={`Show ${entry.name} on the display`}
+          disabled={busy}
+          onPress={() => display.onShow(entry)}
+        />
+      )}
     </RowFrame>
   );
 }
@@ -381,38 +468,130 @@ export function MessageRow({ message, divided }: { message: FamilyMessage; divid
   );
 }
 
-export function CategoryChips({
-  value,
-  onChange,
+export function Chip({
+  label,
+  selected,
+  role = 'radio',
+  disabled = false,
+  onPress,
 }: {
-  value: LifeCategory;
-  onChange: (category: LifeCategory) => void;
+  label: string;
+  selected: boolean;
+  role?: 'radio' | 'switch';
+  disabled?: boolean;
+  onPress: () => void;
 }) {
   const { accentColor, accentTextColor } = useTheme();
   return (
-    <View accessibilityRole="radiogroup" style={styles.chips}>
-      {CATEGORIES.map(({ category, chip }) => {
-        const selected = category === value;
-        return (
-          <Pressable
-            key={category}
-            accessibilityRole="radio"
-            accessibilityState={{ selected }}
-            onPress={() => onChange(category)}
-            style={({ pressed }) => [
-              styles.chip,
-              selected && {
-                backgroundColor: withAlpha(accentColor, 0.25),
-                borderColor: accentTextColor,
-              },
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={type.button}>{chip}</Text>
-          </Pressable>
-        );
-      })}
+    <Pressable
+      accessibilityRole={role}
+      accessibilityState={
+        role === 'switch' ? { checked: selected, disabled } : { selected, disabled }
+      }
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.chip,
+        selected && {
+          backgroundColor: withAlpha(accentColor, 0.25),
+          borderColor: accentTextColor,
+        },
+        disabled && styles.disabled,
+        pressed && styles.pressed,
+      ]}
+    >
+      {role === 'switch' && selected && (
+        <SymbolView name="checkmark" size={14} weight="semibold" tintColor={colors.text} />
+      )}
+      <Text style={[type.button, styles.chipText]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export interface ChipOption<T> {
+  value: T;
+  label: string;
+}
+
+export function ChipGroup<T extends string>({
+  label,
+  options,
+  value,
+  disabled,
+  onChange,
+}: {
+  label?: string;
+  options: readonly ChipOption<T>[];
+  value: T | null;
+  disabled?: boolean;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.chips}>
+      {options.map((option) => (
+        <Chip
+          key={option.value}
+          label={option.label}
+          selected={option.value === value}
+          disabled={disabled}
+          onPress={() => onChange(option.value)}
+        />
+      ))}
     </View>
+  );
+}
+
+const CATEGORY_OPTIONS = CATEGORIES.map(({ category, chip }) => ({ value: category, label: chip }));
+
+const PHONE_CATEGORY_OPTIONS = CATEGORY_OPTIONS.filter(({ value }) =>
+  PHONE_CATEGORIES.includes(value),
+);
+
+export function CategoryChips({
+  value,
+  withPhoneOnly = false,
+  onChange,
+}: {
+  value: LifeCategory;
+  withPhoneOnly?: boolean;
+  onChange: (category: LifeCategory) => void;
+}) {
+  return (
+    <ChipGroup
+      options={withPhoneOnly ? PHONE_CATEGORY_OPTIONS : CATEGORY_OPTIONS}
+      value={value}
+      onChange={onChange}
+    />
+  );
+}
+
+export function LinkButton({
+  label,
+  accessibilityLabel,
+  disabled = false,
+  onPress,
+}: {
+  label: string;
+  accessibilityLabel?: string;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  const { accentTextColor } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.linkButton,
+        disabled && styles.disabled,
+        pressed && styles.pressed,
+      ]}
+    >
+      <Text style={[type.button, { color: accentTextColor }]}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -422,6 +601,7 @@ export interface AddField {
   maxLength: number;
   multiline?: boolean;
   returnAddsLine?: boolean;
+  keyboardType?: KeyboardTypeOptions;
   required: boolean;
 }
 
@@ -467,6 +647,7 @@ export function AddForm({
           editable={!working}
           multiline={field.multiline}
           returnAddsLine={field.returnAddsLine}
+          keyboardType={field.keyboardType}
           maxLength={field.maxLength}
           style={field.multiline && styles.multiline}
         />
@@ -519,11 +700,17 @@ const styles = StyleSheet.create({
   },
   multiline: { minHeight: 72, textAlignVertical: 'top' },
   form: { gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 },
+  chipText: { flexShrink: 1 },
+  linkButton: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '100%',
     minHeight: 44,
     paddingHorizontal: 14,
-    justifyContent: 'center',
+    paddingVertical: 8,
     borderRadius: 22,
     borderWidth: 1,
     borderColor: colors.separator,

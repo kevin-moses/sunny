@@ -223,7 +223,12 @@ export function CaregiverHomeScreen({
         )}
       </ScrollView>
       {toastId !== null && (
-        <UndoToast bottom={tabBarInset} reduceMotion={reduceMotion} onUndo={undo} />
+        <UndoToast
+          message="Task completed"
+          bottom={tabBarInset}
+          reduceMotion={reduceMotion}
+          onUndo={undo}
+        />
       )}
     </View>
   );

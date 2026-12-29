@@ -64,6 +64,20 @@ describe('useProfileActions', () => {
       { householdId: 'h1', entryId: 'e1', details: null },
     ],
     [
+      'a phone number',
+      { kind: 'entryPhone', id: 'e1' as never, current: null },
+      '718-555-0142',
+      'profile:updateEntry',
+      { householdId: 'h1', entryId: 'e1', phone: '718-555-0142' },
+    ],
+    [
+      'a cleared phone number, which also comes off the display',
+      { kind: 'entryPhone', id: 'e1' as never, current: '718-555-0142' },
+      null,
+      'profile:updateEntry',
+      { householdId: 'h1', entryId: 'e1', phone: null, wall: null },
+    ],
+    [
       'a topic',
       { kind: 'topic', id: 't1' as never, current: 'T' },
       'money',
