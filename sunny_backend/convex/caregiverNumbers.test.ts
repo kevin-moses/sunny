@@ -267,6 +267,76 @@ describe("a phone number inside other text from the chat agent", () => {
   });
 });
 
+describe("a number that an event, a task or a topic has already stored", () => {
+  async function linkedVisit(h: Home, fields: object) {
+    return await insertEvent(h.t, h.householdId, {
+      title: "Bank",
+      startsOn: "2026-11-13",
+      startTime: "14:00",
+      ...fields,
+    });
+  }
+
+  test("may not be copied from an event's place into another field", async () => {
+    const h = await familyHome();
+    const event_id = await linkedVisit(h, { place: `1 Main Street, ${PHONE}` });
+    const update = (changes: object) => ["update_event", { event_id, changes }] as const;
+    await expectRefused(h, ...update({ label: `Bank ${PHONE}` }));
+    await expectRefused(h, ...update({ directions: ["Go in.", `Call ${PHONE}`] }));
+    await expectRefused(h, ...update({ place: "1 Main Street", notes: PHONE }));
+    await expectStored(h, ...update({ start_time: "15:00" }));
+    await expectStored(h, ...update({ directions: ["Go in."] }));
+    await expectStored(h, ...update({ place: `2 Main Street, ${PHONE}` }));
+  });
+
+  test("may stay in directions while another direction changes", async () => {
+    const h = await familyHome();
+    const directions = ["Take the bus.", "Call 212-555", "then 0188"];
+    const event_id = await linkedVisit(h, { directions });
+    const update = (changes: object) => ["update_event", { event_id, changes }] as const;
+    await expectStored(h, ...update({ directions: ["Walk.", ...directions.slice(1)] }));
+    await expectStored(h, ...update({ notes: "Bring the card" }));
+  });
+
+  test("is refused when a change completes a number that a stored field starts", async () => {
+    const h = await familyHome();
+    const event_id = await linkedVisit(h, { place: "Bank 212-555" });
+    await expectRefused(h, "update_event", { event_id, changes: { driver: "0188 Sarah" } });
+    await expectStored(h, "update_event", { event_id, changes: { driver: "Sarah" } });
+  });
+
+  test("does not make a foreign number refused because digits follow in the next field", async () => {
+    const h = await familyHome();
+    const event_id = await linkedVisit(h, { place: "Call +44 20 7946 0958" });
+    await expectStored(h, "update_event", { event_id, changes: { driver: "10 Main Cars" } });
+  });
+
+  test("may not be copied between the fields of the senior's reminder", async () => {
+    const h = await familyHome();
+    const task_id = await addReminder(h, "Call the bank");
+    await h.t.run(async (ctx) => {
+      await ctx.db.patch(task_id, { createdByKind: "senior", title: `Call ${PHONE}` });
+    });
+    const update = (changes: object) => ["update_task", { task_id, changes }] as const;
+    await expectRefused(h, ...update({ display_label: `Call ${PHONE}` }));
+    await expectStored(h, ...update({ display_label: "Ask the bank" }));
+    await expectStored(h, ...update({ title: `Please call ${PHONE}` }));
+  });
+
+  test("may not be copied from a topic's name into its guidance", async () => {
+    const h = await familyHome();
+    const { id: knowledge_id } = await h.pat.mutation(api.profile.addTopic, {
+      householdId: h.householdId,
+      topic: `Bank ${PHONE}`,
+      guidance: "Say it is safe",
+    });
+    const update = (changes: object) =>
+      ["update_knowledge", { kind: "topic", knowledge_id, changes }] as const;
+    await expectRefused(h, ...update({ guidance: `Say to call ${PHONE}` }));
+    await expectStored(h, ...update({ guidance: "Say it is safe there" }));
+  });
+});
+
 test("the prompt names the two places a phone number may come from", () => {
   expect(AGENT_SYSTEM_PROMPT).toContain(
     "a caregiver typed it in this chat, or a profile item or a task already has it. Never take one from a remembered fact, the calendar, an email",

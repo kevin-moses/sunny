@@ -7,14 +7,19 @@ const ALONE = String.raw`(?<![\p{N}$\u20ac\u00a3])`;
 const MONTH = String.raw`(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*`;
 const PLACE = String.raw`(?:room|rm|apt|apartment|suite|ste|unit|floor|bus|route|exit|gate|train|track|channel)`;
 const RECORD = String.raw`(?:rx|prescription|order|confirmation|reference|mrn|account|invoice|tracking|policy|claim|case|member|serial|ticket|flight)`;
+const SHORT_DATE = String.raw`(?<![\p{N}/.-])\d{1,2}/\d{1,2}(?![/.-]?\p{N})`;
+const TIME = String.raw`(?<!\p{N})\d{1,2}(?::\d{2}(?!\p{N})(?: ?[ap]\.?m(?!\p{L}))?| ?[ap]\.?m(?!\p{L}))`;
+const ZIP_AFTER_STATE = String.raw`(?<=(?<!\p{L})[A-Z]{2} )\d{5}(?: ?- ?\d{4})?(?![-.]?\p{N})`;
+const MONTH_DAY = String.raw`(?<!\p{L})${MONTH}\.? \d{1,2}(?!-?\p{N})`;
+const PLACE_NUMBER = String.raw`(?<!\p{L})${PLACE}\.? ?#? ?\d{1,4}(?!-?\p{N})`;
 const NOT_A_PHONE = new RegExp(
   [
     String.raw`(?<![\p{N}/.-])(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}([/.-])\d{1,2}\1(?:\d{4}|\d{2}))(?![/.-]?\p{N})`,
-    String.raw`(?<![\p{N}/.-])\d{1,2}/\d{1,2}(?![/.-]?\p{N})`,
-    String.raw`(?<!\p{N})\d{1,2}(?::\d{2}(?!\p{N})(?: ?[ap]\.?m(?!\p{L}))?| ?[ap]\.?m(?!\p{L}))`,
-    String.raw`(?<=(?<!\p{L})[A-Z]{2} )\d{5}(?: ?- ?\d{4})?(?![-.]?\p{N})`,
-    String.raw`(?<!\p{L})${MONTH}\.? \d{1,2}(?!-?\p{N})`,
-    String.raw`(?<!\p{L})${PLACE}\.? ?#? ?\d{1,4}(?!-?\p{N})`,
+    SHORT_DATE,
+    TIME,
+    ZIP_AFTER_STATE,
+    MONTH_DAY,
+    PLACE_NUMBER,
     String.raw`(?<!\p{L})${RECORD}(?: (?:number|no|id))?[ .:#]{0,3}(?!\d{3}\D{1,4}\d{3}\D{1,4}\d{4})\d+(?:-\d+)*`,
   ].join("|"),
   "giu",
@@ -33,6 +38,38 @@ const SPELLED = String.raw`\d(?:${MARK}{1,2}\d){9,10}(?!\p{N})`;
 const AMOUNT_AFTER = String.raw`(?! ?(?:mg|mcg|ml|iu|units?|steps|tablets?|calories)(?!\p{L}))`;
 const PHONE = new RegExp(
   `${ALONE}(?:${NATIONAL}|${LOCAL}|${FOREIGN}|${SPELLED})${AMOUNT_AFTER}`,
+  "gu",
+);
+
+const YEAR = String.raw`(?:19|20)\d{2}`;
+const DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
+const YEAR_FIRST = String.raw`${YEAR}[/.-]${DAY}[/.-]${DAY}`;
+const YEAR_LAST = String.raw`${DAY}[/.-]${DAY}[/.-](?:${YEAR}|\d{2})`;
+const CALENDAR_DATE = [
+  String.raw`(?<![\p{N}/.-])(?:`,
+  String.raw`${YEAR_FIRST}(?: ?- ?(?:${YEAR_FIRST}|(?:${DAY}-)?${DAY}))?`,
+  String.raw`|${YEAR_LAST}(?: ?- ?${YEAR_LAST})?`,
+  String.raw`|${DAY}[/.-]${DAY} ?- ?${DAY}[/.-]${DAY},? ${YEAR}`,
+  String.raw`)(?![/.-]?\p{N})`,
+].join("");
+const DATES_TIMES_PLACES = new RegExp(
+  [CALENDAR_DATE, SHORT_DATE, TIME, MONTH_DAY, PLACE_NUMBER].join("|"),
+  "giu",
+);
+const ZIP_CODE = new RegExp(ZIP_AFTER_STATE, "gu");
+
+function ungroupedNational(separator: string): string {
+  const next = `${separator}{0,4}`;
+  return [
+    String.raw`(?<![$\u20ac\u00a3]|\+ ?|\p{N}${next})(?:(?:\+ ?)?1${next})?`,
+    String.raw`[2-9](?:${next}\d){2}${next}[2-9](?:${next}\d){6}(?!${next}\p{N})`,
+  ].join("");
+}
+
+const PHONE_SEPARATOR = String.raw`[ \n.()\p{Pd}\u2212]`;
+const PHONE_SEPARATOR_IN_WORD = String.raw`[.()\p{Pd}\u2212]`;
+const ANY_GROUPING = new RegExp(
+  `(?:${ungroupedNational(PHONE_SEPARATOR)}|${ungroupedNational(PHONE_SEPARATOR_IN_WORD)})${AMOUNT_AFTER}`,
   "gu",
 );
 
@@ -66,6 +103,7 @@ const TAIL_WINDOW = 80;
 
 export interface FoundPhone {
   text: string;
+  at: number;
   base: string;
   extensions: string[];
   choiceUnclear: boolean;
@@ -114,6 +152,7 @@ function found(source: string, text: string, at: number, base: string): FoundPho
   const extension = EXTENSIONS.exec(rest);
   return {
     text,
+    at,
     base,
     extensions: extension?.groups?.list?.match(/\d+/g) ?? [],
     choiceUnclear: extension === null && CHOICE_AFTER.test(rest),
@@ -122,11 +161,26 @@ function found(source: string, text: string, at: number, base: string): FoundPho
   };
 }
 
+function withPlainSpaces(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(/[^\S\n]+/g, " ");
+}
+
+function isCounting(run: string): boolean {
+  const steps = (run.match(/\d+/g) ?? []).map(Number);
+  return steps.length > 2 && steps.every((step, i) => i === 0 || step === steps[i - 1]! + 1);
+}
+
+export function phonesInAnyGrouping(text: string): FoundPhone[] {
+  const source = withPlainSpaces(text)
+    .replace(DATES_TIMES_PLACES, REMOVED)
+    .replace(ZIP_CODE, REMOVED);
+  return Array.from(source.matchAll(ANY_GROUPING))
+    .filter(([run]) => !isCounting(run))
+    .map((m) => found(source, m[0], m.index, nationalDigits(digitsOf(m[0]))));
+}
+
 export function phonesIn(text: string): FoundPhone[] {
-  const source = text
-    .replace(/\r\n?/g, "\n")
-    .replace(/[^\S\n]+/g, " ")
-    .replace(NOT_A_PHONE, REMOVED);
+  const source = withPlainSpaces(text).replace(NOT_A_PHONE, REMOVED);
   return [
     ...Array.from(source.matchAll(PHONE), (m) => found(source, m[0], m.index, baseOf(m[0]))),
     ...Array.from(source.matchAll(VANITY), (m) => found(source, m[0], m.index, vanityBase(m[0]))),

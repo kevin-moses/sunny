@@ -6,16 +6,18 @@ import type { TaskChanges } from "../tasks";
 import { EDITOR_ROLES, householdCaregivers } from "./access";
 import { appError } from "./errors";
 import { numbersSaid, phoneKeysIn, unknownNumber } from "./numbersSaid";
-import type { UnknownNumber } from "./numbersSaid";
+import type { FieldText, UnknownNumber } from "./numbersSaid";
 import { phoneKey } from "./phoneRuns";
 import { entriesInOrder } from "./profileReads";
 import { DAY_MS } from "./time";
 import type { ToolContext } from "./toolInput";
 
+type StoredText = FieldText | null | undefined;
+
 export interface NumbersToStore {
   phone?: string;
-  texts: (string | undefined)[];
-  alreadyStored?: string[];
+  texts: StoredText[];
+  alreadyStored?: StoredText[];
 }
 
 type TaskTexts = Pick<
@@ -33,26 +35,19 @@ type EventTexts = Pick<
   "title" | "label" | "visitorName" | "place" | "driver" | "directions" | "notes"
 >;
 
-function present(texts: readonly (string | null | undefined)[]): string[] {
-  return texts.filter((text) => typeof text === "string");
+function fieldTexts(texts: StoredText[]): FieldText[] {
+  return texts.map((text) => text ?? []);
 }
 
-export function taskTexts(task: TaskTexts): string[] {
+export function taskTexts(task: TaskTexts): StoredText[] {
   const { title, displayLabel, spokenPrompt, screenSentence, pillDescription, checklistItems } =
     task;
-  return present([
-    title,
-    displayLabel,
-    spokenPrompt,
-    screenSentence,
-    pillDescription,
-    ...(checklistItems ?? []),
-  ]);
+  return [title, displayLabel, spokenPrompt, screenSentence, pillDescription, checklistItems];
 }
 
-export function eventTexts(event: EventTexts): string[] {
+export function eventTexts(event: EventTexts): StoredText[] {
   const { title, label, visitorName, place, driver, directions, notes } = event;
-  return present([title, label, visitorName, place, driver, ...(directions ?? []), notes]);
+  return [title, label, visitorName, place, driver, directions, notes];
 }
 
 async function recentMessages(
@@ -84,22 +79,18 @@ async function storedNumbers(ctx: MutationCtx, householdId: Id<"households">): P
   return [
     ...entries.flatMap(({ phone }) => (phone === undefined ? [] : [phoneKey(phone)])),
     ...[
-      ...entries.map(({ name, details, phone }) => present([name, details, phone])),
+      ...entries.map(({ name, details, phone }) => [name, details, phone]),
       ...tasks.filter((task) => task.createdByKind === "caregiver").map(taskTexts),
-    ].flatMap(phoneKeysIn),
+    ].flatMap((texts) => phoneKeysIn(fieldTexts(texts))),
   ];
 }
 
-async function knownNumbers(
-  ctx: MutationCtx,
-  toolCtx: ToolContext,
-  alreadyStored: string[],
-): Promise<Set<string>> {
+async function knownNumbers(ctx: MutationCtx, toolCtx: ToolContext): Promise<Set<string>> {
   const [messages, stored] = await Promise.all([
     recentMessages(ctx, toolCtx),
     storedNumbers(ctx, toolCtx.householdId),
   ]);
-  return new Set([...messages.flatMap(numbersSaid), ...phoneKeysIn(alreadyStored), ...stored]);
+  return new Set([...messages.flatMap(numbersSaid), ...stored]);
 }
 
 function whatToType({ number, extension }: UnknownNumber): string {
@@ -120,10 +111,11 @@ export async function requireCaregiverNumbers(
   toolCtx: ToolContext,
   { phone, texts, alreadyStored }: NumbersToStore,
 ): Promise<void> {
-  const written = present(texts);
+  const written = fieldTexts(texts);
   if (phone === undefined && phoneKeysIn(written).length === 0) return;
-  const known = await knownNumbers(ctx, toolCtx, alreadyStored ?? []);
+  const known = await knownNumbers(ctx, toolCtx);
   const unknown =
-    (phone === undefined ? null : unknownPhone(phone, known)) ?? unknownNumber(written, known);
+    (phone === undefined ? null : unknownPhone(phone, known)) ??
+    unknownNumber(written, known, fieldTexts(alreadyStored ?? []));
   if (unknown !== null) throw appError("invalid", whatToType(unknown));
 }
