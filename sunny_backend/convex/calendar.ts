@@ -12,17 +12,26 @@ import { MAX_DRIVER, MAX_EVENT_MINUTES, MAX_EVENT_PLACE, MAX_EVENT_TITLE } from 
 import { alteredDetails, followPlan, removedAnything } from "./lib/leavePlan";
 import type { ChangeSource, LeavePlan } from "./lib/leavePlan";
 import { cleanDirections, requireLeaveAt } from "./lib/leaving";
+import { saidStillOn } from "./lib/offCalendar";
+import type { OffCalendar } from "./lib/offCalendar";
 import {
   WEEK_DAYS,
   assertEventNotPast,
+  datesWithoutPlan,
   eventJson,
   eventWithNext,
   householdOccurrences,
   householdWeek,
+  occurrenceDates,
   occurrenceJson,
-  upcomingNoLeaveDates,
 } from "./lib/occurrences";
-import type { EventJson, EventWithNext, OccurrenceJson } from "./lib/occurrences";
+import type {
+  DatesWithoutPlan,
+  EventJson,
+  EventSchedule,
+  EventWithNext,
+  OccurrenceJson,
+} from "./lib/occurrences";
 import {
   dateLabel,
   daysBetween,
@@ -91,6 +100,7 @@ export const eventChanges = v.object({
   directions: v.optional(v.union(v.null(), v.array(v.string()))),
   repeatDays: v.optional(v.union(v.null(), v.array(v.number()))),
   repeatUntil: v.optional(v.union(v.null(), v.string())),
+  stillOn: v.optional(v.object({ dates: v.array(v.string()), later: v.boolean() })),
 });
 
 export type EventChanges = ObjectType<typeof eventChanges.fields>;
@@ -174,7 +184,7 @@ async function auditEvent(
   actor: Actor,
   action: string,
   event: Doc<"events">,
-  detail: { removedPlan?: LeavePlan; noLeaveDates?: string[] | null } = {},
+  detail: { removedPlan?: LeavePlan; offCalendar?: OffCalendar | null } = {},
 ): Promise<void> {
   await audit(ctx, {
     householdId: event.householdId,
@@ -231,7 +241,22 @@ export async function addEventCore(
 
 interface UpdatedEvent extends EventWithNext {
   removedPlan: LeavePlan;
-  noLeaveDates: string[];
+  withoutPlan: DatesWithoutPlan;
+}
+
+function offCalendarSaidOn(
+  { offCalendar }: Doc<"events">,
+  schedule: EventSchedule,
+  stillOn: NonNullable<EventChanges["stillOn"]>,
+): OffCalendar | undefined {
+  for (const date of stillOn.dates) {
+    if (!isLocalDate(date) || occurrenceDates(schedule, date, date).length === 0) {
+      throw appError("invalid", `The event is not on ${date}`);
+    }
+  }
+  return offCalendar?.startTime === schedule.startTime
+    ? saidStillOn(offCalendar, stillOn)
+    : offCalendar;
 }
 
 export async function updateEventCore(
@@ -278,23 +303,15 @@ export async function updateEventCore(
     changes.repeatUntil,
   ].some((c) => c !== undefined);
   if (reschedules) assertEventNotPast(fields, household.timezone, now);
-  const noLeaveDates =
-    source === "entry_gone"
-      ? undefined
-      : upcomingNoLeaveDates(
-          fields,
-          current.noLeaveDates ?? [],
-          localDate(now, household.timezone),
-        );
-  await ctx.db.patch(eventId, { ...fields, noLeaveDates });
+  const kept = source === "entry_gone" ? undefined : current.offCalendar;
+  const offCalendar =
+    changes.stillOn === undefined ? kept : offCalendarSaidOn(current, fields, changes.stillOn);
+  await ctx.db.patch(eventId, { ...fields, offCalendar });
   const event = (await ctx.db.get(eventId))!;
-  await auditEvent(
-    ctx,
-    actor,
-    "update",
-    event,
-    removedAnything(removed) ? { removedPlan: removed } : {},
-  );
+  await auditEvent(ctx, actor, "update", event, {
+    ...(removedAnything(removed) ? { removedPlan: removed } : {}),
+    ...(changes.stillOn === undefined ? {} : { offCalendar: offCalendar ?? null }),
+  });
   if (EVENT_FIELD_KEYS.some((k) => JSON.stringify(current[k]) !== JSON.stringify(event[k]))) {
     await queueEventSync(ctx, eventId);
     await dayPlanChanged(ctx, actor, householdId);
@@ -302,18 +319,18 @@ export async function updateEventCore(
   return {
     ...eventWithNext(event, household.timezone, now),
     removedPlan: removed,
-    noLeaveDates: noLeaveDates ?? [],
+    withoutPlan: datesWithoutPlan(event, localDate(now, household.timezone)),
   };
 }
 
-export async function setNoLeaveDatesCore(
+export async function setOffCalendarCore(
   ctx: MutationCtx,
   actor: Actor,
   event: Doc<"events">,
-  noLeaveDates: string[] | undefined,
+  offCalendar: OffCalendar | undefined,
 ): Promise<void> {
-  await ctx.db.patch(event._id, { noLeaveDates });
-  await auditEvent(ctx, actor, "update", event, { noLeaveDates: noLeaveDates ?? null });
+  await ctx.db.patch(event._id, { offCalendar });
+  await auditEvent(ctx, actor, "update", event, { offCalendar: offCalendar ?? null });
 }
 
 export async function cancelEventCore(

@@ -2,6 +2,8 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { loadHousehold } from "./access";
 import { appError } from "./errors";
+import { hasEnded, isOffCalendar } from "./offCalendar";
+import type { EndedWeekday } from "./offCalendar";
 import {
   addDays,
   daysBetween,
@@ -104,21 +106,29 @@ export function occurrenceDates(event: EventSchedule, from: string, to: string):
 }
 
 function onDate(event: Doc<"events">, date: string): Doc<"events"> {
-  if (!event.noLeaveDates?.includes(date)) return event;
+  if (!isOffCalendar(event, date)) return event;
   const { leaveAt: _, driver: _driver, directions: _directions, ...rest } = event;
   return rest;
 }
 
-export function upcomingNoLeaveDates(
-  schedule: EventSchedule,
-  dates: readonly string[],
-  today: string,
-): string[] | undefined {
-  if (schedule.repeatDays === undefined) return undefined;
-  const kept = [...new Set(dates)]
-    .filter((date) => date >= today && occurrenceDates(schedule, date, date).length > 0)
-    .sort();
-  return kept.length === 0 ? undefined : kept;
+export interface DatesWithoutPlan {
+  dates: string[];
+  ended: EndedWeekday[];
+  except: string[];
+}
+
+export function datesWithoutPlan(event: Doc<"events">, today: string): DatesWithoutPlan {
+  const { offCalendar: off, repeatDays = [], startTime } = event;
+  const ended =
+    off?.startTime === startTime
+      ? off.ended.filter(({ weekday, stillOn }) => !stillOn && repeatDays.includes(weekday))
+      : [];
+  const ahead = occurrenceDates(event, today, addDays(today, NEXT_OCCURRENCE_HORIZON_DAYS));
+  return {
+    dates: ahead.filter((date) => isOffCalendar(event, date) && !hasEnded(ended, date)),
+    ended,
+    except: ahead.filter((date) => hasEnded(ended, date) && !isOffCalendar(event, date)),
+  };
 }
 
 export function expandOccurrences(

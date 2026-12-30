@@ -529,7 +529,14 @@ export default defineSchema({
     leaveAt: v.optional(v.string()),
     driver: v.optional(v.string()),
     directions: v.optional(v.array(v.string())),
-    noLeaveDates: v.optional(v.array(v.string())),
+    offCalendar: v.optional(
+      v.object({
+        startTime: v.string(),
+        dates: v.array(v.string()),
+        ended: v.array(v.object({ weekday: v.number(), from: v.string(), stillOn: v.boolean() })),
+        stillOn: v.array(v.string()),
+      }),
+    ),
     repeatDays: v.optional(v.array(v.number())),
     repeatUntil: v.optional(v.string()),
     createdVia: actorKind,

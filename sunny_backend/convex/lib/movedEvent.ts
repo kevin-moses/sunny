@@ -1,6 +1,6 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { setNoLeaveDatesCore, updateEventCore } from "../calendar";
+import { setOffCalendarCore, updateEventCore } from "../calendar";
 import type { EventChanges } from "../calendar";
 import type { Actor } from "./access";
 import { postNotice } from "./chatPosts";
@@ -8,6 +8,7 @@ import { alteredDetails, removedAnything } from "./leavePlan";
 import type { AlteredDetail, LeavePlan } from "./leavePlan";
 import { caregiverText, when } from "./mailProse";
 import type { EventJson } from "./occurrences";
+import type { EndedWeekday, OffCalendar } from "./offCalendar";
 import { dateLabel, formatTime12, weekdayName } from "./time";
 
 type EventStart = Pick<Doc<"events">, "startsOn" | "startTime">;
@@ -116,35 +117,59 @@ function datesInWords(dates: string[]): string {
   return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join("; ")} and ${parts.at(-1)!}`;
 }
 
+export interface LostDates {
+  dates: string[];
+  ended: EndedWeekday[];
+}
+
+function lostDatesInWords(event: Doc<"events">, { dates, ended }: LostDates) {
+  const wholeSeries = ended.length === event.repeatDays?.length;
+  const firstDate = ended.map(({ from }) => from).sort()[0];
+  const from =
+    wholeSeries && firstDate !== undefined
+      ? [`from ${datesInWords([firstDate])} on`]
+      : ended.map((end) => `on ${weekdayName(end.from)}s from ${dateLabel(end.from)} on`);
+  const single = dates.length === 1 && ended.length === 0;
+  return {
+    where: [...(dates.length === 0 ? [] : [`on ${datesInWords(dates)}`]), ...from].join(" and "),
+    then:
+      wholeSeries && dates.length === 0
+        ? "from then on"
+        : `on ${single ? "that date" : "those dates"}`,
+  };
+}
+
 function datesGoneNotice(
   event: Doc<"events">,
-  gone: string[],
+  lost: LostDates,
   replacement: EventStart | null,
 ): string {
   const { title, startTime, leaveAt } = event;
-  const card =
+  const { where, then } = lostDatesInWords(event, lost);
+  const effect =
     leaveAt === undefined
-      ? "without the plan for leaving"
-      : `but the display won't show when to leave (leave at ${formatTime12(leaveAt)})`;
-  const those = gone.length === 1 ? "that date" : "those dates";
+      ? `${then} it is without the plan for leaving`
+      : `${then} the display won't show when to leave (leave at ${formatTime12(leaveAt)})`;
+  const unless = lost.ended.length === 0 ? "" : ", unless the calendar gets a later date again";
   return caregiverText([
-    `The linked calendar no longer has "${title}" on ${datesInWords(gone)} at ${formatTime12(startTime)}.${similarEntry(replacement)}`,
-    `The event is still in Sunny on ${those}, ${card}. The other dates keep the plan for leaving.`,
+    `The linked calendar no longer has "${title}" at ${formatTime12(startTime)} ${where}.${similarEntry(replacement)}`,
+    `It is still in Sunny, but ${effect}${unless}. The other dates stay as they were. If it is still on, tell Sunny.`,
   ]);
 }
 
-export async function skipLeaveDates(
+export async function noteLostDates(
   ctx: MutationCtx,
   actor: Actor,
   household: Doc<"households">,
   event: Doc<"events">,
-  dates: { skipped: string[] | undefined; gone: string[] },
+  offCalendar: OffCalendar | undefined,
+  lost: LostDates,
   replacement: EventStart | null,
   now: number,
 ): Promise<void> {
-  await setNoLeaveDatesCore(ctx, actor, event, dates.skipped);
-  if (dates.gone.length === 0 || !removedAnything(event)) return;
-  await postNotice(ctx, household, datesGoneNotice(event, dates.gone, replacement), now);
+  await setOffCalendarCore(ctx, actor, event, offCalendar);
+  if (lost.dates.length + lost.ended.length === 0 || !removedAnything(event)) return;
+  await postNotice(ctx, household, datesGoneNotice(event, lost, replacement), now);
 }
 
 export async function followOutsideChange(
@@ -158,7 +183,7 @@ export async function followOutsideChange(
 ): Promise<void> {
   const {
     removedPlan,
-    noLeaveDates: _,
+    withoutPlan: _,
     ...event
   } = await updateEventCore(ctx, actor, household._id, before._id, changes, now, "outside");
   if (!removedAnything(removedPlan)) return;

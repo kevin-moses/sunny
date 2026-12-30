@@ -14,11 +14,18 @@ import { ALERT_MINUTES, alertsCaregivers } from "./escalation";
 import { appError, type AppErrorData } from "./errors";
 import { MAX_DIRECTION, MAX_DIRECTIONS, MAX_DRIVER } from "./eventLimits";
 import type { LeavePlan } from "./leavePlan";
-import type { EventWithNext, OccurrenceJson } from "./occurrences";
+import type { DatesWithoutPlan, EventWithNext, OccurrenceJson } from "./occurrences";
 import { isAsNeededTask } from "./taskDraft";
-import { booleanField, changesOf, idField, stringField } from "./toolInput";
+import {
+  booleanField,
+  changesOf,
+  idField,
+  objectField,
+  rejectUnknownKeys,
+  stringField,
+} from "./toolInput";
 import type { ToolContext, ToolHandler } from "./toolInput";
-import { isoWeekday, WEEKDAY_CODES, weekdayCodes } from "./time";
+import { isoWeekday, WEEKDAY_CODES, weekdayCodes, weekdayName } from "./time";
 import { taskType } from "./validators";
 import type { TaskType } from "./validators";
 
@@ -77,6 +84,26 @@ const EVENT_FIELDS = {
   repeat_until: {
     type: "string",
     description: "Optional last date of a weekly repeat, YYYY-MM-DD.",
+  },
+};
+
+const STILL_ON_FIELD = {
+  still_on: {
+    type: "object",
+    description:
+      "Only for dates that the linked calendar no longer has, and only when a caregiver has said that the event is still on then: the display shows when to leave on them again. Never send it on your own judgment. Use it instead of adding a separate event.",
+    properties: {
+      dates: {
+        type: "array",
+        items: { type: "string" },
+        description: "The event's dates that are still on, YYYY-MM-DD.",
+      },
+      later: {
+        type: "boolean",
+        description:
+          "true when every date is still on from the one where the calendar stops having the event.",
+      },
+    },
   },
 };
 
@@ -246,7 +273,7 @@ export const AGENT_TOOLS: NonNullable<Anthropic.Beta.Agents.AgentCreateParams["t
           type: "string",
           description: "The event_id from the briefing or get_calendar.",
         },
-        changes: { type: "object", properties: EVENT_FIELDS },
+        changes: { type: "object", properties: { ...EVENT_FIELDS, ...STILL_ON_FIELD } },
       },
       required: ["event_id", "changes"],
     },
@@ -325,6 +352,16 @@ function idOf<T extends keyof typeof ID_SOURCES>(
   return idField(ctx, table, input[key], key, `the briefing or ${tool}`);
 }
 
+function stillOnField(value: unknown): NonNullable<EventChanges["stillOn"]> {
+  const fields = objectField(value, "still_on");
+  rejectUnknownKeys(fields, ["dates", "later"]);
+  const { dates = [], later = false } = fields;
+  return {
+    dates: stringListField(dates, "still_on dates"),
+    later: booleanField(later, "still_on later"),
+  };
+}
+
 export function toEventChanges(fields: Record<string, unknown>): EventChanges {
   const out: EventChanges = {};
   for (const [key, value] of Object.entries(fields)) {
@@ -358,6 +395,9 @@ export function toEventChanges(fields: Record<string, unknown>): EventChanges {
       case "repeat_until":
         out.repeatUntil = stringField(value, key, true);
         break;
+      case "still_on":
+        out.stillOn = stillOnField(value);
+        break;
       case "duration_minutes":
         out.durationMinutes = numberField(value, key, true);
         break;
@@ -373,7 +413,8 @@ export function toEventChanges(fields: Record<string, unknown>): EventChanges {
 
 function toAddEventArgs(input: Record<string, unknown>): AddEventArgs {
   const mapped = toEventChanges(input);
-  const { title, onDate, startTime } = mapped;
+  const { title, onDate, startTime, stillOn } = mapped;
+  if (stillOn !== undefined) throw appError("invalid", "still_on is only for update_event");
   if (title === undefined || onDate === undefined || startTime === undefined) {
     throw appError("invalid", "title, date and start_time are required");
   }
@@ -598,19 +639,27 @@ function removedPlanNotes({ leaveAt, directions }: LeavePlan): string[] {
   ];
 }
 
-function skippedDatesNote(event: EventWithNext, noLeaveDates: string[]): string[] {
-  if (event.leaveAt === null || noLeaveDates.length === 0) return [];
+function withoutPlanNote(
+  { leaveAt, startTime }: EventWithNext,
+  { dates, ended, except }: DatesWithoutPlan,
+): string[] {
+  if (leaveAt === null || dates.length + ended.length === 0) return [];
+  const where = [
+    ...dates,
+    ...ended.map(({ from }) => `any ${weekdayName(from)} from ${from} on`),
+  ].join(", ");
+  const but = except.length === 0 ? "" : ` (except ${except.join(", ")})`;
   return [
-    `The display shows this leave time on the event's dates, but not on ${noLeaveDates.join(", ")}, because the linked calendar no longer has the event then. Tell the caregiver. If it is still on, add a separate event for that date with its own leave_at.`,
+    `The display shows this leave time on the event's dates, but not on ${where}${but}, because the linked calendar no longer has the event at ${startTime} then. The calendar may have it at another time or on another day: check get_calendar. Tell the caregiver and ask whether it is still on at ${startTime}. Once a caregiver says so, send still_on with update_event. Do not add a separate event.`,
   ];
 }
 
 function leaveCardNote(
   event: EventWithNext,
   removedPlan: LeavePlan = {},
-  noLeaveDates: string[] = [],
+  withoutPlan: DatesWithoutPlan = { dates: [], ended: [], except: [] },
 ): object {
-  const notes = [...removedPlanNotes(removedPlan), ...skippedDatesNote(event, noLeaveDates)];
+  const notes = [...removedPlanNotes(removedPlan), ...withoutPlanNote(event, withoutPlan)];
   if (notes.length > 0) return { leave_note: notes.join(" ") };
   if (event.leaveAt === null && (event.driver !== null || event.directions !== null)) {
     return {
@@ -697,7 +746,7 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
       texts: eventTexts({ ...stored, ...changes }),
       alreadyStored: stored === null ? [] : eventTexts(stored),
     });
-    const { removedPlan, noLeaveDates, ...event } = await updateEventCore(
+    const { removedPlan, withoutPlan, ...event } = await updateEventCore(
       ctx,
       actor,
       householdId,
@@ -705,7 +754,7 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
       changes,
       now,
     );
-    return { ...event, ...leaveCardNote(event, removedPlan, noLeaveDates) };
+    return { ...event, ...leaveCardNote(event, removedPlan, withoutPlan) };
   },
   cancel_event: async (ctx, { householdId, actor, now }, input) =>
     await cancelEventCore(ctx, actor, householdId, idOf(ctx, "events", input), now),

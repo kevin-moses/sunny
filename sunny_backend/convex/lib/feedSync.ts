@@ -6,13 +6,14 @@ import { loadHousehold } from "./access";
 import type { Actor } from "./access";
 import {
   followOutsideChange,
+  noteLostDates,
   removePlanOfGoneEntry,
-  skipLeaveDates,
   tellPlannedEventGone,
 } from "./movedEvent";
 import { removedAnything } from "./leavePlan";
 import { appointmentIdentity, similarTitles } from "./eventTitles";
-import { eventWithNext, liveEvents, occurrenceDates, upcomingNoLeaveDates } from "./occurrences";
+import { hasEnded, offCalendarAfter } from "./offCalendar";
+import { eventWithNext, liveEvents, occurrenceDates } from "./occurrences";
 import { audit } from "./audit";
 import { canonicalJson } from "./contentHash";
 import { HOUR_MS, localDate, zonedInstant } from "./time";
@@ -260,6 +261,20 @@ async function movesOntoAnotherEvent(
   return matchingEvent(item, events) !== undefined;
 }
 
+async function repeatedInSunny(
+  ctx: MutationCtx,
+  link: FeedLink,
+  item: FeedItem,
+  series: Doc<"events">[],
+): Promise<boolean> {
+  if (!sameStart(link.seen, item) || matchingEvent(item, series) === undefined) return false;
+  const own = await ctx.db.get(link.eventId);
+  if (!own || own.repeatDays !== undefined) return false;
+  if ((await eventLinks(ctx, own._id)).length > 1) return false;
+  const addedTo = removedAnything(own) || own.label || own.notes || own.visitorName;
+  return own.deletedAt !== undefined || (link.imported && sameStart(own, item) && !addedTo);
+}
+
 async function addFresh(
   ctx: MutationCtx,
   feed: Feed,
@@ -352,39 +367,53 @@ async function settleLeavePlans(
   household: Doc<"households">,
   released: FeedLink[],
   placed: FeedItem[],
+  through: string,
   now: number,
 ): Promise<void> {
   const today = localDate(now, household.timezone);
   for (const event of await liveEvents(ctx, household._id)) {
-    const left = released
-      .filter(({ eventId, seen }) => eventId === event._id && covers(event, seen))
-      .filter(({ seen }) => startsLater(seen, household, now));
-    const skippedBefore = event.noLeaveDates ?? [];
-    if (left.length === 0 && skippedBefore.length === 0) continue;
-    const held = (await eventLinks(ctx, event._id))
-      .map(({ seen }) => seen)
-      .filter((seen) => covers(event, seen));
-    const isHeld = (date: string) => held.some(({ startsOn }) => startsOn === date);
-    const gone = [...new Set(left.map(({ seen }) => seen.startsOn))]
-      .filter((date) => !isHeld(date))
-      .sort();
+    const { startTime, repeatDays, offCalendar: before } = event;
+    const datesAhead = (links: FeedLink[]) => {
+      const ahead = links
+        .map(({ seen }) => seen)
+        .filter((seen) => covers(event, seen) && startsLater(seen, household, now));
+      return [...new Set(ahead.map(({ startsOn }) => startsOn))].sort();
+    };
+    const left = datesAhead(released.filter(({ eventId }) => eventId === event._id));
+    if (left.length === 0 && before === undefined) continue;
+    const held = datesAhead(await eventLinks(ctx, event._id));
+    const gone = left.filter((date) => !held.includes(date));
+    const applies = before?.startTime === startTime;
+    const known =
+      before && (applies || gone.length === 0)
+        ? before
+        : { startTime, dates: [], ended: [], stillOn: [] };
+    const after = offCalendarAfter(known, {
+      repeatDays: repeatDays ?? [],
+      gone: repeatDays === undefined ? [] : gone,
+      held: known.startTime === startTime ? held : [],
+      through,
+      today,
+    });
     const replacement = replacementFor(
       event,
       placed.filter((item) => !covers(event, item)),
     );
-    const skipped = upcomingNoLeaveDates(
-      event,
-      [...skippedBefore.filter((date) => !isHeld(date)), ...gone],
-      today,
-    );
+    const ended = after?.ended ?? [];
     const nothingLeft =
-      event.repeatDays === undefined ||
-      ((skipped?.length ?? 0) > 1 && !held.some((seen) => startsLater(seen, household, now)));
+      repeatDays === undefined ||
+      (held.length === 0 &&
+        ended.length > 0 &&
+        !ended.some(({ stillOn }) => stillOn) &&
+        after?.stillOn.length === 0);
     if (gone.length > 0 && nothingLeft && removedAnything(event)) {
       await removePlanOfGoneEntry(ctx, CALENDAR_AGENT, household, event, replacement, now);
-    } else if (canonicalJson(skipped ?? []) !== canonicalJson(skippedBefore)) {
-      const dates = { skipped, gone };
-      await skipLeaveDates(ctx, CALENDAR_AGENT, household, event, dates, replacement, now);
+    } else if (canonicalJson(after ?? null) !== canonicalJson(before ?? null)) {
+      const lost = {
+        dates: gone.filter((date) => !hasEnded(ended, date)),
+        ended: ended.filter((end) => gone.some((date) => hasEnded([end], date))),
+      };
+      await noteLostDates(ctx, CALENDAR_AGENT, household, event, after, lost, replacement, now);
     }
   }
 }
@@ -409,13 +438,17 @@ export async function applySync(
   const counts = { added: 0, changed: 0, removed: 0, unread: unreadUids.size };
   const gone: Doc<"events">[] = [];
   const released: FeedLink[] = [];
+  const series = (await liveEvents(ctx, household._id)).filter((e) => e.repeatDays !== undefined);
   const drop = async (link: FeedLink): Promise<void> => {
     const event = await dropLink(ctx, CALENDAR_AGENT, household, link, now);
     if (event === null) released.push(link);
     else gone.push(event);
   };
   for (const { link, item } of linked) {
-    if (await movesOntoAnotherEvent(ctx, link, item)) {
+    if (
+      (await movesOntoAnotherEvent(ctx, link, item)) ||
+      (await repeatedInSunny(ctx, link, item, series))
+    ) {
       await drop(link);
       fresh.push(item);
       continue;
@@ -435,7 +468,7 @@ export async function applySync(
   counts.added += added;
   counts.changed += changed;
   await replaceDeadFeeds(ctx, feed, household, isGone, drop, now);
-  await settleLeavePlans(ctx, household, released, placed, now);
+  await settleLeavePlans(ctx, household, released, placed, contents.through, now);
   counts.removed = gone.length;
   for (const event of gone) {
     await tellPlannedEventGone(ctx, household, event, replacementFor(event, placed), false, now);
