@@ -50,7 +50,11 @@ describe('useInlineEditor', () => {
   it('opens a text with its current value as the starting draft', () => {
     const h = renderEditor();
     act(() => h.get().toggle(NAME));
-    expect(h.get().open).toEqual({ key: 'entryName:e1', initialDraft: 'Sarah' });
+    expect(h.get().open).toEqual({
+      key: 'entryName:e1',
+      place: 'profile',
+      initialDraft: 'Sarah',
+    });
   });
 
   it('saves the trimmed draft when the editor closes with a change, and says so', () => {
@@ -91,7 +95,22 @@ describe('useInlineEditor', () => {
     type(h, NAME, 'Sara');
     act(() => h.get().toggle(DETAILS));
     expect(save).toHaveBeenCalledWith(NAME, 'Sara');
-    expect(h.get().open).toEqual({ key: 'entryDetails:e1', initialDraft: 'Daughter' });
+    expect(h.get().open).toEqual({
+      key: 'entryDetails:e1',
+      place: 'profile',
+      initialDraft: 'Daughter',
+    });
+  });
+
+  it('moves an open text to its other place with the draft, and ignores the first blur', () => {
+    const h = renderEditor();
+    type(h, NAME, 'Sara');
+    act(() => h.get().toggle(NAME, 'display'));
+    expect(save).toHaveBeenCalledWith(NAME, 'Sara');
+    const open = { key: 'entryName:e1', place: 'display', initialDraft: 'Sara' };
+    expect(h.get().open).toEqual(open);
+    act(() => h.get().close('entryName:e1', 'profile'));
+    expect(h.get().open).toEqual(open);
   });
 
   it('brings back a draft whose save failed when the text is reopened', async () => {
@@ -214,7 +233,11 @@ describe('useInlineEditor', () => {
     await act(async () => h.get().close());
     save.mockClear();
     expect(settle(h, FACT)).toBe(true);
-    expect(h.get().open).toEqual({ key: 'fact:f1', initialDraft: 'Likes coffee' });
+    expect(h.get().open).toEqual({
+      key: 'fact:f1',
+      place: 'profile',
+      initialDraft: 'Likes coffee',
+    });
     expect(save).not.toHaveBeenCalled();
   });
 

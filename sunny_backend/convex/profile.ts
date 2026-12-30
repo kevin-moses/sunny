@@ -1,5 +1,4 @@
 import { v } from "convex/values";
-import type { Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -12,6 +11,7 @@ import {
 } from "./lib/access";
 import type { Actor } from "./lib/access";
 import { audit } from "./lib/audit";
+import { canonicalJson } from "./lib/contentHash";
 import { appError } from "./lib/errors";
 import { MAX_FACT, MAX_VERIFIED_FACTS } from "./lib/memoryLimits";
 import {
@@ -24,7 +24,10 @@ import {
 } from "./lib/profileReads";
 import { cleanOptional, oneLine, requireMaxLength, requireNonBlank, textKey } from "./lib/text";
 import { localDate, localTime } from "./lib/time";
-import { lifeCategory } from "./lib/validators";
+import { lifeCategory, nowPin, wallSetting } from "./lib/validators";
+import type { LifeCategory, NowPin, StoredNowPin, WallSetting } from "./lib/validators";
+import { cleanPhone, phoneOnEntryOf, requireNowPin, requireWallSetting } from "./lib/wall";
+import { refreshWall } from "./lib/wallRefresh";
 
 export const MAX_NAME = 120;
 export const MAX_DETAILS = 600;
@@ -41,13 +44,14 @@ const MAX_MESSAGE_LIMIT = 100;
 
 type ProfileTable = "lifeProfileEntries" | "sensitiveTopics" | "agentMemory";
 
-export type LifeCategory = Infer<typeof lifeCategory>;
-
 export interface EntryView {
   id: Id<"lifeProfileEntries">;
   category: LifeCategory;
   name: string;
   details: string | null;
+  phone: string | null;
+  wall: WallSetting | null;
+  nowPin: NowPin | null;
 }
 
 export interface TopicView {
@@ -105,12 +109,18 @@ export interface EntryFields {
   category: LifeCategory;
   name: string;
   details?: string;
+  phone?: string;
+  wall?: WallSetting;
+  nowPin?: NowPin;
 }
 
 export interface EntryChanges {
   category?: LifeCategory;
   name?: string;
   details?: string | null;
+  phone?: string | null;
+  wall?: WallSetting | null;
+  nowPin?: NowPin | null;
 }
 
 export interface TopicChanges {
@@ -188,10 +198,66 @@ function entryKey(row: Pick<Doc<"lifeProfileEntries">, "category" | "name">): st
   return `${row.category}:${textKey(row.name)}`;
 }
 
-function entryDetail(
-  entry: Pick<Doc<"lifeProfileEntries">, "category" | "name" | "details">,
-): Record<string, unknown> {
-  return { category: entry.category, name: entry.name, details: entry.details ?? null };
+export type EntryContent = Pick<
+  Doc<"lifeProfileEntries">,
+  "category" | "name" | "details" | "phone" | "wall" | "nowPin"
+>;
+
+type OnWall = Pick<EntryContent, "phone" | "wall" | "nowPin">;
+
+function pinView(pin: NowPin | undefined): NowPin | null {
+  return pin === undefined ? null : { from: pin.from, to: pin.to };
+}
+
+function entryContent(entry: EntryContent): Omit<EntryView, "id"> {
+  return {
+    category: entry.category,
+    name: entry.name,
+    details: entry.details ?? null,
+    ...phoneOnEntryOf(entry),
+    nowPin: pinView(entry.nowPin),
+  };
+}
+
+export function entryView(entry: Doc<"lifeProfileEntries">): EntryView {
+  return { id: entry._id, ...entryContent(entry) };
+}
+
+function sameContent(a: EntryContent, b: EntryContent): boolean {
+  return canonicalJson(entryContent(a)) === canonicalJson(entryContent(b));
+}
+
+function pinAfter(
+  current: StoredNowPin | undefined,
+  change: NowPin | null | undefined,
+  now: number,
+): StoredNowPin | undefined {
+  if (change === undefined) return current;
+  if (change === null) return undefined;
+  const { from, to } = requireNowPin(change);
+  return { from, to, pinnedAt: now };
+}
+
+function onWallAfter(
+  current: OnWall,
+  changes: Pick<EntryChanges, "phone" | "wall" | "nowPin">,
+  now: number,
+): OnWall {
+  const phone = changes.phone === undefined ? current.phone : cleanPhone(changes.phone);
+  const phoneRemoved = current.phone !== undefined && phone === undefined;
+  const kept = phoneRemoved ? undefined : current.wall;
+  const wall =
+    changes.wall === undefined
+      ? kept
+      : changes.wall === null
+        ? undefined
+        : requireWallSetting(changes.wall);
+  const pin = pinAfter(current.nowPin, changes.nowPin, now);
+  if (phone !== undefined && wall !== undefined) return { phone, wall, nowPin: pin };
+  if (changes.nowPin != null) {
+    throw appError("invalid", "Only a phone number that is on the display can be pinned to Now");
+  }
+  return { phone, wall, nowPin: undefined };
 }
 
 export const listEntries = query({
@@ -199,12 +265,7 @@ export const listEntries = query({
   handler: async (ctx, args): Promise<EntryView[]> => {
     await requireCaregiverReader(ctx, args.householdId);
     const rows = await entriesInOrder(ctx, args.householdId);
-    return rows.map((r) => ({
-      id: r._id,
-      category: r.category,
-      name: r.name,
-      details: r.details ?? null,
-    }));
+    return rows.map(entryView);
   },
 });
 
@@ -216,24 +277,30 @@ export async function addEntryCore(
 ): Promise<AddOutcome<"lifeProfileEntries">> {
   const name = singleLine(args.name, MAX_NAME, "Name");
   const details = optionalLine(args.details, MAX_DETAILS, "Details");
+  const now = Date.now();
+  const entry = { category: args.category, name, details, ...onWallAfter({}, args, now) };
   const rows = await entriesInOrder(ctx, householdId);
-  const wanted = entryKey({ category: args.category, name });
+  const wanted = entryKey(entry);
   const existing = rows.find((r) => entryKey(r) === wanted);
   if (existing) {
-    const same =
-      existing.name === name && (args.details === undefined || existing.details === details);
+    const sent = Object.fromEntries(
+      Object.entries(entry).filter(([key]) => args[key as keyof EntryFields] !== undefined),
+    );
+    const same = sameContent(existing, { ...existing, ...sent });
     return { id: existing._id, created: false, same, confirmed: false, row: existing };
   }
   if (rows.length >= MAX_ENTRIES) {
     throw appError("limit", `The life profile holds at most ${MAX_ENTRIES} entries`);
   }
-  const entry = { category: args.category, name, details };
   const id = await ctx.db.insert("lifeProfileEntries", {
     householdId,
     ...entry,
     createdBy: actorUserId(actor),
   });
-  await record(ctx, actor, householdId, "insert", "lifeProfileEntry", id, entryDetail(entry));
+  await record(ctx, actor, householdId, "insert", "lifeProfileEntry", id, {
+    ...entryContent(entry),
+  });
+  if (entry.wall !== undefined) await refreshWall(ctx, householdId, now);
   const row = await loadOwned(ctx, householdId, id, "Entry");
   return { id, created: true, same: true, confirmed: false, row };
 }
@@ -244,6 +311,9 @@ export const addEntry = mutation({
     category: lifeCategory,
     name: v.string(),
     details: v.optional(v.string()),
+    phone: v.optional(v.string()),
+    wall: v.optional(wallSetting),
+    nowPin: v.optional(nowPin),
   },
   handler: async (ctx, args): Promise<AddResult<"lifeProfileEntries">> => {
     const { householdId, ...fields } = args;
@@ -251,6 +321,18 @@ export const addEntry = mutation({
     return addResult(await addEntryCore(ctx, actor, householdId, fields));
   },
 });
+
+export function entryAfter(entry: EntryContent, changes: EntryChanges, now: number): EntryContent {
+  return {
+    category: changes.category ?? entry.category,
+    name: changes.name === undefined ? entry.name : singleLine(changes.name, MAX_NAME, "Name"),
+    details:
+      changes.details === undefined
+        ? entry.details
+        : optionalLine(changes.details, MAX_DETAILS, "Details"),
+    ...onWallAfter(entry, changes, now),
+  };
+}
 
 export async function updateEntryCore(
   ctx: MutationCtx,
@@ -260,21 +342,10 @@ export async function updateEntryCore(
   changes: EntryChanges,
 ): Promise<Doc<"lifeProfileEntries">> {
   const entry = await loadOwned(ctx, householdId, entryId, "Entry");
-  const next = {
-    category: changes.category ?? entry.category,
-    name: changes.name === undefined ? entry.name : singleLine(changes.name, MAX_NAME, "Name"),
-    details:
-      changes.details === undefined
-        ? entry.details
-        : optionalLine(changes.details, MAX_DETAILS, "Details"),
-  };
-  if (
-    next.category === entry.category &&
-    next.name === entry.name &&
-    next.details === entry.details
-  ) {
-    return entry;
-  }
+  const now = Date.now();
+  const next = entryAfter(entry, changes, now);
+  const repinned = next.nowPin?.pinnedAt !== entry.nowPin?.pinnedAt;
+  if (sameContent(entry, next) && !repinned) return entry;
   rejectDuplicate(
     await entriesInOrder(ctx, householdId),
     entryKey,
@@ -284,9 +355,11 @@ export async function updateEntryCore(
   );
   await ctx.db.patch(entry._id, next);
   await record(ctx, actor, householdId, "update", "lifeProfileEntry", entry._id, {
-    ...entryDetail(next),
-    previous: entryDetail(entry),
+    ...entryContent(next),
+    previous: entryContent(entry),
   });
+  const touchesWall = entry.wall !== undefined || next.wall !== undefined;
+  if (touchesWall) await refreshWall(ctx, householdId, now);
   return { ...entry, ...next };
 }
 
@@ -297,6 +370,9 @@ export const updateEntry = mutation({
     category: v.optional(lifeCategory),
     name: v.optional(v.string()),
     details: v.optional(v.union(v.string(), v.null())),
+    phone: v.optional(v.union(v.string(), v.null())),
+    wall: v.optional(v.union(wallSetting, v.null())),
+    nowPin: v.optional(v.union(nowPin, v.null())),
   },
   handler: async (ctx, args): Promise<null> => {
     const { householdId, entryId, ...changes } = args;
@@ -313,7 +389,8 @@ export async function removeEntryCore(
   entryId: Id<"lifeProfileEntries">,
 ): Promise<Doc<"lifeProfileEntries">> {
   const entry = await loadOwned(ctx, householdId, entryId, "Entry");
-  await removeRow(ctx, actor, entry, "lifeProfileEntry", entryDetail(entry));
+  await removeRow(ctx, actor, entry, "lifeProfileEntry", { ...entryContent(entry) });
+  if (entry.wall !== undefined) await refreshWall(ctx, householdId, Date.now());
   return entry;
 }
 

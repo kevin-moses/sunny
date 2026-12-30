@@ -20,6 +20,7 @@ import { audit } from "./lib/audit";
 import { NOT_DUE_YET } from "./lib/confirmRule";
 import { frameDoneTarget, loadDeviceState } from "./lib/deviceState";
 import type { DeviceState } from "./lib/deviceState";
+import { forgetFetch, seenLongAgo } from "./lib/displayFetches";
 import { generateDeviceToken, hashDeviceToken, parseBearerToken } from "./lib/deviceToken";
 import { isOpenState } from "./lib/escalation";
 import { phoneRevoked } from "./lib/liveActivitySync";
@@ -37,14 +38,20 @@ import {
 } from "./lib/httpResponse";
 import { STEP_NOT_VALID, isStepIndex } from "./lib/taskSteps";
 import { DAY_MS, minutes } from "./lib/time";
-import { DEVICE_KEYS, DEVICE_VIAS, deviceKey, deviceScreen, deviceVia } from "./lib/validators";
-import type { DeviceKey, DeviceScreen, DeviceVia } from "./lib/validators";
+import {
+  CAROUSEL_PAGES,
+  DEVICE_KEYS,
+  DEVICE_VIAS,
+  carouselPage,
+  deviceKey,
+  deviceScreen,
+  deviceVia,
+} from "./lib/validators";
+import type { CarouselPage, DeviceKey, DeviceScreen, DeviceVia } from "./lib/validators";
 
 export const DONE_INSTANCE_HEADER = "Sunny-Done-Instance";
 
 export const DONE_STEP_HEADER = "Sunny-Done-Step";
-
-const LAST_SEEN_INTERVAL_MS = minutes(5);
 
 const MAX_BODY_CHARS = 4096;
 
@@ -104,6 +111,7 @@ interface ConfirmRequest {
 interface InfoRequest {
   screen?: DeviceScreen;
   keys?: DeviceKey[];
+  pages?: CarouselPage[];
   firmware?: string;
 }
 
@@ -133,16 +141,13 @@ export async function findDeviceByTokenHash(
     .unique();
 }
 
-function seenLongAgo(lastSeenAt: number | null | undefined, now: number): boolean {
-  return lastSeenAt == null || now - lastSeenAt > LAST_SEEN_INTERVAL_MS;
-}
-
 export async function revokeTokenOf(
   ctx: MutationCtx,
   actor: Actor,
   device: Doc<"devices">,
 ): Promise<void> {
   await ctx.db.patch(device._id, { tokenHash: undefined, tokenIssuedAt: undefined });
+  await forgetFetch(ctx, device._id);
   await phoneRevoked(ctx, device._id);
   await audit(ctx, {
     householdId: device.householdId,
@@ -336,14 +341,16 @@ export const updateInfoByToken = internalMutation({
     tokenHash: v.string(),
     screen: v.optional(deviceScreen),
     keys: v.optional(v.array(deviceKey)),
+    pages: v.optional(v.array(carouselPage)),
     firmware: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<boolean> => {
     const device = await findDeviceByTokenHash(ctx, args.tokenHash);
     if (device === null) return false;
-    const patch: Partial<Pick<Doc<"devices">, "screen" | "keys" | "firmware">> = {};
+    const patch: Partial<Pick<Doc<"devices">, "screen" | "keys" | "pages" | "firmware">> = {};
     if (args.screen !== undefined) patch.screen = args.screen;
     if (args.keys !== undefined) patch.keys = args.keys;
+    if (args.pages !== undefined) patch.pages = args.pages;
     if (args.firmware !== undefined) patch.firmware = args.firmware;
     if (Object.keys(patch).length > 0) await ctx.db.patch(device._id, patch);
     return true;
@@ -449,16 +456,16 @@ function isIntIn(value: unknown, bounds: { min: number; max: number }): value is
   );
 }
 
-function isDeviceKeyList(value: unknown): value is DeviceKey[] {
+function isListOf<T extends string>(value: unknown, allowed: readonly T[]): value is T[] {
   return (
     Array.isArray(value) &&
-    value.every((key) => (DEVICE_KEYS as readonly unknown[]).includes(key)) &&
+    value.every((item) => (allowed as readonly unknown[]).includes(item)) &&
     new Set(value).size === value.length
   );
 }
 
 function parseInfoRequest(body: Record<string, unknown>): InfoRequest | string {
-  const extra = unknownKey(body, ["screen", "keys", "firmware"]);
+  const extra = unknownKey(body, ["screen", "keys", "pages", "firmware"]);
   if (extra !== null) return extra;
   const info: InfoRequest = {};
   if (body.screen !== undefined) {
@@ -476,10 +483,16 @@ function parseInfoRequest(body: Record<string, unknown>): InfoRequest | string {
     info.screen = { width: screen.width, height: screen.height, greys: screen.greys };
   }
   if (body.keys !== undefined) {
-    if (!isDeviceKeyList(body.keys)) {
+    if (!isListOf(body.keys, DEVICE_KEYS)) {
       return `keys must be a list of ${DEVICE_KEYS.join(", ")}, each at most once`;
     }
     info.keys = body.keys;
+  }
+  if (body.pages !== undefined) {
+    if (!isListOf(body.pages, CAROUSEL_PAGES)) {
+      return `pages must be a list of ${CAROUSEL_PAGES.join(", ")}, each at most once`;
+    }
+    info.pages = body.pages;
   }
   if (body.firmware !== undefined) {
     const firmware = typeof body.firmware === "string" ? body.firmware.trim() : null;
@@ -496,12 +509,13 @@ function parseInfoRequest(body: Record<string, unknown>): InfoRequest | string {
   return info;
 }
 
-function etagMatches(header: string | null, etag: string): boolean {
-  if (header === null) return false;
-  return header
-    .split(",")
-    .map((t) => t.trim().replace(/^W\//, ""))
-    .some((t) => t === etag || t === "*");
+function etagsSent(request: Request): string[] {
+  const header = request.headers.get("If-None-Match") ?? "";
+  return header.split(",").map((t) => t.trim().replace(/^W\//, ""));
+}
+
+export function sendsBack(request: Request, etag: string): boolean {
+  return etagsSent(request).includes(etag);
 }
 
 export function notModified(
@@ -509,7 +523,7 @@ export function notModified(
   etag: string,
   headers: Record<string, string> = {},
 ): Response | null {
-  if (!etagMatches(request.headers.get("If-None-Match"), etag)) return null;
+  if (!sendsBack(request, etag) && !etagsSent(request).includes("*")) return null;
   return new Response(null, { status: 304, headers: { ...NO_STORE, ...headers, ETag: etag } });
 }
 

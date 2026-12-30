@@ -80,8 +80,9 @@ export function CaregiverApp({ householdId, role }: CaregiverHome) {
             <View style={tab === 'about' ? styles.tab : styles.hidden}>
               <CaregiverAboutScreen
                 householdId={householdId}
-                seniorName={seniorName}
+                dayView={dayView}
                 canEdit={isEditor}
+                active={tab === 'about'}
               />
             </View>
           )}

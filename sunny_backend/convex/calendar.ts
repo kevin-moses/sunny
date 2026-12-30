@@ -8,19 +8,31 @@ import type { Actor } from "./lib/access";
 import { audit } from "./lib/audit";
 import { queueEventSync } from "./lib/calendarSync";
 import { appError } from "./lib/errors";
-import { MAX_EVENT_MINUTES, MAX_EVENT_PLACE, MAX_EVENT_TITLE } from "./lib/eventLimits";
+import { MAX_DRIVER, MAX_EVENT_MINUTES, MAX_EVENT_PLACE, MAX_EVENT_TITLE } from "./lib/eventLimits";
+import { alteredDetails, followPlan, removedAnything } from "./lib/leavePlan";
+import type { ChangeSource, LeavePlan } from "./lib/leavePlan";
+import { cleanDirections, requireLeaveAt } from "./lib/leaving";
+import { saidStillOn } from "./lib/offCalendar";
+import type { OffCalendar } from "./lib/offCalendar";
 import {
+  WEEK_DAYS,
   assertEventNotPast,
+  datesWithoutPlan,
   eventJson,
   eventWithNext,
-  expandOccurrences,
   householdOccurrences,
-  liveEvents,
+  householdWeek,
+  occurrenceDates,
   occurrenceJson,
 } from "./lib/occurrences";
-import type { EventJson, EventWithNext, Occurrence, OccurrenceJson } from "./lib/occurrences";
+import type {
+  DatesWithoutPlan,
+  EventJson,
+  EventSchedule,
+  EventWithNext,
+  OccurrenceJson,
+} from "./lib/occurrences";
 import {
-  addDays,
   dateLabel,
   daysBetween,
   isLocalDate,
@@ -30,19 +42,17 @@ import {
   localTime,
   minutes,
   partOfDay,
-  weekdayName,
 } from "./lib/time";
-import { cleanOptional, normalizeWeekdays, requireNonBlank } from "./lib/text";
+import { cleanOptional, normalizeWeekdays, oneLine, requireNonBlank } from "./lib/text";
 import { todayInstances } from "./lib/today";
 import { upcomingTasks } from "./lib/upcomingTasks";
-import { requestWidgetRefresh } from "./lib/widgetRefresh";
+import { dayPlanChanged } from "./lib/wallRefresh";
 
 const MAX_LABEL = 80;
 const MAX_VISITOR = 120;
 const MAX_NOTES = 2000;
 const REPEAT_DAYS_MESSAGE = "Repeat days must be weekdays 1 (Monday) to 7 (Sunday)";
 const MAX_LIST_RANGE_DAYS = 92;
-const WEEK_DAYS = 7;
 const DEFAULT_DURATION_MINUTES = 30;
 
 const EVENT_FIELD_KEYS = [
@@ -67,6 +77,9 @@ const addEventFields = {
   notes: v.optional(v.string()),
   visitorName: v.optional(v.string()),
   label: v.optional(v.string()),
+  leaveAt: v.optional(v.string()),
+  driver: v.optional(v.string()),
+  directions: v.optional(v.array(v.string())),
   repeatDays: v.optional(v.array(v.number())),
   repeatUntil: v.optional(v.string()),
 };
@@ -82,8 +95,12 @@ export const eventChanges = v.object({
   place: v.optional(v.union(v.null(), v.string())),
   notes: v.optional(v.union(v.null(), v.string())),
   visitorName: v.optional(v.union(v.null(), v.string())),
+  leaveAt: v.optional(v.union(v.null(), v.string())),
+  driver: v.optional(v.union(v.null(), v.string())),
+  directions: v.optional(v.union(v.null(), v.array(v.string()))),
   repeatDays: v.optional(v.union(v.null(), v.array(v.number()))),
   repeatUntil: v.optional(v.union(v.null(), v.string())),
+  stillOn: v.optional(v.object({ dates: v.array(v.string()), later: v.boolean() })),
 });
 
 export type EventChanges = ObjectType<typeof eventChanges.fields>;
@@ -97,8 +114,15 @@ interface EventFields {
   place: string | undefined;
   visitorName: string | undefined;
   notes: string | undefined;
+  leaveAt: string | undefined;
+  driver: string | undefined;
+  directions: string[] | undefined;
   repeatDays: number[] | undefined;
   repeatUntil: string | undefined;
+}
+
+function cleanDriver(driver: string | undefined): string | undefined {
+  return cleanOptional(oneLine(driver ?? ""), MAX_DRIVER, "Driver");
 }
 
 function normalizeFields(raw: EventFields): EventFields {
@@ -135,6 +159,9 @@ function normalizeFields(raw: EventFields): EventFields {
     place: cleanOptional(raw.place, MAX_EVENT_PLACE, "Place"),
     visitorName: cleanOptional(raw.visitorName, MAX_VISITOR, "Visitor name"),
     notes: cleanOptional(raw.notes, MAX_NOTES, "Notes"),
+    leaveAt: requireLeaveAt(raw.leaveAt, raw.startTime),
+    driver: cleanDriver(raw.driver),
+    directions: cleanDirections(raw.directions),
     repeatDays,
     repeatUntil,
   };
@@ -157,6 +184,7 @@ async function auditEvent(
   actor: Actor,
   action: string,
   event: Doc<"events">,
+  detail: { removedPlan?: LeavePlan; offCalendar?: OffCalendar | null } = {},
 ): Promise<void> {
   await audit(ctx, {
     householdId: event.householdId,
@@ -169,6 +197,7 @@ async function auditEvent(
       startsOn: event.startsOn,
       startTime: event.startTime,
       createdVia: event.createdVia,
+      ...detail,
     },
   });
 }
@@ -190,6 +219,9 @@ export async function addEventCore(
     place: args.place,
     visitorName: args.visitorName,
     notes: args.notes,
+    leaveAt: args.leaveAt,
+    driver: args.driver,
+    directions: args.directions,
     repeatDays: args.repeatDays,
     repeatUntil: args.repeatUntil,
   });
@@ -203,8 +235,28 @@ export async function addEventCore(
   const event = (await ctx.db.get(id))!;
   await auditEvent(ctx, actor, "insert", event);
   await queueEventSync(ctx, id);
-  await requestWidgetRefresh(ctx, actor, householdId);
+  await dayPlanChanged(ctx, actor, householdId);
   return eventWithNext(event, household.timezone, now);
+}
+
+interface UpdatedEvent extends EventWithNext {
+  removedPlan: LeavePlan;
+  withoutPlan: DatesWithoutPlan;
+}
+
+function offCalendarSaidOn(
+  { offCalendar }: Doc<"events">,
+  schedule: EventSchedule,
+  stillOn: NonNullable<EventChanges["stillOn"]>,
+): OffCalendar | undefined {
+  for (const date of stillOn.dates) {
+    if (!isLocalDate(date) || occurrenceDates(schedule, date, date).length === 0) {
+      throw appError("invalid", `The event is not on ${date}`);
+    }
+  }
+  return offCalendar?.startTime === schedule.startTime
+    ? saidStillOn(offCalendar, stillOn)
+    : offCalendar;
 }
 
 export async function updateEventCore(
@@ -214,18 +266,31 @@ export async function updateEventCore(
   eventId: Id<"events">,
   changes: EventChanges,
   now: number,
-): Promise<EventWithNext> {
+  source: ChangeSource = "caregiver",
+): Promise<UpdatedEvent> {
   const household = await loadHousehold(ctx, householdId);
   const current = await loadLiveEvent(ctx, householdId, eventId);
   const pick = <T>(change: T | null | undefined, existing: T | undefined): T | undefined =>
     change === undefined ? existing : (change ?? undefined);
-  const fields = normalizeFields({
+  const appointment = {
     title: changes.title ?? current.title,
-    label: pick(changes.label, current.label),
     startsOn: changes.onDate ?? current.startsOn,
     startTime: changes.startTime ?? current.startTime,
-    durationMinutes: pick(changes.durationMinutes, current.durationMinutes),
     place: pick(changes.place, current.place),
+  };
+  const { plan, removed } = followPlan(
+    current,
+    changes,
+    alteredDetails(current, appointment),
+    source,
+  );
+  const fields = normalizeFields({
+    ...appointment,
+    leaveAt: plan.leaveAt,
+    driver: plan.driver,
+    directions: plan.directions,
+    label: pick(changes.label, current.label),
+    durationMinutes: pick(changes.durationMinutes, current.durationMinutes),
     visitorName: pick(changes.visitorName, current.visitorName),
     notes: pick(changes.notes, current.notes),
     repeatDays: pick(changes.repeatDays, current.repeatDays),
@@ -238,14 +303,34 @@ export async function updateEventCore(
     changes.repeatUntil,
   ].some((c) => c !== undefined);
   if (reschedules) assertEventNotPast(fields, household.timezone, now);
-  await ctx.db.patch(eventId, fields);
+  const kept = source === "entry_gone" ? undefined : current.offCalendar;
+  const offCalendar =
+    changes.stillOn === undefined ? kept : offCalendarSaidOn(current, fields, changes.stillOn);
+  await ctx.db.patch(eventId, { ...fields, offCalendar });
   const event = (await ctx.db.get(eventId))!;
-  await auditEvent(ctx, actor, "update", event);
+  await auditEvent(ctx, actor, "update", event, {
+    ...(removedAnything(removed) ? { removedPlan: removed } : {}),
+    ...(changes.stillOn === undefined ? {} : { offCalendar: offCalendar ?? null }),
+  });
   if (EVENT_FIELD_KEYS.some((k) => JSON.stringify(current[k]) !== JSON.stringify(event[k]))) {
     await queueEventSync(ctx, eventId);
-    await requestWidgetRefresh(ctx, actor, householdId);
+    await dayPlanChanged(ctx, actor, householdId);
   }
-  return eventWithNext(event, household.timezone, now);
+  return {
+    ...eventWithNext(event, household.timezone, now),
+    removedPlan: removed,
+    withoutPlan: datesWithoutPlan(event, localDate(now, household.timezone)),
+  };
+}
+
+export async function setOffCalendarCore(
+  ctx: MutationCtx,
+  actor: Actor,
+  event: Doc<"events">,
+  offCalendar: OffCalendar | undefined,
+): Promise<void> {
+  await ctx.db.patch(event._id, { offCalendar });
+  await auditEvent(ctx, actor, "update", event, { offCalendar: offCalendar ?? null });
 }
 
 export async function cancelEventCore(
@@ -260,7 +345,7 @@ export async function cancelEventCore(
   const event = (await ctx.db.get(eventId))!;
   await auditEvent(ctx, actor, "cancel", event);
   await queueEventSync(ctx, eventId);
-  await requestWidgetRefresh(ctx, actor, householdId);
+  await dayPlanChanged(ctx, actor, householdId);
   return eventJson(event);
 }
 
@@ -277,29 +362,6 @@ export async function listOccurrencesCore(
   const household = await loadHousehold(ctx, householdId);
   const occurrences = await householdOccurrences(ctx, householdId, household.timezone, from, to);
   return occurrences.map(occurrenceJson);
-}
-
-export interface HouseholdWeek {
-  household: Doc<"households">;
-  today: string;
-  weekday: string;
-  week: Occurrence[];
-}
-
-export async function householdWeek(
-  ctx: QueryCtx,
-  householdId: Id<"households">,
-  now: number,
-): Promise<HouseholdWeek> {
-  const household = await loadHousehold(ctx, householdId);
-  const today = localDate(now, household.timezone);
-  const week = expandOccurrences(
-    await liveEvents(ctx, householdId),
-    household.timezone,
-    today,
-    addDays(today, WEEK_DAYS),
-  );
-  return { household, today, weekday: weekdayName(today), week };
 }
 
 export const addEvent = mutation({

@@ -1,12 +1,10 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { EARLY_CONFIRM_MS, seniorCanConfirm } from "./confirmRule";
+import { canonicalJson, fnv1a64 } from "./contentHash";
 import {
   buildAgenda,
-  canonicalJson,
   doneTarget,
-  fnv1a64,
-  isDue,
   loadDeviceDay,
   nowCard,
   pickNext,
@@ -14,6 +12,7 @@ import {
 } from "./deviceState";
 import type { DayEvent, DeviceDay } from "./deviceState";
 import { taskIcon } from "./deviceWording";
+import { isDue } from "./dueTask";
 import { isOpenState } from "./escalation";
 import { stepIndex } from "./taskSteps";
 import type { TaskStep } from "./taskSteps";

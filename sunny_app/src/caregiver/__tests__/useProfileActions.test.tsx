@@ -64,6 +64,20 @@ describe('useProfileActions', () => {
       { householdId: 'h1', entryId: 'e1', details: null },
     ],
     [
+      'a phone number',
+      { kind: 'entryPhone', id: 'e1' as never, current: null },
+      '718-555-0142',
+      'profile:updateEntry',
+      { householdId: 'h1', entryId: 'e1', phone: '718-555-0142' },
+    ],
+    [
+      'a cleared phone number',
+      { kind: 'entryPhone', id: 'e1' as never, current: '718-555-0142' },
+      null,
+      'profile:updateEntry',
+      { householdId: 'h1', entryId: 'e1', phone: null },
+    ],
+    [
       'a topic',
       { kind: 'topic', id: 't1' as never, current: 'T' },
       'money',
@@ -99,7 +113,7 @@ describe('useProfileActions', () => {
     mockCall.mockResolvedValue({ created: true });
     const h = renderActions();
     await act(async () => {
-      await h.get().addEntry({ category: 'person', name: 'Sarah', details: 'Daughter' });
+      await h.get().addEntry('entry', { category: 'person', name: 'Sarah', details: 'Daughter' });
       await h.get().addTopic({ topic: 'money', guidance: 'G' });
       await h.get().addFact('Likes tea');
       await h.get().verifyFact('f1' as never);
@@ -145,7 +159,7 @@ describe('useProfileActions', () => {
     const h = renderActions();
     let ok = false;
     await act(async () => {
-      ok = await h.get().addEntry({ category: 'person', name: 'Sarah' });
+      ok = await h.get().addEntry('entry', { category: 'person', name: 'Sarah' });
     });
     expect(ok).toBe(true);
     expect(h.get().states['add:entry']).toEqual({ status: 'notice', message: 'Already saved.' });

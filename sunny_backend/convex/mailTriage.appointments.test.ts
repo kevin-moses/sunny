@@ -161,7 +161,13 @@ describe("an appointment email", () => {
       receivedAt: email.receivedAt,
     };
     const apply = (attempt: number) =>
-      h.t.mutation(internal.mailTriage.applyTriage, { itemId, attempt, ics: null, triaged });
+      h.t.mutation(internal.mailTriage.applyTriage, {
+        itemId,
+        attempt,
+        ics: null,
+        triaged,
+        phone: null,
+      });
 
     await h.t.mutation(internal.mailTriage.claimItem, { itemId });
     vi.setSystemTime(NOW + 11 * MINUTE_MS);
@@ -244,6 +250,24 @@ describe("an appointment email", () => {
       startTime: "10:00",
       place: "Lakeside Eye Care",
     });
+  });
+
+  test("a reschedule removes the leave plan a caregiver set and tells them in chat", async () => {
+    const h = await setup();
+    const eventId = await insertEvent(h.t, h.householdId, {
+      title: "Eye exam",
+      startsOn: "2026-12-10",
+      startTime: "14:15",
+      leaveAt: "13:30",
+      driver: "Sarah",
+    });
+    await triageEmail(h, clinic(), MOVED_EYE_EXAM);
+    const event = (await rows(h, "events")).find((e) => e._id === eventId)!;
+    expect(event).toMatchObject({ startTime: "10:00" });
+    expect([event.leaveAt, event.driver]).toEqual([undefined, undefined]);
+    expect((await rows(h, "chatPosts")).map((p) => p.body)).toContainEqual(
+      expect.stringMatching(/^An email changed "Eye exam".*\n.*\(leave at 1:30 PM\)/),
+    );
   });
 
   test("an unverified sender's reschedule escalates and moves nothing", async () => {

@@ -21,6 +21,10 @@ export const DEVICE_KEYS = ["done", "talk"] as const;
 export const deviceKey = v.union(...DEVICE_KEYS.map((key) => v.literal(key)));
 export type DeviceKey = Infer<typeof deviceKey>;
 
+export const CAROUSEL_PAGES = ["now", "today", "know"] as const;
+export const carouselPage = v.union(...CAROUSEL_PAGES.map((page) => v.literal(page)));
+export type CarouselPage = Infer<typeof carouselPage>;
+
 export const DEVICE_VIAS = ["button", "widget", "live_activity", "phone_app"] as const;
 export const deviceVia = v.union(...DEVICE_VIAS.map((via) => v.literal(via)));
 export type DeviceVia = Infer<typeof deviceVia>;
@@ -200,7 +204,22 @@ export const lifeCategory = v.union(
   v.literal("other"),
 );
 
+export type LifeCategory = Infer<typeof lifeCategory>;
+
 export const LIFE_CATEGORIES: readonly string[] = lifeCategory.members.map((m) => m.value);
+
+export const wallSetting = v.union(
+  v.object({ show: v.literal("always") }),
+  v.object({ show: v.literal("until"), date: v.string() }),
+  v.object({ show: v.literal("on"), date: v.string() }),
+);
+export type WallSetting = Infer<typeof wallSetting>;
+
+export const nowPin = v.object({ from: v.string(), to: v.union(v.string(), v.null()) });
+export type NowPin = Infer<typeof nowPin>;
+
+export const storedNowPin = nowPin.extend({ pinnedAt: v.number() });
+export type StoredNowPin = Infer<typeof storedNowPin>;
 
 export const memorySource = v.union(v.literal("caregiver"), v.literal("senior"));
 
@@ -392,6 +411,61 @@ export const verdictKind = v.union(
 );
 export type VerdictKind = Infer<typeof verdictKind>;
 
+export const phoneTarget = v.union(
+  v.object({ kind: v.literal("entry"), entryId: v.id("lifeProfileEntries"), name: v.string() }),
+  v.object({ kind: v.literal("office"), name: v.string() }),
+);
+export type PhoneTarget = Infer<typeof phoneTarget>;
+
+export const phoneFinding = v.object({
+  rule: v.string(),
+  offer: v.union(
+    v.null(),
+    v.object({
+      phone: v.string(),
+      target: phoneTarget,
+      previousPhone: v.union(v.null(), v.string()),
+      saysChanged: v.boolean(),
+    }),
+  ),
+});
+export type PhoneFinding = Infer<typeof phoneFinding>;
+
+const phoneOnEntry = v.object({
+  phone: v.union(v.null(), v.string()),
+  wall: v.union(v.null(), wallSetting),
+  nowPin: v.union(v.null(), storedNowPin),
+});
+export type PhoneOnEntry = Infer<typeof phoneOnEntry>;
+
+const entrySnapshot = v.object({
+  ...phoneOnEntry.fields,
+  category: lifeCategory,
+  name: v.string(),
+  details: v.union(v.null(), v.string()),
+});
+export type EntrySnapshot = Infer<typeof entrySnapshot>;
+
+export const phoneOfferState = v.union(
+  v.object({ kind: v.literal("pending") }),
+  v.object({
+    kind: v.literal("approved"),
+    by: v.string(),
+    at: v.number(),
+    entryId: v.id("lifeProfileEntries"),
+    before: v.union(v.null(), phoneOnEntry),
+    after: entrySnapshot,
+  }),
+  v.object({ kind: v.literal("kept"), by: v.string(), at: v.number() }),
+  v.object({ kind: v.literal("undone"), by: v.string(), at: v.number() }),
+  v.object({
+    kind: v.literal("superseded"),
+    because: literals("newer_offer", "entry_changed"),
+    at: v.number(),
+  }),
+);
+export type PhoneOfferState = Infer<typeof phoneOfferState>;
+
 export const mailEffectRecord = v.union(
   v.object({ kind: v.literal("event_added"), eventId: v.id("events") }),
   v.object({
@@ -412,6 +486,11 @@ export const mailEffectRecord = v.union(
     pushed: v.boolean(),
     eventId: v.optional(v.id("events")),
     proposed: v.optional(proposed),
+  }),
+  v.object({
+    kind: v.literal("phone_offered"),
+    offerId: v.id("phoneOffers"),
+    pushed: v.boolean(),
   }),
 );
 export type MailEffectRecord = Infer<typeof mailEffectRecord>;
@@ -445,3 +524,6 @@ export const pushStateReport = v.object({
 export type PushStateReport = Infer<typeof pushStateReport>;
 
 export const reportedPushToken = v.object({ token: v.string() });
+
+export const shownNumber = v.object({ entryId: v.id("lifeProfileEntries"), phone: v.string() });
+export type ShownNumber = Infer<typeof shownNumber>;

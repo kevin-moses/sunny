@@ -2,7 +2,7 @@ import { HOUR, RateLimiter } from "@convex-dev/rate-limiter";
 import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { addEventCore, updateEventCore } from "../calendar";
+import { addEventCore } from "../calendar";
 import type { Actor } from "./access";
 import { postMail } from "./chatPosts";
 import { insertNotification, pushToCaregivers } from "./delivery";
@@ -10,9 +10,11 @@ import { linkOf } from "./mailFacts";
 import { linkDomain } from "./mailLinks";
 import { appointmentTitle } from "./mailTypes";
 import type { MailEffect, PolicyFacts } from "./mailTypes";
+import { followOutsideChange } from "./movedEvent";
 import type { MailEffectRecord } from "./validators";
+import { refreshWall } from "./wallRefresh";
 
-const MAIL_AGENT: Actor = { kind: "agent" };
+export const MAIL_AGENT: Actor = { kind: "agent" };
 const SENIOR_NOTE_TITLE = "Sunny";
 
 const rateLimiter = new RateLimiter(components.rateLimiter, {
@@ -72,6 +74,25 @@ async function postToCaregivers(
   await ctx.db.patch(item._id, { caregiverPost: { postId, line: effect.line } });
 }
 
+export async function pushEscalation(
+  ctx: MutationCtx,
+  household: Doc<"households">,
+  item: Doc<"mailItems">,
+  body: string,
+): Promise<boolean> {
+  return await pushToCaregivers(
+    ctx,
+    household,
+    {
+      kind: "mail_escalation",
+      title: `Email for ${household.seniorPreferredName} needs you`,
+      body,
+      payload: { mailItemId: item._id },
+    },
+    async () => (await rateLimiter.limit(ctx, "mailEscalationPush", { key: household._id })).ok,
+  );
+}
+
 const HANDLERS: Handlers = {
   add_event: async (scope, effect) => {
     const { date, time, durationMinutes } = effect.appointment;
@@ -93,11 +114,12 @@ const HANDLERS: Handlers = {
   reschedule_event: async (scope, effect) => {
     const event = eventOf(scope, effect.eventId);
     const { date, time, durationMinutes } = effect.appointment;
-    await updateEventCore(
+    await followOutsideChange(
       scope.ctx,
+      "An email",
       MAIL_AGENT,
-      scope.household._id,
-      event._id,
+      scope.household,
+      event,
       {
         onDate: date,
         startTime: time,
@@ -142,6 +164,7 @@ const HANDLERS: Handlers = {
         seniorNoteId: noteId,
       });
     }
+    await refreshWall(ctx, household._id, scope.facts.now);
     return { kind: "senior_note", noteId };
   },
   tell_caregivers: async (scope, effect) => {
@@ -159,19 +182,7 @@ const HANDLERS: Handlers = {
   escalate: async (scope, effect) => {
     const { ctx, household } = scope;
     await postToCaregivers(scope, effect);
-    const pushed =
-      effect.push &&
-      (await pushToCaregivers(
-        ctx,
-        household,
-        {
-          kind: "mail_escalation",
-          title: `Email for ${household.seniorPreferredName} needs you`,
-          body: effect.notice,
-          payload: { mailItemId: scope.item._id },
-        },
-        async () => (await rateLimiter.limit(ctx, "mailEscalationPush", { key: household._id })).ok,
-      ));
+    const pushed = effect.push && (await pushEscalation(ctx, household, scope.item, effect.notice));
     return {
       kind: "escalated",
       reason: effect.reason,

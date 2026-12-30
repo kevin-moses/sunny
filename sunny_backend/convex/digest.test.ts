@@ -613,7 +613,7 @@ describe("chat thread", () => {
       });
     }
     const read = async (limit: number) =>
-      await f.t.run(async (ctx) => await recentPosts(ctx, f.householdId, limit));
+      await f.t.run(async (ctx) => await recentPosts(ctx, f.householdId, limit, true));
     expect((await read(10)).map((p) => p.localDate)).toEqual([
       "2026-11-03",
       "2026-11-02",

@@ -11,13 +11,17 @@ export function isDueEntry(e: Pick<TodayEntry, "state">): boolean {
   return e.state === "due" || e.state === "escalated";
 }
 
+export function isDue(task: Pick<TodayEntry, "state" | "scheduledTime">): boolean {
+  return isDueEntry(task) && !isAnytimeInstance(task);
+}
+
 export function pickDueEntry(
   today: TodayEntry[],
   said: string | null | undefined,
 ): DuePickStatus | { entry: TodayEntry } {
   const label = searchWords(said);
   if (label === "") {
-    const entry = today.find((e) => isDueEntry(e) && !isAnytimeInstance(e));
+    const entry = today.find(isDue);
     return entry ? { entry } : { status: "nothing_due" };
   }
   const matches = today.filter((e) => e.displayLabel.toLowerCase().includes(label));

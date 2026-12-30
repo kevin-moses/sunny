@@ -1,8 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_SCREEN, FRAME_PAGES, renderFrame } from "../convex/lib/frame";
+import { DEFAULT_SCREEN, renderFrame } from "../convex/lib/frame";
 import { FRAME_CASES } from "../convex/lib/frameFixtures.helpers";
 import { encodePacked } from "../convex/lib/framePacked";
+import { CAROUSEL_PAGES } from "../convex/lib/validators";
 
 const OUTPUT = fileURLToPath(
   new URL("../../sunny_display/test_sketches/grey_frame/frame_data.h", import.meta.url),
@@ -21,10 +22,10 @@ function header(bytes: Uint8Array): string {
 
 const [caseName = "due", pageName = "now"] = process.argv.slice(2);
 const frameCase = FRAME_CASES.find((c) => c.name === caseName);
-const page = FRAME_PAGES.find((p) => p === pageName);
+const page = CAROUSEL_PAGES.find((p) => p === pageName);
 if (frameCase === undefined || page === undefined) {
   const cases = FRAME_CASES.map((c) => c.name).join(", ");
-  throw new Error(`Pick a case (${cases}) and a page (${FRAME_PAGES.join(", ")})`);
+  throw new Error(`Pick a case (${cases}) and a page (${CAROUSEL_PAGES.join(", ")})`);
 }
 
 const packed = encodePacked(renderFrame(frameCase.state, DEFAULT_SCREEN, page));

@@ -2,7 +2,7 @@ import type { DeviceIcon } from "./deviceWording";
 import { Path, addCircle, addPolyline, addRoundRect, addSegment } from "./frameRaster";
 import type { Canvas, Paint } from "./frameRaster";
 
-export type FrameIcon = DeviceIcon | "checkmark" | "mic" | "walk";
+export type FrameIcon = DeviceIcon | "checkmark" | "walk";
 
 interface Box {
   x: number;
@@ -110,18 +110,6 @@ export function drawIcon(
       circle(canvas, box, 0.5, 0.5, 0.44, paint);
       circle(canvas, box, 0.5, 0.5, 0.33, background);
       line(canvas, box, [0.5, 0.28, 0.5, 0.5, 0.66, 0.6], 0.09, paint);
-      return;
-    case "mic":
-      roundRect(canvas, box, [0.33, 0.06, 0.34, 0.54, 0.17], paint);
-      roundRect(canvas, box, [0.42, 0.15, 0.16, 0.36, 0.08], background);
-      line(
-        canvas,
-        box,
-        [0.2, 0.42, 0.22, 0.56, 0.32, 0.67, 0.5, 0.72, 0.68, 0.67, 0.78, 0.56, 0.8, 0.42],
-        0.09,
-        paint,
-      );
-      line(canvas, box, [0.5, 0.72, 0.5, 0.92], 0.09, paint);
       return;
     case "walk":
       circle(canvas, box, 0.58, 0.12, 0.1, paint);

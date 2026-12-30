@@ -28,6 +28,10 @@ export interface TextStyle {
   lineHeight: number;
 }
 
+export function scaled(style: TextStyle, scale: number): TextStyle {
+  return { ...style, size: style.size * scale, lineHeight: style.lineHeight * scale };
+}
+
 const faces = new Map<FaceName, Face>();
 
 function face(name: FaceName): Face {
@@ -110,23 +114,44 @@ const SUBSTITUTIONS = new Map<string, string>([
   ["\u0167", "t"],
 ]);
 
-export function cleanText(text: string): string {
+const PRINTABLE_ASCII = /^[ -~]*$/;
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+interface Cleaned {
+  text: string;
+  isWhole: boolean;
+}
+
+function clean(text: string): Cleaned {
+  if (PRINTABLE_ASCII.test(text)) return { text: oneLine(text), isWhole: true };
   const { glyphs } = face("regular");
   const drawable = (ch: string): boolean => glyphs.has(ch.codePointAt(0)!);
   let out = "";
+  let isWhole = true;
   for (const ch of text.normalize("NFC")) {
     const written = SUBSTITUTIONS.get(ch);
     if (written !== undefined) out += written;
     else if (/\s/.test(ch)) out += " ";
     else if (drawable(ch)) out += ch;
     else {
-      out += Array.from(ch.normalize("NFKD"))
+      const parts = Array.from(ch.normalize("NFKD"))
         .map((part) => SUBSTITUTIONS.get(part) ?? part)
-        .filter((part) => !/\p{M}/u.test(part) && Array.from(part).every(drawable))
-        .join("");
+        .filter((part) => !/\p{M}/u.test(part));
+      const drawn = parts.filter((part) => Array.from(part).every(drawable));
+      if (drawn.length < parts.length && LETTER_OR_DIGIT.test(ch)) isWhole = false;
+      out += drawn.join("");
     }
   }
-  return oneLine(out);
+  return { text: oneLine(out), isWhole };
+}
+
+export function cleanText(text: string): string {
+  return clean(text).text;
+}
+
+export function drawableText(text: string): string | null {
+  const { text: drawn, isWhole } = clean(text);
+  return isWhole && LETTER_OR_DIGIT.test(drawn) ? drawn : null;
 }
 
 interface Walk {
@@ -194,6 +219,20 @@ function truncate(text: string, style: TextStyle, maxWidth: number): string {
   return ELLIPSIS;
 }
 
+export function clipAtWord(text: string, style: TextStyle, maxWidth: number): string {
+  if (measure(text, style) <= maxWidth) return text;
+  const mark = face(style.face).glyphs.has(ELLIPSIS.codePointAt(0)!) ? ELLIPSIS : "";
+  const words = text.split(" ");
+  for (let count = words.length - 1; count > 0; count -= 1) {
+    const kept = words
+      .slice(0, count)
+      .join(" ")
+      .replace(/[\s.,;:(-]+$/, "");
+    if (kept !== "" && measure(`${kept}${mark}`, style) <= maxWidth) return `${kept}${mark}`;
+  }
+  return truncate(text, style, maxWidth);
+}
+
 export interface Lines {
   lines: string[];
   truncated: boolean;
@@ -240,7 +279,7 @@ export function fitText(
 ): { style: TextStyle } & Lines {
   for (let step = 0; ; step += 1) {
     const scale = Math.max(minScale, 1 - step * 0.05);
-    const sized = { ...style, size: style.size * scale, lineHeight: style.lineHeight * scale };
+    const sized = scaled(style, scale);
     const broken = breakLines(text, sized, maxWidth, maxLines);
     if (!broken.truncated || scale <= minScale || step >= 20) return { style: sized, ...broken };
   }

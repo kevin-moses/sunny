@@ -11,6 +11,8 @@ import {
   mailEffectRecord,
   mailItemState,
   mailSender,
+  phoneOfferState,
+  phoneTarget,
   verdictKind,
   jevAnswers,
   oauthPurpose,
@@ -18,6 +20,7 @@ import {
   agentRequestStatus,
   confirmVia,
   deliveryChannel,
+  carouselPage,
   deviceKey,
   deviceKind,
   deviceScreen,
@@ -41,8 +44,17 @@ import {
   toolCall,
   feedAppointment,
   feedFailureCause,
+  shownNumber,
+  storedNowPin,
+  wallSetting,
 } from "./lib/validators";
 import { serviceHoldRow } from "./lib/serviceHolds";
+
+const shownPage = v.object({
+  version: v.optional(v.string()),
+  had: v.array(shownNumber),
+  mayHave: v.array(shownNumber),
+});
 
 export default defineSchema({
   households: defineTable({
@@ -104,11 +116,17 @@ export default defineSchema({
     tokenRevokedAt: v.optional(v.number()),
     screen: v.optional(deviceScreen),
     keys: v.optional(v.array(deviceKey)),
+    pages: v.optional(v.array(carouselPage)),
     firmware: v.optional(v.string()),
   })
     .index("by_user", ["userId"])
     .index("by_household", ["householdId"])
     .index("by_token_hash", ["tokenHash"]),
+
+  displayFetches: defineTable({
+    deviceId: v.id("devices"),
+    shown: v.object({ now: v.optional(shownPage), know: v.optional(shownPage) }),
+  }).index("by_device", ["deviceId"]),
 
   pushTokens: defineTable({
     userId: v.string(),
@@ -295,6 +313,7 @@ export default defineSchema({
         localDate: v.string(),
         mailItemId: v.id("mailItems"),
         mailHeader: v.optional(displayHeader),
+        phoneOfferId: v.optional(v.id("phoneOffers")),
       }),
       v.object({
         householdId: v.id("households"),
@@ -414,13 +433,31 @@ export default defineSchema({
     escalatedAt: v.optional(v.number()),
     calendarChangedAt: v.optional(v.number()),
     classifier: v.optional(classifierRecord),
+    phoneRule: v.optional(v.string()),
     caregiverPost: v.optional(v.object({ postId: v.id("chatPosts"), line: v.string() })),
   })
     .index("by_household_account_gmail", ["householdId", "account", "gmailId"])
     .index("by_state_lease", ["state", "leaseUntil"])
     .index("by_household_received", ["householdId", "receivedAt"])
+    .index("by_household_sender", ["householdId", "sender.address", "receivedAt"])
     .index("by_household_escalated", ["householdId", "escalatedAt"])
     .index("by_household_calendar_changed", ["householdId", "calendarChangedAt"]),
+
+  phoneOffers: defineTable({
+    householdId: v.id("households"),
+    mailItemId: v.id("mailItems"),
+    target: phoneTarget,
+    targetKey: v.string(),
+    phone: v.string(),
+    previousPhone: v.union(v.null(), v.string()),
+    saysChanged: v.boolean(),
+    senderIsNew: v.boolean(),
+    receivedAt: v.number(),
+    state: phoneOfferState,
+  })
+    .index("by_household", ["householdId"])
+    .index("by_household_target", ["householdId", "targetKey"])
+    .index("by_household_state", ["householdId", "state.kind"]),
 
   seniorNotes: defineTable({
     householdId: v.id("households"),
@@ -489,6 +526,17 @@ export default defineSchema({
     place: v.optional(v.string()),
     visitorName: v.optional(v.string()),
     notes: v.optional(v.string()),
+    leaveAt: v.optional(v.string()),
+    driver: v.optional(v.string()),
+    directions: v.optional(v.array(v.string())),
+    offCalendar: v.optional(
+      v.object({
+        startTime: v.string(),
+        dates: v.array(v.string()),
+        ended: v.array(v.object({ weekday: v.number(), from: v.string(), stillOn: v.boolean() })),
+        stillOn: v.array(v.string()),
+      }),
+    ),
     repeatDays: v.optional(v.array(v.number())),
     repeatUntil: v.optional(v.string()),
     createdVia: actorKind,
@@ -518,7 +566,20 @@ export default defineSchema({
     category: lifeCategory,
     name: v.string(),
     details: v.optional(v.string()),
+    phone: v.optional(v.string()),
+    wall: v.optional(wallSetting),
+    nowPin: v.optional(storedNowPin),
     createdBy: v.optional(v.string()),
+  }).index("by_household", ["householdId"]),
+
+  wallRankings: defineTable({
+    householdId: v.id("households"),
+    localDate: v.string(),
+    fingerprint: v.union(v.string(), v.null()),
+    scores: v.array(v.object({ noteKey: v.string(), score: v.number() })),
+    picks: v.array(v.id("lifeProfileEntries")),
+    slots: v.array(v.union(v.id("lifeProfileEntries"), v.null())),
+    refreshQueued: v.boolean(),
   }).index("by_household", ["householdId"]),
 
   sensitiveTopics: defineTable({

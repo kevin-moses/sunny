@@ -28,6 +28,8 @@ export type AgentRequest = Extract<ChatItem, { type: 'request' }>;
 
 export type ChatPost = Extract<ChatItem, { type: 'post' }>;
 
+export type PhoneOffer = NonNullable<ChatPost['phoneOffer']>;
+
 export type MailHeader = NonNullable<ChatPost['mailHeader']>;
 
 export const DIGEST_LABEL = 'Daily summary';
@@ -256,16 +258,35 @@ function taskRow(task: DayTask, options: { id: string; userId: string | null }):
   };
 }
 
+export function travelParts({
+  driver,
+  directions,
+}: Pick<EventOccurrence, 'driver' | 'directions'>): string[] {
+  return [
+    ...(driver === null ? [] : [`${driver} is driving`]),
+    ...(directions ?? []).map((step, i) => `${i + 1}. ${step.replace(/\.$/, '')}`),
+  ];
+}
+
+function leavingDetail(event: EventOccurrence): string | null {
+  const parts = [
+    ...(event.leaveAt === null ? [] : [`Leave at ${displayTime(event.leaveAt)}`]),
+    ...travelParts(event),
+  ];
+  return parts.length === 0 ? null : `${parts.join('. ')}.`;
+}
+
 function eventRow(event: EventOccurrence, id: string): EventRowData {
   const time = displayTime(event.startTime);
   const label = eventDetails(event, event.label);
+  const detail = leavingDetail(event);
   return {
     kind: 'event',
     id,
     time,
     label,
-    detail: null,
-    accessibilityLabel: spokenLabel({ time, label, status: '', detail: null, note: null }),
+    detail,
+    accessibilityLabel: spokenLabel({ time, label, status: '', detail, note: null }),
   };
 }
 
@@ -408,6 +429,7 @@ export interface TranscriptEntry {
   speaker: string | null;
   label: string | null;
   wording: TaskWording | null;
+  phoneOffer: PhoneOffer | null;
 }
 
 export function otherTimesCaption(wording: TaskWording): string | null {
@@ -467,9 +489,16 @@ function requestEntries(request: AgentRequest, userId: string | null): Transcrip
       speaker: messageSpeaker(request.requestedBy, request.requestedByName, userId),
       label: null,
       wording: null,
+      phoneOffer: null,
     },
   ];
-  const line = { id: `${request.id}-status`, speaker: null, label: null, wording: null };
+  const line = {
+    id: `${request.id}-status`,
+    speaker: null,
+    label: null,
+    wording: null,
+    phoneOffer: null,
+  };
   if (request.status === 'queued' || request.status === 'running') {
     entries.push({ ...line, kind: 'working', text: WORKING_TEXT });
   } else if (request.status === 'failed') {
@@ -503,6 +532,7 @@ function postEntry(post: ChatPost): TranscriptEntry {
     speaker: null,
     label: null,
     wording: null,
+    phoneOffer: post.phoneOffer,
   } as const;
   switch (post.kind) {
     case 'digest':

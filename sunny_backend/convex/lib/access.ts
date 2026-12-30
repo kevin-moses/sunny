@@ -119,14 +119,21 @@ export async function memberNames(
   return new Map(members.map((m) => [m.userId, m.displayName]));
 }
 
+export async function householdDevices(
+  ctx: QueryCtx,
+  householdId: Id<"households">,
+): Promise<Doc<"devices">[]> {
+  return await ctx.db
+    .query("devices")
+    .withIndex("by_household", (q) => q.eq("householdId", householdId))
+    .collect();
+}
+
 export async function seniorPhones(
   ctx: QueryCtx,
   householdId: Id<"households">,
 ): Promise<Doc<"devices">[]> {
-  const devices = await ctx.db
-    .query("devices")
-    .withIndex("by_household", (q) => q.eq("householdId", householdId))
-    .collect();
+  const devices = await householdDevices(ctx, householdId);
   return devices.filter((device) => device.kind === "senior_phone");
 }
 

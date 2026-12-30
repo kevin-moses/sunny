@@ -5,7 +5,6 @@ import { frameDoneTarget } from "./deviceState";
 import {
   DEFAULT_SCREEN,
   DRAWABLE_SCREEN,
-  FRAME_PAGES,
   FRAME_RENDERER_VERSION,
   buildFrameModel,
   drawFrame,
@@ -19,7 +18,9 @@ import {
   FRAME_CASES,
   FRAME_SCREENS,
   at,
+  caseState,
   dayState,
+  expectSameFrame,
   fixtureEvent,
   fixtureTask,
   stepsState,
@@ -29,8 +30,9 @@ import { PACKED_HEADER_BYTES, encodePacked, packBits, packPixels } from "./frame
 import { decodePacked, readPackedHeader } from "./framePackedDecoder.helpers";
 import { encodePng } from "./framePng";
 import { Path } from "./frameRaster";
-import { breakLines, cleanText, fitText, measure } from "./frameText";
-import type { DeviceKey } from "./validators";
+import { breakLines, cleanText, clipAtWord, fitText, measure } from "./frameText";
+import { CAROUSEL_PAGES } from "./validators";
+import { isBareWall } from "./wall";
 
 const GOLDENS = new URL("./frameGoldens/", import.meta.url);
 
@@ -40,12 +42,6 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-function caseState(name: string): DeviceState {
-  const found = FRAME_CASES.find((c) => c.name === name);
-  if (found === undefined) throw new Error(`no case ${name}`);
-  return found.state;
-}
 
 function goldenName(name: string, page: string, screen: Screen): string {
   return `${name}-${page}-${screen.width}x${screen.height}x${screen.greys}.png`;
@@ -112,15 +108,6 @@ function crc32(data: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function expectSameFrame(actual: Frame, expected: Frame): void {
-  expect([actual.width, actual.height, actual.greys]).toEqual([
-    expected.width,
-    expected.height,
-    expected.greys,
-  ]);
-  expect(Buffer.from(actual.levels).equals(Buffer.from(expected.levels))).toBe(true);
-}
-
 async function sha256(data: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", data as Uint8Array<ArrayBuffer>);
   return Buffer.from(digest).toString("hex");
@@ -138,7 +125,8 @@ describe("goldens", () => {
   const preview = process.env.FRAME_PREVIEW_DIR;
   for (const { name, state } of FRAME_CASES) {
     for (const screen of FRAME_SCREENS) {
-      for (const page of FRAME_PAGES) {
+      for (const page of CAROUSEL_PAGES) {
+        if (page === "know" && isBareWall(state.wall)) continue;
         const file = goldenName(name, page, screen);
         it(`${file} matches its golden`, () => {
           const png = encodePng(renderFrame(state, screen, page));
@@ -206,7 +194,7 @@ describe("the wall display's rules", () => {
     const now = buildFrameModel(state, "now");
     expect(now).toMatchObject({
       now: { kind: "clear", allDone: false },
-      next: { title: "Morning pills", when: "8:00", icon: "pills", initial: null },
+      next: { title: "Morning pills", tail: " at 8:00" },
     });
     const today = buildFrameModel(state, "today");
     expect(today.page === "today" && today.rows.map((r) => r.mark)).toEqual([
@@ -224,7 +212,7 @@ describe("the wall display's rules", () => {
     const model = buildFrameModel(caseState("early-after-event"), "now");
     expect(model).toMatchObject({
       now: { kind: "clear", allDone: false },
-      next: { title: "Nurse Joan visits", when: "7:45", initial: "J", icon: null },
+      next: { title: "Nurse Joan visits", tail: " at 7:45" },
     });
   });
 
@@ -240,7 +228,7 @@ describe("the wall display's rules", () => {
       2,
     );
     expect(buildFrameModel(state, "now")).toMatchObject({
-      next: { title: "Morning pills", when: "8:15" },
+      next: { title: "Morning pills", tail: " at 8:15" },
     });
   });
 
@@ -253,7 +241,7 @@ describe("the wall display's rules", () => {
       nextUp: early.nextUpAfterDue,
       rows: early.rows.map((r) => ({ ...r, mark: "none" })),
     };
-    for (const page of FRAME_PAGES) {
+    for (const page of CAROUSEL_PAGES) {
       expectSameFrame(
         renderFrame(early, DEFAULT_SCREEN, page),
         renderFrame(plain, DEFAULT_SCREEN, page),
@@ -268,7 +256,6 @@ describe("the wall display's rules", () => {
         kind: "task",
         tab: "Now  \u00b7  8:00",
         label: "Morning pills",
-        prompts: [{ key: "Done" }],
       },
       next: { title: "Walk around the block" },
     });
@@ -317,27 +304,24 @@ describe("the wall display's rules", () => {
     expect(buildFrameModel(caseState("overdue"), "now")).toMatchObject({
       now: {
         tab: "Still to do  \u00b7  8:00",
-        prompts: [{ key: "Done" }, { key: "Talk" }],
         icon: null,
       },
     });
   });
 
-  it("names a multi-step task on its tab, draws the state's step, and offers Talk when overdue", () => {
+  it("names a multi-step task on its tab, and draws the state's step", () => {
     expect(buildFrameModel(stepsState(2), "now")).toMatchObject({
       now: {
         kind: "steps",
         tab: "Now  \u00b7  Getting ready to go out",
         step: 2,
         steps: ["Put on your coat", "Take your keys", "Lock the door"],
-        prompts: [{ question: "Finished?", key: "Done" }],
       },
     });
     expect(buildFrameModel(caseState("steps"), "now")).toMatchObject({ now: { step: 0 } });
     expect(buildFrameModel(caseState("overdue-steps"), "now")).toMatchObject({
       now: {
         kind: "steps",
-        prompts: [{ key: "Done" }, { key: "Talk" }],
         tab: "Still to do  \u00b7  Getting ready to go out",
       },
     });
@@ -388,46 +372,46 @@ describe("the wall display's rules", () => {
   });
 });
 
-describe("key prompts", () => {
-  function inkBelowTitle(name: string, keys: readonly DeviceKey[]): number {
-    const frame = drawFrame(buildFrameModel(caseState(name), "now", keys), DEFAULT_SCREEN);
-    const { inner, promptsTop } = nowCardGeometry(DEFAULT_SCREEN, 1);
-    let ink = 0;
-    for (let y = Math.floor(promptsTop); y < inner.y + inner.h; y += 1) {
-      for (let x = Math.floor(inner.x); x < inner.x + inner.w; x += 1) {
-        if (frame.levels[y * DEFAULT_SCREEN.width + x] === 0) ink += 1;
-      }
-    }
-    return ink;
+describe("the Next up block", () => {
+  function lineOf(state: DeviceState): string | null {
+    const model = buildFrameModel(state, "now");
+    if (model.page !== "now" || model.next === null) return null;
+    return `${model.next.title}${model.next.tail}`;
   }
 
-  it("draws a prompt only for the keys the device has", () => {
-    for (const name of ["due", "steps"]) {
-      expect(inkBelowTitle(name, [])).toBe(0);
-      expect(inkBelowTitle(name, ["talk"])).toBe(0);
-      expect(inkBelowTitle(name, ["done"])).toBeGreaterThan(0);
+  it("names the day only when the next item is on a later one", () => {
+    const visit = (date: string): DeviceState =>
+      dayState("09:00", { upcoming: [fixtureEvent("v", "11:00", "Sarah visits", "Sarah", date)] });
+    expect(lineOf(caseState("nothing-due"))).toBe("Lunch at 12:30");
+    expect(lineOf(visit("2026-11-08"))).toBe("Sarah visits, tomorrow at 11:00");
+    expect(lineOf(visit("2026-11-12"))).toBe("Sarah visits, Thursday at 11:00");
+    expect(lineOf(caseState("empty-day"))).toBeNull();
+  });
+
+  it("is drawn on the clear, task and steps cards, and leaves the card empty without an item", () => {
+    const { inner, nextTop } = nowCardGeometry(DEFAULT_SCREEN);
+    const ruleIsDrawn = (state: DeviceState): boolean => {
+      const { levels } = renderFrame(state, DEFAULT_SCREEN, "now");
+      const row = (Math.round(nextTop) + 1) * DEFAULT_SCREEN.width;
+      return [inner.x + 2, inner.x + inner.w / 2, inner.x + inner.w - 2].every(
+        (x) => levels[row + Math.round(x)] === 0,
+      );
+    };
+    const withNext = (state: DeviceState): DeviceState => ({
+      ...state,
+      nextUpAfterDue: caseState("due").nextUpAfterDue,
+    });
+    for (const name of ["nothing-due", "due", "steps"]) {
+      expect(ruleIsDrawn(withNext(caseState(name))), name).toBe(true);
+      expect(ruleIsDrawn({ ...caseState(name), nextUpAfterDue: null }), name).toBe(false);
     }
   });
 
-  it("offers Talk alone on an overdue task when Done is missing, and nothing without keys", () => {
-    for (const name of ["overdue", "overdue-steps"]) {
-      const promptKeys = (keys: readonly DeviceKey[]): string[] => {
-        const model = buildFrameModel(caseState(name), "now", keys);
-        if (model.page !== "now" || model.now.kind === "clear") throw new Error("No task is due");
-        return model.now.prompts.map((p) => p.key);
-      };
-      expect(promptKeys(["talk"])).toEqual(["Talk"]);
-      expect(promptKeys([])).toEqual([]);
+  it("carries no key prompt in any model", () => {
+    for (const { state } of FRAME_CASES) {
+      const drawn = JSON.stringify(buildFrameModel(state, "now"));
+      expect(drawn).not.toMatch(/Taken them|Finished\?|Not sure|Press/);
     }
-  });
-
-  it("changes the ETag only when the drawn prompts change", () => {
-    const etag = (page: "now" | "today", keys: readonly DeviceKey[], name = "due"): string =>
-      frameEtag(buildFrameModel(caseState(name), page, keys), DEFAULT_SCREEN, "packed");
-    expect(etag("now", [])).not.toBe(etag("now", ["done", "talk"]));
-    expect(etag("today", [])).toBe(etag("today", ["done", "talk"]));
-    expect(etag("now", ["done"])).toBe(etag("now", ["done", "talk"]));
-    expect(etag("now", [], "nothing-due")).toBe(etag("now", ["done", "talk"], "nothing-due"));
   });
 });
 
@@ -456,7 +440,7 @@ describe("layout: text stays in the Now card (generated cards)", () => {
     label: string,
     pill: string | null,
     steps: boolean,
-  ): { overdue: boolean; state: DeviceState } => {
+  ): DeviceState => {
     const state = overdue ? "escalated" : "due";
     const task = steps
       ? fixtureTask("x", "08:00", label, {
@@ -465,7 +449,7 @@ describe("layout: text stays in the Now card (generated cards)", () => {
           checklistItems: [pill ?? "", "b"],
         })
       : fixtureTask("x", "08:00", label, { type: "medication", state, pillDescription: pill });
-    return { overdue, state: dayState("08:40", { tasks: [task] }) };
+    return dayState("08:40", { tasks: [task, fixtureTask("next", "11:00", phrase(6))] });
   };
   const cards = [
     card(
@@ -493,12 +477,12 @@ describe("layout: text stays in the Now card (generated cards)", () => {
     ),
   ];
 
-  it("no text in the band above the prompts rule, none outside the card", () => {
+  it("no text in the band above the Next up rule, none outside the card", () => {
     const hits: string[] = [];
-    cards.forEach(({ overdue, state }, n) => {
+    cards.forEach((state, n) => {
       for (const screen of screens) {
         const frame = drawFrame(buildFrameModel(state, "now"), screen);
-        const { box, inner, promptsTop } = nowCardGeometry(screen, overdue ? 2 : 1);
+        const { box, inner, nextTop } = nowCardGeometry(screen);
         const scale = Math.min(screen.width / 1194, screen.height / 834);
         const paper = screen.greys - 1;
         const blank = (x0: number, x1: number, y0: number, y1: number): boolean => {
@@ -509,7 +493,7 @@ describe("layout: text stays in the Now card (generated cards)", () => {
           }
           return true;
         };
-        const rule = Math.round(promptsTop);
+        const rule = Math.round(nextTop);
         const band = Math.max(2, Math.floor(12 * scale));
         const left = Math.floor(inner.x);
         const right = Math.ceil(inner.x + inner.w);
@@ -599,7 +583,7 @@ describe("packed format", () => {
   it("round-trips every golden case through the decoder", () => {
     for (const { state } of FRAME_CASES) {
       for (const screen of FRAME_SCREENS) {
-        for (const page of FRAME_PAGES) {
+        for (const page of CAROUSEL_PAGES) {
           const frame = renderFrame(state, screen, page);
           expectSameFrame(decodePacked(encodePacked(frame)), frame);
         }
@@ -727,7 +711,7 @@ describe("frameEtag", () => {
     );
   });
 
-  it("leaves out the icon behind an initial and what a multi-step card does not draw", () => {
+  it("leaves out the icon of the next item and what a multi-step card does not draw", () => {
     const visit = caseState("early-after-event");
     const visitModel = buildFrameModel(visit, "now");
     const otherIcon: DeviceState = {
@@ -746,7 +730,6 @@ describe("frameEtag", () => {
         task: {
           ...task,
           icon: "bell",
-          question: "Taken them?",
           pillDescription: "x",
           time: "9:00",
         },
@@ -811,6 +794,13 @@ describe("text", () => {
     expect(measure(cut.lines[1]!, style)).toBeLessThanOrEqual(width);
   });
 
+  it("cuts one line at a word, without the comma before the ellipsis", () => {
+    const text = "Lunch, then a walk";
+    expect(clipAtWord(text, style, measure(text, style))).toBe(text);
+    expect(clipAtWord(text, style, measure("Lunch, th", style))).toBe("Lunch\u2026");
+    expect(clipAtWord("Abernathy", style, measure("Aberna", style))).toMatch(/^Aber?n?\u2026$/);
+  });
+
   it("breaks a word wider than the line between characters", () => {
     const { lines } = breakLines("Abernathy-Whitfield", style, measure("Aberna", style) + 0.5, 9);
     expect(lines[0]).toBe("Aberna");
@@ -845,7 +835,7 @@ describe("screens", () => {
     ];
     for (const screen of screens) {
       for (const { state } of FRAME_CASES) {
-        for (const page of FRAME_PAGES) {
+        for (const page of CAROUSEL_PAGES) {
           const frame = renderFrame(state, screen, page);
           expect(frame.levels.length).toBe(screen.width * screen.height);
           expect(Math.max(...frame.levels.subarray(0, 1000))).toBe(screen.greys - 1);

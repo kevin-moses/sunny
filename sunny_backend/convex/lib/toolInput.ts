@@ -38,12 +38,15 @@ export function booleanField(value: unknown, key: string): boolean {
   return value;
 }
 
-export function changesOf(input: Record<string, unknown>): Record<string, unknown> {
-  const changes = input.changes;
-  if (!changes || typeof changes !== "object" || Array.isArray(changes)) {
-    throw appError("invalid", "changes must be an object");
+export function objectField(value: unknown, key: string): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw appError("invalid", `${key} must be an object`);
   }
-  return changes as Record<string, unknown>;
+  return value as Record<string, unknown>;
+}
+
+export function changesOf(input: Record<string, unknown>): Record<string, unknown> {
+  return objectField(input.changes, "changes");
 }
 
 export function rejectUnknownKeys(

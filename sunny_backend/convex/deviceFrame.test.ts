@@ -6,7 +6,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { DONE_INSTANCE_HEADER } from "./deviceApi";
 import { loadDeviceState } from "./lib/deviceState";
-import { DEFAULT_SCREEN, buildFrameModel, drawFrame, renderFrame } from "./lib/frame";
+import { DEFAULT_SCREEN, drawFrame, renderFrame } from "./lib/frame";
 import type { Screen } from "./lib/frame";
 import { decodePacked } from "./lib/framePackedDecoder.helpers";
 import { encodePng } from "./lib/framePng";
@@ -172,17 +172,14 @@ describe("GET /device/frame", () => {
     expect([frame.width, frame.height, frame.greys]).toEqual([800, 480, 2]);
   });
 
-  test("draws no key prompts for a device that reported no keys", async () => {
+  test("draws the same frame whatever keys the device reports", async () => {
     const t = makeBackend();
-    const { householdId, instanceId, token } = await household(t, "", "Morning pills");
+    const { instanceId, token } = await household(t, "", "Morning pills");
     await t.run(async (ctx) => await ctx.db.patch(instanceId, { state: "due" }));
     const before = await getFrame(t, token, "page=now&format=png");
     await reportInfo(t, token, { keys: [] });
     const after = await getFrame(t, token, "page=now&format=png");
-    expect(after.headers.get("ETag")).not.toBe(before.headers.get("ETag"));
-    const state = await t.run(async (ctx) => await loadDeviceState(ctx, householdId, Date.now()));
-    const keyless = drawFrame(buildFrameModel(state, "now", []), DEFAULT_SCREEN);
-    expect(await bytesOf(after)).toEqual(encodePng(keyless));
+    expect(after.headers.get("ETag")).toBe(before.headers.get("ETag"));
   });
 
   test("answers a matching If-None-Match with 304; the ETag differs by page and format", async () => {
