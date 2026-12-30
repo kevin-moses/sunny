@@ -1,0 +1,11 @@
+{
+  "name": "sunny-sun-lab",
+  "private": true,
+  "scripts": {
+    "build": "node build.js",
+    "verify": "node verify/parity.js"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

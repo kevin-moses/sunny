@@ -1,14 +1,13 @@
 import { useState } from 'react';
-import { Text, TextInput } from 'react-native';
+import { Text } from 'react-native';
 
 import { pair } from '../backend/pairing';
 import { errorMessage } from '../errors';
+import { FormInput } from '../components/FormInput';
 import { FormScreen, formStyles } from '../components/FormScreen';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { TextButton } from '../components/TextButton';
 import { useBusyAction } from '../components/useBusyAction';
-import { colors } from '../theme/colors';
-import { useTheme } from '../theme/ThemeProvider';
 
 const CODE_LENGTH = 8;
 
@@ -17,7 +16,6 @@ interface PairingScreenProps {
 }
 
 export function PairingScreen({ onBack }: PairingScreenProps = {}) {
-  const theme = useTheme();
   const [code, setCode] = useState('');
   const [connected, setConnected] = useState(false);
   const { message, run } = useBusyAction(errorMessage);
@@ -34,16 +32,15 @@ export function PairingScreen({ onBack }: PairingScreenProps = {}) {
       title="Connect to your family"
       subtitle="Enter the code from the Sunny caregiver app."
     >
-      <TextInput
+      <FormInput
+        code
         accessibilityLabel="Join code"
         value={code}
         onChangeText={setCode}
         placeholder="Code"
-        placeholderTextColor={colors.secondaryText}
         autoCapitalize="characters"
         autoCorrect={false}
         autoFocus
-        style={[formStyles.input, formStyles.codeInput, { borderRadius: theme.cornerRadius }]}
       />
       {message !== null && <Text style={formStyles.error}>{message}</Text>}
       <PrimaryButton

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sunny sun lab</title>
+    <meta
+      name="claude:search"
+      content="A tuning bench for seven animated sun backgrounds on black, shown behind the Sunny app's setup screens in a phone frame. Pick a design, drag sliders for height, light, colour and motion, play a sunrise, and copy the settings or the Metal source. Shader playground, WebGL demo."
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;800&family=Literata:wght@700&display=swap"
+    />
+    <style>
+      /*STYLE*/
+    </style>
+  </head>
+  <body>
+    <main>
+      <section id="stage">
+        <div id="phone">
+          <canvas id="view" aria-label="Animated sun background"></canvas>
+          <div id="screen"></div>
+          <p id="failure" role="alert" hidden></p>
+        </div>
+      </section>
+      <section id="bench">
+        <header>
+          <h1 id="name"></h1>
+          <p id="about"></p>
+        </header>
+        <nav id="designs" aria-label="Designs"></nav>
+        <div class="row">
+          <button id="sunrise" class="key">Play sunrise</button>
+          <button id="talk" aria-pressed="false">Simulate voice</button>
+          <button id="pause" aria-pressed="false">Pause</button>
+        </div>
+        <div class="row" id="screens" role="group" aria-label="Screen on top"></div>
+        <div class="row">
+          <button id="quiet">Quiet version</button>
+          <button id="reset">Reset design</button>
+        </div>
+        <h2>This design</h2>
+        <div id="params"></div>
+        <h2>Every design</h2>
+        <div id="controls"></div>
+        <h2>Sun colours</h2>
+        <div class="row" id="sunColours" role="group" aria-label="Sun colours"></div>
+        <div id="colours"></div>
+        <h2>Button colour</h2>
+        <div class="row" id="buttons" role="group" aria-label="Button colour"></div>
+        <div class="row">
+          <button id="copySettings" class="key">Copy settings</button>
+          <button id="copyMetal">Copy Metal source</button>
+        </div>
+        <p id="status" role="status"></p>
+        <div id="sharpness"></div>
+        <p id="rate"></p>
+      </section>
+      <button id="tune" aria-expanded="false" aria-controls="bench">Tune</button>
+    </main>
+    <script>
+      const LAB = /*DATA*/;
+      /*SCRIPT*/
+    </script>
+  </body>
+</html>

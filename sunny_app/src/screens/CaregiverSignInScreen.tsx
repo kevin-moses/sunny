@@ -1,6 +1,6 @@
 import { useSignIn, useSignUp } from '@clerk/expo/legacy';
 import { useState } from 'react';
-import { Text, TextInput } from 'react-native';
+import { Text } from 'react-native';
 
 import {
   cleanCode,
@@ -12,13 +12,12 @@ import {
   signInErrorMessage,
   SIGN_IN_INCOMPLETE_MESSAGE,
 } from '../backend/caregiverAuth';
+import { FormInput } from '../components/FormInput';
 import { FormScreen, formStyles } from '../components/FormScreen';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { TextButton } from '../components/TextButton';
 import { useBusyAction } from '../components/useBusyAction';
 import { logger } from '../logging/logger';
-import { colors } from '../theme/colors';
-import { useTheme } from '../theme/ThemeProvider';
 
 type Flow = 'signIn' | 'signUp';
 
@@ -80,15 +79,13 @@ interface EmailStepProps {
 }
 
 function EmailStep({ email, onChangeEmail, message, busy, ready, onSend }: EmailStepProps) {
-  const theme = useTheme();
   return (
     <>
-      <TextInput
+      <FormInput
         accessibilityLabel="Email address"
         value={email}
         onChangeText={onChangeEmail}
         placeholder="you@example.com"
-        placeholderTextColor={colors.secondaryText}
         keyboardType="email-address"
         textContentType="emailAddress"
         autoComplete="email"
@@ -96,7 +93,6 @@ function EmailStep({ email, onChangeEmail, message, busy, ready, onSend }: Email
         autoCorrect={false}
         autoFocus
         editable={!busy}
-        style={[formStyles.input, { borderRadius: theme.cornerRadius }]}
       />
       {message !== null && <Text style={formStyles.error}>{message}</Text>}
       <PrimaryButton
@@ -132,21 +128,19 @@ function CodeStep({
   onResend,
   onChangeEmail,
 }: CodeStepProps) {
-  const theme = useTheme();
   return (
     <>
-      <TextInput
+      <FormInput
+        code
         accessibilityLabel="Email code"
         value={code}
         onChangeText={(text) => onChangeCode(cleanCode(text))}
         placeholder="123456"
-        placeholderTextColor={colors.secondaryText}
         keyboardType="number-pad"
         textContentType="oneTimeCode"
         autoComplete="one-time-code"
         autoFocus
         editable={!busy}
-        style={[formStyles.input, formStyles.codeInput, { borderRadius: theme.cornerRadius }]}
       />
       {message !== null && <Text style={formStyles.error}>{message}</Text>}
       <PrimaryButton

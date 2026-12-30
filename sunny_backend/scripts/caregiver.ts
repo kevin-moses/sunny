@@ -117,6 +117,8 @@ const HOUSEHOLD_FLAG_COMMANDS = [
   "calendar-link",
   "calendar-links",
   "calendar-unlink",
+  "google",
+  "gmail",
 ];
 
 function devHousehold(): ActingHousehold {
@@ -265,14 +267,17 @@ function day(): void {
   );
 }
 
-function connectLink(purpose: "calendar" | "mailbox"): void {
-  const state = loadState();
-  const url = convexRun("googleOauth:connectUrl", { householdId: state.householdId, purpose });
+function connectLink(
+  { householdId, identity }: ActingHousehold,
+  purpose: "calendar" | "mailbox",
+): void {
+  const url = convexRun("googleOauth:connectUrl", { householdId, purpose }, identity);
   const account =
     purpose === "mailbox"
       ? "the senior's Google account (as a Google test user)"
       : "Google (as a Google test user)";
-  console.log(`Within 5 minutes, open this link once, in the browser you will sign in to ${account} with;
+  console.log(`This connects to household ${householdId}.
+Within 5 minutes, open this link once, in the browser you will sign in to ${account} with;
 the sign-in must finish in that same browser. The link works once:
 do not paste it anywhere else, since a link preview would use it up.
 ${url}`);
@@ -452,7 +457,7 @@ async function main(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   if (command !== undefined) requireDevDeployment();
   if (rest.includes(HOUSEHOLD_FLAG) && !HOUSEHOLD_FLAG_COMMANDS.includes(command ?? "")) {
-    throw new Error(`${HOUSEHOLD_FLAG} only works with ${HOUSEHOLD_FLAG_COMMANDS.join(" and ")}`);
+    throw new Error(`${HOUSEHOLD_FLAG} only works with ${HOUSEHOLD_FLAG_COMMANDS.join(", ")}`);
   }
   if (voiceAgentCommand(command, rest)) return;
   switch (command) {
@@ -493,10 +498,10 @@ async function main(argv: string[]): Promise<void> {
       invite(rest[0] ?? "member");
       break;
     case "google":
-      connectLink("calendar");
+      connectLink(actingHousehold(rest), "calendar");
       break;
     case "gmail":
-      connectLink("mailbox");
+      connectLink(actingHousehold(rest), "mailbox");
       break;
     case "phone":
       if (!rest[0]) throw new Error("Usage: phone <number>");
@@ -521,7 +526,7 @@ async function main(argv: string[]): Promise<void> {
       break;
     default:
       console.log(
-        'Commands: setup | chat "<message>" [--continue] | day | codes [--household <id>] | pair-display [--household <id>] | calendar-link [--household <id>] (reads the iCloud link from stdin) | calendar-links [--household <id>] | calendar-unlink <id> [--household <id>] | invite [primary|member|viewer] | google | gmail | phone <number> | confirm-phone <code> | profile-load <file.json> [--update] (slow: one convex process per item; keep real data in scripts/profile.local.json) | profile | message "<text>"',
+        'Commands: setup | chat "<message>" [--continue] | day | codes [--household <id>] | pair-display [--household <id>] | calendar-link [--household <id>] (reads the iCloud link from stdin) | calendar-links [--household <id>] | calendar-unlink <id> [--household <id>] | invite [primary|member|viewer] | google [--household <id>] | gmail [--household <id>] | phone <number> | confirm-phone <code> | profile-load <file.json> [--update] (slow: one convex process per item; keep real data in scripts/profile.local.json) | profile | message "<text>"',
       );
   }
 }

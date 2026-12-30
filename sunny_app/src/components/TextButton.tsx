@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 
-import { colors, ROUNDED_FONT } from '../theme/colors';
+import { GRID, night, ROUNDED_FONT } from '../theme/colors';
 
 interface TextButtonProps {
   label: string;
@@ -32,12 +32,19 @@ export function TextButton({
 }
 
 const styles = StyleSheet.create({
-  button: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  button: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4 * GRID,
+    borderRadius: 22,
+    backgroundColor: night.backing,
+  },
   disabled: { opacity: 0.4 },
   label: {
     fontFamily: ROUNDED_FONT,
     fontSize: 20,
     fontWeight: '600',
-    color: colors.secondaryText,
+    color: night.text,
   },
 });
