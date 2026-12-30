@@ -524,6 +524,7 @@ export default defineSchema({
     leaveAt: v.optional(v.string()),
     driver: v.optional(v.string()),
     directions: v.optional(v.array(v.string())),
+    noLeaveDates: v.optional(v.array(v.string())),
     repeatDays: v.optional(v.array(v.number())),
     repeatUntil: v.optional(v.string()),
     createdVia: actorKind,

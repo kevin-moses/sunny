@@ -11,7 +11,7 @@ export type LeavePlan = Pick<Doc<"events">, PlanPart>;
 
 export type AlteredDetail = "title" | "date" | "time" | "place";
 
-export type ChangeSource = "caregiver" | "outside";
+export type ChangeSource = "caregiver" | "outside" | "entry_gone";
 
 type SentPlan = { [P in PlanPart]?: LeavePlan[P] | null };
 
@@ -38,6 +38,7 @@ function staleParts(
   sent: SentPlan,
   source: ChangeSource,
 ): readonly PlanPart[] {
+  if (source === "entry_gone") return PLAN_PARTS;
   if (source === "outside") return altered.length === 0 ? [] : PLAN_PARTS;
   return PLAN_PARTS.filter(
     (part) =>

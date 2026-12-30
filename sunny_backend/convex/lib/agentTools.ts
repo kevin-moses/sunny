@@ -598,9 +598,20 @@ function removedPlanNotes({ leaveAt, directions }: LeavePlan): string[] {
   ];
 }
 
-function leaveCardNote(event: EventWithNext, removedPlan: LeavePlan): object {
-  const removed = removedPlanNotes(removedPlan);
-  if (removed.length > 0) return { leave_note: removed.join(" ") };
+function skippedDatesNote(event: EventWithNext, noLeaveDates: string[]): string[] {
+  if (event.leaveAt === null || noLeaveDates.length === 0) return [];
+  return [
+    `The display shows this leave time on the event's dates, but not on ${noLeaveDates.join(", ")}, because the linked calendar no longer has the event then. Tell the caregiver. If it is still on, add a separate event for that date with its own leave_at.`,
+  ];
+}
+
+function leaveCardNote(
+  event: EventWithNext,
+  removedPlan: LeavePlan = {},
+  noLeaveDates: string[] = [],
+): object {
+  const notes = [...removedPlanNotes(removedPlan), ...skippedDatesNote(event, noLeaveDates)];
+  if (notes.length > 0) return { leave_note: notes.join(" ") };
   if (event.leaveAt === null && (event.driver !== null || event.directions !== null)) {
     return {
       leave_note:
@@ -674,7 +685,7 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
     const args = toAddEventArgs(input);
     await requireCaregiverNumbers(ctx, toolCtx, { texts: eventTexts(args) });
     const event = await addEventCore(ctx, actor, householdId, args, now);
-    return { ...event, ...leaveCardNote(event, {}) };
+    return { ...event, ...leaveCardNote(event) };
   },
   update_event: async (ctx, toolCtx, input) => {
     const { householdId, actor, now } = toolCtx;
@@ -686,7 +697,7 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
       texts: eventTexts({ ...stored, ...changes }),
       alreadyStored: stored === null ? [] : eventTexts(stored),
     });
-    const { removedPlan, ...event } = await updateEventCore(
+    const { removedPlan, noLeaveDates, ...event } = await updateEventCore(
       ctx,
       actor,
       householdId,
@@ -694,7 +705,7 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
       changes,
       now,
     );
-    return { ...event, ...leaveCardNote(event, removedPlan) };
+    return { ...event, ...leaveCardNote(event, removedPlan, noLeaveDates) };
   },
   cancel_event: async (ctx, { householdId, actor, now }, input) =>
     await cancelEventCore(ctx, actor, householdId, idOf(ctx, "events", input), now),

@@ -103,6 +103,24 @@ export function occurrenceDates(event: EventSchedule, from: string, to: string):
   return dates;
 }
 
+function onDate(event: Doc<"events">, date: string): Doc<"events"> {
+  if (!event.noLeaveDates?.includes(date)) return event;
+  const { leaveAt: _, driver: _driver, directions: _directions, ...rest } = event;
+  return rest;
+}
+
+export function upcomingNoLeaveDates(
+  schedule: EventSchedule,
+  dates: readonly string[],
+  today: string,
+): string[] | undefined {
+  if (schedule.repeatDays === undefined) return undefined;
+  const kept = [...new Set(dates)]
+    .filter((date) => date >= today && occurrenceDates(schedule, date, date).length > 0)
+    .sort();
+  return kept.length === 0 ? undefined : kept;
+}
+
 export function expandOccurrences(
   events: Doc<"events">[],
   timezone: string,
@@ -116,7 +134,7 @@ export function expandOccurrences(
       const startsAt = zonedInstant(date, event.startTime, timezone);
       const endsAt =
         event.durationMinutes === undefined ? null : startsAt + minutes(event.durationMinutes);
-      out.push({ event, localDate: date, startsAt, endsAt });
+      out.push({ event: onDate(event, date), localDate: date, startsAt, endsAt });
     }
   }
   out.sort((a, b) => a.startsAt - b.startsAt || a.event._creationTime - b.event._creationTime);

@@ -4,11 +4,18 @@ import { addEventCore, cancelEventCore } from "../calendar";
 import type { EventChanges } from "../calendar";
 import { loadHousehold } from "./access";
 import type { Actor } from "./access";
-import { followOutsideChange, tellPlannedEventGone } from "./movedEvent";
+import {
+  followOutsideChange,
+  removePlanOfGoneEntry,
+  skipLeaveDates,
+  tellPlannedEventGone,
+} from "./movedEvent";
+import { removedAnything } from "./leavePlan";
 import { appointmentIdentity, similarTitles } from "./eventTitles";
-import { eventWithNext, liveEvents, occurrenceDates } from "./occurrences";
+import { eventWithNext, liveEvents, occurrenceDates, upcomingNoLeaveDates } from "./occurrences";
 import { audit } from "./audit";
-import { HOUR_MS, zonedInstant } from "./time";
+import { canonicalJson } from "./contentHash";
+import { HOUR_MS, localDate, zonedInstant } from "./time";
 import type { CalendarFeedContents, FeedAppointment, FeedItem } from "./validators";
 
 const CALENDAR_AGENT: Actor = { kind: "agent" };
@@ -48,6 +55,13 @@ async function feedLinks(ctx: MutationCtx, feed: Feed): Promise<FeedLink[]> {
   return await ctx.db
     .query("calendarFeedLinks")
     .withIndex("by_feed", (q) => q.eq("feedId", feed._id))
+    .collect();
+}
+
+async function eventLinks(ctx: MutationCtx, eventId: Id<"events">): Promise<FeedLink[]> {
+  return await ctx.db
+    .query("calendarFeedLinks")
+    .withIndex("by_event", (q) => q.eq("eventId", eventId))
     .collect();
 }
 
@@ -144,11 +158,7 @@ async function anotherEntryHolds(
   link: FeedLink,
 ): Promise<boolean> {
   if (sameStart(event, link.seen)) return false;
-  const links = await ctx.db
-    .query("calendarFeedLinks")
-    .withIndex("by_event", (q) => q.eq("eventId", event._id))
-    .collect();
-  return links.some(
+  return (await eventLinks(ctx, event._id)).some(
     (other) =>
       other._id !== link._id && (other.feedId === link.feedId || sameStart(event, other.seen)),
   );
@@ -337,6 +347,48 @@ function replacementFor(event: Doc<"events">, placed: FeedItem[]): FeedItem | nu
   );
 }
 
+async function settleLeavePlans(
+  ctx: MutationCtx,
+  household: Doc<"households">,
+  released: FeedLink[],
+  placed: FeedItem[],
+  now: number,
+): Promise<void> {
+  const today = localDate(now, household.timezone);
+  for (const event of await liveEvents(ctx, household._id)) {
+    const left = released
+      .filter(({ eventId, seen }) => eventId === event._id && covers(event, seen))
+      .filter(({ seen }) => startsLater(seen, household, now));
+    const skippedBefore = event.noLeaveDates ?? [];
+    if (left.length === 0 && skippedBefore.length === 0) continue;
+    const held = (await eventLinks(ctx, event._id))
+      .map(({ seen }) => seen)
+      .filter((seen) => covers(event, seen));
+    const isHeld = (date: string) => held.some(({ startsOn }) => startsOn === date);
+    const gone = [...new Set(left.map(({ seen }) => seen.startsOn))]
+      .filter((date) => !isHeld(date))
+      .sort();
+    const replacement = replacementFor(
+      event,
+      placed.filter((item) => !covers(event, item)),
+    );
+    const skipped = upcomingNoLeaveDates(
+      event,
+      [...skippedBefore.filter((date) => !isHeld(date)), ...gone],
+      today,
+    );
+    const nothingLeft =
+      event.repeatDays === undefined ||
+      ((skipped?.length ?? 0) > 1 && !held.some((seen) => startsLater(seen, household, now)));
+    if (gone.length > 0 && nothingLeft && removedAnything(event)) {
+      await removePlanOfGoneEntry(ctx, CALENDAR_AGENT, household, event, replacement, now);
+    } else if (canonicalJson(skipped ?? []) !== canonicalJson(skippedBefore)) {
+      const dates = { skipped, gone };
+      await skipLeaveDates(ctx, CALENDAR_AGENT, household, event, dates, replacement, now);
+    }
+  }
+}
+
 export async function applySync(
   ctx: MutationCtx,
   feed: Feed,
@@ -356,9 +408,11 @@ export async function applySync(
   const unreadUids = new Set(contents.unreadUids);
   const counts = { added: 0, changed: 0, removed: 0, unread: unreadUids.size };
   const gone: Doc<"events">[] = [];
+  const released: FeedLink[] = [];
   const drop = async (link: FeedLink): Promise<void> => {
     const event = await dropLink(ctx, CALENDAR_AGENT, household, link, now);
-    if (event !== null) gone.push(event);
+    if (event === null) released.push(link);
+    else gone.push(event);
   };
   for (const { link, item } of linked) {
     if (await movesOntoAnotherEvent(ctx, link, item)) {
@@ -366,6 +420,7 @@ export async function applySync(
       fresh.push(item);
       continue;
     }
+    if (!sameStart(link.seen, item)) released.push(link);
     if (await canFollow(ctx, link, item)) {
       if (await followEntry(ctx, link, item, now)) counts.changed += 1;
       continue;
@@ -380,6 +435,7 @@ export async function applySync(
   counts.added += added;
   counts.changed += changed;
   await replaceDeadFeeds(ctx, feed, household, isGone, drop, now);
+  await settleLeavePlans(ctx, household, released, placed, now);
   counts.removed = gone.length;
   for (const event of gone) {
     await tellPlannedEventGone(ctx, household, event, replacementFor(event, placed), false, now);

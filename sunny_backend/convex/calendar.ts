@@ -20,6 +20,7 @@ import {
   householdOccurrences,
   householdWeek,
   occurrenceJson,
+  upcomingNoLeaveDates,
 } from "./lib/occurrences";
 import type { EventJson, EventWithNext, OccurrenceJson } from "./lib/occurrences";
 import {
@@ -27,6 +28,7 @@ import {
   daysBetween,
   isLocalDate,
   isLocalTime,
+  localDate,
   localDateTime,
   localTime,
   minutes,
@@ -172,7 +174,7 @@ async function auditEvent(
   actor: Actor,
   action: string,
   event: Doc<"events">,
-  removedPlan: LeavePlan = {},
+  detail: { removedPlan?: LeavePlan; noLeaveDates?: string[] | null } = {},
 ): Promise<void> {
   await audit(ctx, {
     householdId: event.householdId,
@@ -185,7 +187,7 @@ async function auditEvent(
       startsOn: event.startsOn,
       startTime: event.startTime,
       createdVia: event.createdVia,
-      ...(removedAnything(removedPlan) ? { removedPlan } : {}),
+      ...detail,
     },
   });
 }
@@ -229,6 +231,7 @@ export async function addEventCore(
 
 interface UpdatedEvent extends EventWithNext {
   removedPlan: LeavePlan;
+  noLeaveDates: string[];
 }
 
 export async function updateEventCore(
@@ -275,14 +278,42 @@ export async function updateEventCore(
     changes.repeatUntil,
   ].some((c) => c !== undefined);
   if (reschedules) assertEventNotPast(fields, household.timezone, now);
-  await ctx.db.patch(eventId, fields);
+  const noLeaveDates =
+    source === "entry_gone"
+      ? undefined
+      : upcomingNoLeaveDates(
+          fields,
+          current.noLeaveDates ?? [],
+          localDate(now, household.timezone),
+        );
+  await ctx.db.patch(eventId, { ...fields, noLeaveDates });
   const event = (await ctx.db.get(eventId))!;
-  await auditEvent(ctx, actor, "update", event, removed);
+  await auditEvent(
+    ctx,
+    actor,
+    "update",
+    event,
+    removedAnything(removed) ? { removedPlan: removed } : {},
+  );
   if (EVENT_FIELD_KEYS.some((k) => JSON.stringify(current[k]) !== JSON.stringify(event[k]))) {
     await queueEventSync(ctx, eventId);
     await dayPlanChanged(ctx, actor, householdId);
   }
-  return { ...eventWithNext(event, household.timezone, now), removedPlan: removed };
+  return {
+    ...eventWithNext(event, household.timezone, now),
+    removedPlan: removed,
+    noLeaveDates: noLeaveDates ?? [],
+  };
+}
+
+export async function setNoLeaveDatesCore(
+  ctx: MutationCtx,
+  actor: Actor,
+  event: Doc<"events">,
+  noLeaveDates: string[] | undefined,
+): Promise<void> {
+  await ctx.db.patch(event._id, { noLeaveDates });
+  await auditEvent(ctx, actor, "update", event, { noLeaveDates: noLeaveDates ?? null });
 }
 
 export async function cancelEventCore(

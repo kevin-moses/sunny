@@ -1,104 +1,26 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
-import { liveEvents } from "./lib/occurrences";
+import type { Id } from "./_generated/dataModel";
+import {
+  JAN_5,
+  LINK,
+  NOW,
+  answerWith,
+  change,
+  connect,
+  live,
+  notices,
+  onlyFeed,
+  poll,
+  serve,
+  useFeedClock,
+} from "./calendarFeeds.helpers";
 import { HOUR_MS, MINUTE_MS } from "./lib/time";
 import { createFamilyHousehold, insertEvent, makeBackend } from "./testing.helpers";
-import type { TestConvex } from "./testing.helpers";
 
-const LINK = "webcal://p72-caldav.icloud.com/published/2/secret-part";
-const NOW = Date.parse("2026-12-27T17:00:00Z");
 const SIX_HOURS_LATER = 6 * HOUR_MS + MINUTE_MS;
 
-interface Entry {
-  uid: string;
-  start: string;
-  title?: string;
-  place?: string;
-  rrule?: string;
-}
-
-let answer: () => Response;
-
-function calendar(...entries: Entry[]): string {
-  return [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "X-WR-CALNAME:Home",
-    "BEGIN:VEVENT",
-    "UID:old",
-    "DTSTART:20200101T150000Z",
-    "SUMMARY:Old",
-    "END:VEVENT",
-    ...entries.flatMap(({ uid, start, title = "Dentist", place, rrule }) => [
-      "BEGIN:VEVENT",
-      `UID:${uid}`,
-      `DTSTART:${start}`,
-      `SUMMARY:${title}`,
-      ...(place === undefined ? [] : [`LOCATION:${place}`]),
-      ...(rrule === undefined ? [] : [`RRULE:${rrule}`]),
-      "END:VEVENT",
-    ]),
-    "END:VCALENDAR",
-  ].join("\r\n");
-}
-
-function serve(...entries: Entry[]): void {
-  answer = () => new Response(calendar(...entries));
-}
-
-async function connect(t: TestConvex, householdId: Id<"households">, subject = "pat", link = LINK) {
-  return await t.withIdentity({ subject }).action(api.calendarFeeds.connect, { householdId, link });
-}
-
-async function onlyFeed(t: TestConvex): Promise<Doc<"calendarFeeds">> {
-  return await t.run(async (ctx) => (await ctx.db.query("calendarFeeds").unique())!);
-}
-
-async function poll(t: TestConvex) {
-  return await t.action(internal.calendarFeeds.poll, { feedId: (await onlyFeed(t))._id });
-}
-
-async function live(t: TestConvex): Promise<Doc<"events">[]> {
-  return await t.run(async (ctx) => {
-    const household = (await ctx.db.query("households").unique())!;
-    return await liveEvents(ctx, household._id);
-  });
-}
-
-async function change(
-  t: TestConvex,
-  householdId: Id<"households">,
-  changes: {
-    onDate?: string;
-    startTime?: string;
-    repeatDays?: number[];
-    repeatUntil?: string;
-    notes?: string;
-    leaveAt?: string;
-    driver?: string;
-  },
-): Promise<void> {
-  const [event] = await live(t);
-  await t
-    .withIdentity({ subject: "pat" })
-    .mutation(api.calendar.updateEvent, { householdId, eventId: event!._id, changes });
-}
-
-const JAN_5 = { uid: "a", start: "20270105T150000Z" };
-
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(NOW);
-  vi.stubEnv("CALENDAR_TOKEN_KEY", btoa("k".repeat(32)));
-  vi.stubGlobal("fetch", async () => answer());
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-});
+useFeedClock();
 
 describe("calendar feeds", () => {
   it("imports upcoming appointments and stores the link encrypted", async () => {
@@ -144,14 +66,12 @@ describe("calendar feeds", () => {
     expect((await live(t))[0]).not.toHaveProperty("leaveAt");
     expect((await live(t))[0]).not.toHaveProperty("driver");
     await change(t, householdId, { leaveAt: "09:15", driver: "Sarah" });
-    const notices = async () =>
-      await t.run(async (ctx) => (await ctx.db.query("chatPosts").collect()).map((p) => p.body));
     serve({ uid: "a", start: "20270106T150000Z" });
     await poll(t);
     const [event] = await live(t);
     expect(event).toMatchObject({ startsOn: "2027-01-06", startTime: "10:00" });
     expect([event!.leaveAt, event!.driver]).toEqual([undefined, undefined]);
-    expect(await notices()).toEqual([
+    expect(await notices(t)).toEqual([
       expect.stringContaining("Sunny removed the old plan for leaving (leave at 9:15 AM)"),
     ]);
   });
@@ -169,9 +89,7 @@ describe("calendar feeds", () => {
       serve(PLANNED);
       await connect(t, householdId);
       await change(t, householdId, { leaveAt: "09:15", driver: "Sarah" });
-      const notices = async () =>
-        await t.run(async (ctx) => (await ctx.db.query("chatPosts").collect()).map((p) => p.body));
-      return { t, householdId, notices };
+      return { t, householdId, notices: () => notices(t) };
     }
 
     it("is told once, and a new entry later does not bring the plan back", async () => {
@@ -398,7 +316,7 @@ describe("calendar feeds", () => {
     });
     const posts = async () =>
       await t.run(async (ctx) => (await ctx.db.query("chatPosts").collect()).map((p) => p.body));
-    answer = () => new Response("gone", { status: 404 });
+    answerWith(() => new Response("gone", { status: 404 }));
     await poll(t);
     expect(await posts()).toEqual([]);
     vi.setSystemTime(NOW + SIX_HOURS_LATER);
@@ -422,7 +340,7 @@ describe("calendar feeds", () => {
     serve(JAN_5);
     await connect(t, householdId);
     const noticeAfter = async (respond: () => Response) => {
-      answer = respond;
+      answerWith(respond);
       await poll(t);
       vi.setSystemTime(Date.now() + SIX_HOURS_LATER);
       await poll(t);
@@ -506,7 +424,7 @@ describe("calendar feeds", () => {
     await t
       .withIdentity({ subject: "pat" })
       .mutation(api.calendar.cancelEvent, { householdId, eventId: cancelled._id });
-    answer = () => new Response("gone", { status: 404 });
+    answerWith(() => new Response("gone", { status: 404 }));
     await poll(t);
     vi.setSystemTime(NOW + SIX_HOURS_LATER);
     await poll(t);
@@ -533,7 +451,7 @@ describe("calendar feeds", () => {
     const fresh = await t.run(
       async (ctx) => (await ctx.db.query("calendarFeeds").order("desc").first())!._id,
     );
-    answer = () => new Response("gone", { status: 404 });
+    answerWith(() => new Response("gone", { status: 404 }));
     await pollOne(old);
     serve(eye);
     expect(await pollOne(fresh)).toMatchObject({ removed: 0 });
@@ -548,7 +466,7 @@ describe("calendar feeds", () => {
     const householdId = await createFamilyHousehold(t);
     serve(JAN_5);
     await connect(t, householdId);
-    answer = () => new Response("gone", { status: 404 });
+    answerWith(() => new Response("gone", { status: 404 }));
     await poll(t);
     vi.setSystemTime(NOW + SIX_HOURS_LATER);
     serve({ uid: "choir", start: "20270106T170000Z", title: "Choir" });
