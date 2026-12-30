@@ -36,13 +36,13 @@ function pictureFrom({ png, page }: { png: ArrayBuffer; page: NowPage }): NowPic
 
 export function useNowPicture(
   householdId: HouseholdId,
-  page: NowPage | null,
+  tag: string | null,
   active: boolean,
 ): NowPictureState {
   const [picture, setPicture] = useState<NowPicture | null>(null);
   const [settled, setSettled] = useState<Settled | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const request = page === null ? null : `${attempt} ${JSON.stringify(page)}`;
+  const request = tag === null ? null : `${attempt} ${tag}`;
   const isSettled = settled !== null && settled.request === request;
   const wanted = active && !isSettled ? request : null;
 

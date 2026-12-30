@@ -34,6 +34,7 @@ export function makeWallView(overrides: Partial<WallView> = {}): WallView {
     moreNumbers: [],
     places: {},
     nowPage: makeNowPage(),
+    nowTag: 'now',
     ...overrides,
   };
 }

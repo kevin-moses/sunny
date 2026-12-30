@@ -720,6 +720,32 @@ describe("wall.view and the preview", () => {
     expect((await view(h)).nowPage.next).toBeNull();
   });
 
+  test("the tag of the Now picture changes with an icon and a screen that the words leave out", async () => {
+    const h = await familyHome();
+    const { householdId } = h;
+    const { deviceId } = await pairFetchingDisplay(h);
+    const taskId = await h.pat.mutation(api.tasks.create, {
+      householdId,
+      type: "medication",
+      title: "Morning pills",
+      displayLabel: "Morning pills",
+      times: ["10:00"],
+    });
+    await h.t.run(async (ctx) => await tickHouseholdCore(ctx, householdId, NOW));
+    const first = await view(h);
+    expect(first.nowPage.card.kind).toBe("task");
+    expect((await view(h)).nowTag).toBe(first.nowTag);
+    await h.t.run(async (ctx) => await ctx.db.patch(taskId, { type: "routine" }));
+    const otherIcon = await view(h);
+    expect(otherIcon.nowPage).toEqual(first.nowPage);
+    expect(otherIcon.nowTag).not.toBe(first.nowTag);
+    const screen = { width: 1600, height: 1200, greys: 16 };
+    await h.t.run(async (ctx) => await ctx.db.patch(deviceId, { screen }));
+    const otherScreen = await view(h);
+    expect(otherScreen.nowPage).toEqual(first.nowPage);
+    expect(otherScreen.nowTag).not.toBe(otherIcon.nowTag);
+  });
+
   test("refuses strangers, other households' caregivers and the senior's own devices", async () => {
     const h = await familyHome();
     await createHousehold(h.t, { subject: "outsider" });

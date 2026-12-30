@@ -574,6 +574,25 @@ describe("deciding", () => {
     });
   });
 
+  test("an open Chat that sends the minute hears that the display went offline", async () => {
+    const { h, offerId } = await offered();
+    const display = await fetchingDisplay(h.t);
+    await decide(h, offerId, true);
+    await display.showPage("now");
+    const bodyAt = async (now: number) => {
+      vi.setSystemTime(now);
+      const thread = await as(h, "pat").query(api.agentRequests.transcript, {
+        householdId: h.householdId,
+        minute: Math.floor(now / MINUTE_MS),
+      });
+      return thread.flatMap((row) => (row.type === "post" && row.phoneOffer ? [row.body] : []));
+    };
+    expect(await bodyAt(NOW + MINUTE_MS)).toEqual([expect.stringContaining("on the display.")]);
+    expect(await bodyAt(NOW + 20 * MINUTE_MS)).toEqual([
+      expect.stringContaining("The display is offline. It had the number when it last checked."),
+    ]);
+  });
+
   test("a number that was not on the wall goes on it and is never pinned", async () => {
     const h = await setup();
     const entryId = await addPatel(h, {});

@@ -388,8 +388,8 @@ export function DisplaySection({
 }: DisplaySectionProps) {
   const { data: view, error } = useWallView(householdId, active);
   const [expandedId, setExpandedId] = useState<ProfileEntryId | null>(null);
-  const page = view === undefined || view.display.kind === 'none' ? null : view.nowPage;
-  const picture = useNowPicture(householdId, page, active);
+  const nowTag = view === undefined || view.display.kind === 'none' ? null : view.nowTag;
+  const picture = useNowPicture(householdId, nowTag, active);
   const state: Loaded<DisplayData> = {
     data:
       view === undefined || day === null || entries.data === undefined
@@ -420,7 +420,7 @@ export function DisplaySection({
         });
         return (
           <>
-            {page !== null && <NowPagePicture state={picture} />}
+            {nowTag !== null && <NowPagePicture state={picture} />}
             <StatusLine status={status} />
             {rows.length === 0 && <EmptyLine text="No notes or phone numbers yet." />}
             {rows.map((row, i) => (

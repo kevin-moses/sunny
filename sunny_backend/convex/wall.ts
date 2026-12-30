@@ -5,7 +5,7 @@ import { internalAction, internalMutation, query } from "./_generated/server";
 import type { ActionCtx } from "./_generated/server";
 import { loadHousehold, requireCaregiverReader } from "./lib/access";
 import type { DisplayReport } from "./lib/displayFetches";
-import { drawnNowPage } from "./lib/frame";
+import { buildFrameModel, drawnNowPage, frameEtag } from "./lib/frame";
 import { askJev } from "./lib/jevClient";
 import { jevFailure } from "./lib/jevFailure";
 import type { NowPage } from "./lib/nowPage";
@@ -25,6 +25,7 @@ export interface WallView extends Wall {
   display: DisplayReport;
   places: Record<string, WallPlace>;
   nowPage: NowPage;
+  nowTag: string;
 }
 
 export const view = query({
@@ -37,6 +38,7 @@ export const view = query({
       display,
       places: Object.fromEntries(places),
       nowPage: drawnNowPage(state, screen),
+      nowTag: frameEtag(buildFrameModel(state, "now"), screen, "png"),
     };
   },
 });

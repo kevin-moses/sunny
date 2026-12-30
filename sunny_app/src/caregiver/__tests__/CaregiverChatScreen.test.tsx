@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { getFunctionName } from 'convex/server';
 import React from 'react';
 import { AccessibilityInfo, Text, TextInput } from 'react-native';
@@ -9,6 +9,7 @@ import { callMutation } from '../../backend/api';
 import { useQueryWithStatus } from '../../backend/convex';
 import type { HouseholdId } from '../../backend/convexApi';
 import { AgentMessage } from '../../components/ChatMessages';
+import { MessageField } from '../../components/MessageField';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { CaregiverChatScreen } from '../CaregiverChatScreen';
 import {
@@ -99,11 +100,16 @@ const THREAD = [
 
 async function renderChat(canSend: boolean, thread: unknown[] = THREAD) {
   mockQuery.mockReturnValue({ status: 'success', data: thread, error: undefined });
-  let renderer: ReactTestRenderer | undefined;
+  return await mountChat(canSend);
+}
+
+const mounted: ReactTestRenderer[] = [];
+
+async function mountChat(canSend: boolean): Promise<ReactTestRenderer> {
   await act(async () => {
-    renderer = create(<Chat canSend={canSend} active />);
+    mounted.push(create(<Chat canSend={canSend} active />));
   });
-  return renderer!;
+  return mounted.at(-1)!;
 }
 
 function Chat({ canSend, active }: { canSend: boolean; active: boolean }) {
@@ -121,6 +127,10 @@ function Chat({ canSend, active }: { canSend: boolean; active: boolean }) {
 function texts(renderer: ReactTestRenderer): string[] {
   return renderer.root.findAllByType(Text).map((t) => String(t.props.children));
 }
+
+afterEach(async () => {
+  await act(async () => mounted.splice(0).forEach((renderer) => renderer.unmount()));
+});
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -171,7 +181,72 @@ describe('CaregiverChatScreen', () => {
     await renderChat(true);
     const [ref, args] = mockQuery.mock.calls[0]!;
     expect(getFunctionName(ref as never)).toBe('agentRequests:transcript');
-    expect(args).toEqual({ householdId: HOUSEHOLD, limit: 20 });
+    expect(args).toEqual({
+      householdId: HOUSEHOLD,
+      limit: 20,
+      minute: expect.any(Number),
+    });
+  });
+
+  describe('while the minute passes', () => {
+    const PENDING = { status: 'pending', data: undefined, error: undefined };
+    const MINUTE = 60_000;
+    const lastArgs = () => mockQuery.mock.calls.at(-1)![1] as { minute?: number };
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: Date.parse('2026-11-13T15:00:10Z') });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    const passMinute = async () => {
+      await act(async () => {
+        jest.advanceTimersByTime(MINUTE);
+      });
+    };
+
+    it('asks again and keeps the thread on screen until the answer comes', async () => {
+      const renderer = await renderChat(true);
+      const before = texts(renderer);
+      const rows = renderer.root.findAllByType(AgentMessage).map((row) => row.instance);
+      const { minute } = lastArgs();
+      mockQuery.mockReturnValue(PENDING);
+      await passMinute();
+      expect(lastArgs().minute).toBe(minute! + 1);
+      expect(texts(renderer)).toEqual(before);
+      mockQuery.mockReturnValue({ status: 'success', data: [...THREAD], error: undefined });
+      await passMinute();
+      expect(texts(renderer)).toEqual(before);
+      expect(renderer.root.findAllByType(AgentMessage).map((row) => row.instance)).toEqual(rows);
+    });
+
+    it('keeps the hint of an empty thread, and shows none before the first answer', async () => {
+      const hint = "Ask how the day is going, or what's on the calendar.";
+      const renderer = await renderChat(true, []);
+      expect(texts(renderer)).toContain(hint);
+      mockQuery.mockReturnValue(PENDING);
+      await passMinute();
+      expect(texts(renderer)).toContain(hint);
+      expect(texts(await mountChat(true))).not.toContain(hint);
+    });
+
+    it('keeps Send off while Sunny is still answering', async () => {
+      const working = [{ ...THREAD[0], status: 'running', reply: null }];
+      const renderer = await renderChat(true, working);
+      mockQuery.mockReturnValue(PENDING);
+      await passMinute();
+      expect(renderer.root.findByType(MessageField).props.disabled).toBe(true);
+    });
+
+    it('does not follow the minute while another tab is open', async () => {
+      const renderer = await renderChat(true);
+      await act(async () => {
+        renderer.update(<Chat canSend active={false} />);
+      });
+      expect(lastArgs()).toEqual({ householdId: HOUSEHOLD, limit: 20 });
+    });
   });
 
   it('shows the digest in time order as a labelled Sunny message', async () => {
@@ -287,7 +362,11 @@ describe('CaregiverChatScreen', () => {
   it('a viewer sees the digest posts read-only', async () => {
     const posts = THREAD.filter((item) => item.type === 'post');
     const renderer = await renderChat(false, posts);
-    expect(mockQuery.mock.calls[0]![1]).toEqual({ householdId: HOUSEHOLD, limit: 20 });
+    expect(mockQuery.mock.calls[0]![1]).toEqual({
+      householdId: HOUSEHOLD,
+      limit: 20,
+      minute: expect.any(Number),
+    });
     expect(texts(renderer)).toContain('Morning pills: confirmed late at 9:10.');
     expect(renderer.root.findAllByType(TextInput)).toHaveLength(0);
     expect(texts(renderer).some((t) => t.startsWith('Viewers can read'))).toBe(true);

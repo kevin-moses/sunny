@@ -282,7 +282,11 @@ async function requestWording(
 }
 
 export const transcript = query({
-  args: { householdId: v.id("households"), limit: v.optional(v.number()) },
+  args: {
+    householdId: v.id("households"),
+    limit: v.optional(v.number()),
+    minute: v.optional(v.number()),
+  },
   handler: async (ctx, { householdId, limit }): Promise<TranscriptItem[]> => {
     const actor = await requireCaregiverReader(ctx, householdId);
     const count = listCount(limit);

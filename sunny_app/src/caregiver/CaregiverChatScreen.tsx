@@ -7,6 +7,8 @@ import { useQueryWithStatus } from '../backend/convex';
 import { api, type HouseholdId } from '../backend/convexApi';
 import { AgentMessage, UserBubble } from '../components/ChatMessages';
 import { MessageField } from '../components/MessageField';
+import { useLastDefined } from '../components/useLastDefined';
+import { useMinute } from '../day/useDayView';
 import { colors } from '../theme/colors';
 import { type } from '../theme/typography';
 import { ScreenHeader } from './CaregiverComponents';
@@ -114,15 +116,18 @@ export function CaregiverChatScreen({
   const sendingRef = useRef(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
+  const minute = useMinute();
   const result = useQueryWithStatus(api.agentRequests.transcript, {
     householdId,
     limit: TRANSCRIPT_LIMIT,
+    ...(active ? { minute } : {}),
   });
+  const thread = useLastDefined(result.data);
   const entries = useMemo(
-    () => (result.data === undefined ? EMPTY : buildTranscript(result.data, userId)),
-    [result.data, userId],
+    () => (thread === undefined ? EMPTY : buildTranscript(thread, userId)),
+    [thread, userId],
   );
-  const busy = result.data !== undefined && hasInProgress(result.data);
+  const busy = thread !== undefined && hasInProgress(thread);
   const listError = result.status === 'error' ? toBackendError(result.error).message : null;
 
   const send = async (message: string): Promise<boolean> => {
@@ -167,7 +172,7 @@ export function CaregiverChatScreen({
         showsVerticalScrollIndicator={false}
         onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
       >
-        {entries.length === 0 && result.status !== 'pending' && (
+        {entries.length === 0 && (thread !== undefined || result.status === 'error') && (
           <Text style={[type.callout, styles.empty]}>
             {canSend
               ? "Ask how the day is going, or what's on the calendar."

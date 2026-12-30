@@ -290,13 +290,23 @@ describe('the display section of the About tab', () => {
       const bare = makeNowPage();
       let draw!: (value: unknown) => void;
       mockAction.mockReturnValue(new Promise((resolve) => (draw = resolve)));
-      view = wallView({ nowPage: bare });
+      view = wallView({ nowPage: bare, nowTag: 'bare' });
       await rerender(r);
       expect(mockAction).toHaveBeenCalledTimes(2);
       const label = () => r.root.findByType(Image).props.accessibilityLabel;
       expect(label()).toContain('Morning pills');
       await act(async () => draw(preview(bare)));
       expect(label()).toBe('Picture of the Now page. Monday morning. Nothing to do right now.');
+    });
+
+    it('fetches the picture again when only its icon or its size changed', async () => {
+      const r = await render();
+      expect(mockAction).toHaveBeenCalledTimes(1);
+      view = wallView({ nowTag: 'other icon' });
+      await rerender(r);
+      expect(mockAction).toHaveBeenCalledTimes(2);
+      await rerender(r);
+      expect(mockAction).toHaveBeenCalledTimes(2);
     });
 
     it('leaves out of the words what the picture had no room for', async () => {
