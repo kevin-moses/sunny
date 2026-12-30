@@ -7,15 +7,20 @@ export const JEV_MODEL = "jev-1.14.0";
 
 const JEV_TIMEOUT_MS = 20_000;
 
-export type JevState = {
+export type MailJevState = {
   email: Record<string, string>;
+};
+
+export type WallJevState = {
+  today: { weekday: string; date: string; schedule?: string[] };
+  notes: Record<string, { text: string; shown: string }>;
 };
 
 type JevQuestions = Record<string, NoulQuestion | ChoiceQuestion>;
 
-interface JevRequest {
+interface JevRequest<State> {
   model: string;
-  state: JevState;
+  state: State;
   questions: JevQuestions;
 }
 
@@ -25,7 +30,7 @@ export interface JevReply {
   model: string;
 }
 
-export type AskJev = (request: JevRequest) => Promise<JevReply>;
+export type AskJev<State = MailJevState> = (request: JevRequest<State>) => Promise<JevReply>;
 
 export class JevNotConfigured extends ConfigError {
   constructor(message: string) {
@@ -81,7 +86,7 @@ export function compactAnswers(raw: Record<string, unknown>, questions: JevQuest
   );
 }
 
-export const askJev: AskJev = async (request) => {
+export const askJev: AskJev<MailJevState | WallJevState> = async (request) => {
   const apiKey = process.env.TYPESAFE_API_KEY;
   if (!apiKey) throw new JevNotConfigured("Missing env var TYPESAFE_API_KEY");
   const client = new TypeSafeClient({

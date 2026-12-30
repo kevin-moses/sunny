@@ -4,7 +4,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { flatStyle } from '../../testing/flatStyle';
 import { ACCENT_TEXT_ON_LIGHT } from '../../theme/colors';
-import { CategoryChips } from '../AboutComponents';
+import { CATEGORY_OPTIONS, ChipGroup } from '../AboutComponents';
 import { CalendarCard } from '../CaregiverComponents';
 import { CaregiverTabBar } from '../CaregiverTabBar';
 import type { WeekStripDay } from '../format';
@@ -50,7 +50,7 @@ describe('selected cues', () => {
     [
       'the About category chip',
       'radio' as const,
-      <CategoryChips key="chips" value="other" onChange={() => undefined} />,
+      <ChipGroup key="chips" options={CATEGORY_OPTIONS} value="other" onChange={() => undefined} />,
     ],
     [
       'the tab bar',

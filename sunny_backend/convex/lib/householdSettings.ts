@@ -10,6 +10,7 @@ import { appError } from "./errors";
 import { resyncHouseholdTimezone } from "./schedule";
 import { cleanOptional, requireNonBlank } from "./text";
 import { canonicalTimezone, isLocalTime } from "./time";
+import { refreshWall } from "./wallRefresh";
 
 const MAX_WEATHER_LOCATION_LENGTH = 100;
 
@@ -96,6 +97,12 @@ export async function updateHouseholdCore(
       patch.seniorPreferredName !== household.seniorPreferredName)
   ) {
     await resyncHouseholdCalendars(ctx, householdId);
+  }
+  if (
+    patch.backgroundPaused !== undefined ||
+    (patch.timezone !== undefined && patch.timezone !== household.timezone)
+  ) {
+    await refreshWall(ctx, householdId, Date.now());
   }
   return await loadHousehold(ctx, householdId);
 }

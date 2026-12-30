@@ -25,7 +25,7 @@ export function isOfflineFrom(connection: ConnectionLike): boolean {
   return connection.hasEverConnected && !connection.isWebSocketConnected;
 }
 
-function useMinute(): number {
+export function useMinute(): number {
   const [minute, setMinute] = useState(() => Math.floor(Date.now() / MS_PER_MINUTE));
 
   useEffect(() => {

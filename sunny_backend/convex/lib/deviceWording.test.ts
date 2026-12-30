@@ -4,9 +4,9 @@ import {
   cueSpeech,
   stepSpeech,
   withStepSpeech,
-  doneQuestion,
   fullDate,
   hasWrittenPrompt,
+  nextUpTail,
   relativeDayName,
   spokenTime,
   taskIcon,
@@ -116,10 +116,11 @@ describe("hasWrittenPrompt", () => {
   });
 });
 
-describe("doneQuestion and taskIcon", () => {
-  it("asks about medication differently", () => {
-    expect(doneQuestion("medication")).toBe("Taken them?");
-    expect(doneQuestion("routine")).toBe("Finished?");
+describe("nextUpTail and taskIcon", () => {
+  it("says when the next item is, after its title", () => {
+    expect(nextUpTail(null, "2:00")).toBe(" at 2:00");
+    expect(nextUpTail("Tomorrow", "9:00")).toBe(", tomorrow at 9:00");
+    expect(nextUpTail("Thursday", "11:00")).toBe(", Thursday at 11:00");
   });
 
   it("names one icon per task type", () => {

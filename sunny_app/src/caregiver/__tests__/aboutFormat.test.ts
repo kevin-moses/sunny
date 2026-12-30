@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
+import { makeEntry } from '../../testing/profileFixtures';
 import {
   aboutTabLabel,
   draftToSave,
@@ -16,12 +17,7 @@ import {
   type FamilyMessage,
   type FieldTarget,
   type MemoryFact,
-  type ProfileEntry,
 } from '../aboutFormat';
-
-function entry(id: string, category: ProfileEntry['category'], name: string): ProfileEntry {
-  return { id: id as ProfileEntry['id'], category, name, details: null };
-}
 
 function fact(fields: Partial<MemoryFact> = {}): MemoryFact {
   return {
@@ -73,10 +69,10 @@ describe('aboutTabLabel', () => {
 describe('groupEntries', () => {
   it('groups by category in the backend order, keeping order within a group', () => {
     const groups = groupEntries([
-      entry('1', 'person', 'Ben'),
-      entry('2', 'person', 'Sarah'),
-      entry('3', 'doctor', 'Dr Lee'),
-      entry('4', 'place', 'Library'),
+      makeEntry('1', { category: 'person', name: 'Ben' }),
+      makeEntry('2', { category: 'person', name: 'Sarah' }),
+      makeEntry('3', { category: 'doctor', name: 'Dr Lee' }),
+      makeEntry('4', { category: 'place', name: 'Library' }),
     ]);
     expect(groups.map((g) => [g.title, g.entries.map((e) => e.name)])).toEqual([
       ['People', ['Ben', 'Sarah']],

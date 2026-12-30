@@ -1,8 +1,21 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { loadHousehold } from "./access";
 import { appError } from "./errors";
-import { addDays, daysBetween, isoWeekday, localDate, minutes, zonedInstant } from "./time";
+import { hasEnded, isOffCalendar } from "./offCalendar";
+import type { EndedWeekday } from "./offCalendar";
+import {
+  addDays,
+  daysBetween,
+  isoWeekday,
+  localDate,
+  minutes,
+  weekdayName,
+  zonedInstant,
+} from "./time";
 import type { ActorKind } from "./validators";
+
+export const WEEK_DAYS = 7;
 
 const NEXT_OCCURRENCE_HORIZON_DAYS = 400;
 
@@ -30,6 +43,9 @@ export interface EventJson {
   place: string | null;
   visitorName: string | null;
   notes: string | null;
+  leaveAt: string | null;
+  driver: string | null;
+  directions: string[] | null;
   repeatDays: number[] | null;
   repeatUntil: string | null;
   createdVia: ActorKind;
@@ -57,6 +73,9 @@ export function eventJson(event: Doc<"events">): EventJson {
     place: event.place ?? null,
     visitorName: event.visitorName ?? null,
     notes: event.notes ?? null,
+    leaveAt: event.leaveAt ?? null,
+    driver: event.driver ?? null,
+    directions: event.directions ?? null,
     repeatDays: event.repeatDays ?? null,
     repeatUntil: event.repeatUntil ?? null,
     createdVia: event.createdVia,
@@ -86,6 +105,32 @@ export function occurrenceDates(event: EventSchedule, from: string, to: string):
   return dates;
 }
 
+function onDate(event: Doc<"events">, date: string): Doc<"events"> {
+  if (!isOffCalendar(event, date)) return event;
+  const { leaveAt: _, driver: _driver, directions: _directions, ...rest } = event;
+  return rest;
+}
+
+export interface DatesWithoutPlan {
+  dates: string[];
+  ended: EndedWeekday[];
+  except: string[];
+}
+
+export function datesWithoutPlan(event: Doc<"events">, today: string): DatesWithoutPlan {
+  const { offCalendar: off, repeatDays = [], startTime } = event;
+  const ended =
+    off?.startTime === startTime
+      ? off.ended.filter(({ weekday, stillOn }) => !stillOn && repeatDays.includes(weekday))
+      : [];
+  const ahead = occurrenceDates(event, today, addDays(today, NEXT_OCCURRENCE_HORIZON_DAYS));
+  return {
+    dates: ahead.filter((date) => isOffCalendar(event, date) && !hasEnded(ended, date)),
+    ended,
+    except: ahead.filter((date) => hasEnded(ended, date) && !isOffCalendar(event, date)),
+  };
+}
+
 export function expandOccurrences(
   events: Doc<"events">[],
   timezone: string,
@@ -99,7 +144,7 @@ export function expandOccurrences(
       const startsAt = zonedInstant(date, event.startTime, timezone);
       const endsAt =
         event.durationMinutes === undefined ? null : startsAt + minutes(event.durationMinutes);
-      out.push({ event, localDate: date, startsAt, endsAt });
+      out.push({ event: onDate(event, date), localDate: date, startsAt, endsAt });
     }
   }
   out.sort((a, b) => a.startsAt - b.startsAt || a.event._creationTime - b.event._creationTime);
@@ -132,6 +177,29 @@ export async function householdOccurrences(
   to: string,
 ): Promise<Occurrence[]> {
   return expandOccurrences(await liveEvents(ctx, householdId), timezone, from, to);
+}
+
+interface HouseholdWeek {
+  household: Doc<"households">;
+  today: string;
+  weekday: string;
+  week: Occurrence[];
+}
+
+export async function householdWeek(
+  ctx: QueryCtx,
+  householdId: Id<"households">,
+  now: number,
+): Promise<HouseholdWeek> {
+  const household = await loadHousehold(ctx, householdId);
+  const today = localDate(now, household.timezone);
+  const week = expandOccurrences(
+    await liveEvents(ctx, householdId),
+    household.timezone,
+    today,
+    addDays(today, WEEK_DAYS),
+  );
+  return { household, today, weekday: weekdayName(today), week };
 }
 
 export function eventWithNext(event: Doc<"events">, timezone: string, now: number): EventWithNext {

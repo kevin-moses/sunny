@@ -2,7 +2,13 @@
 
 This file is the living spec and the source of truth; change it whenever a product decision changes, and add a line to the change log at the end. It began as an export of the Claude Doc "Memory-Care Agent — POC Feature Spec" (https://claude.ai/artifact/XBuzb5G7QUsSEoevKWnkHn) on 2026-10-24; that doc is no longer kept in sync.
 
-Last updated: 2026-11-19.
+Last updated: 2026-12-28.
+
+## Future Directions
+- [ ] Daily digest for senior (remove push to talk)
+- [ ] Internet search for doctors 
+- [ ] Extensive, simplified setup screen for caregiver
+- [ ] Create appointments in the senior's iCloud calendar from emails.
 
 ## Goal and scope
 
@@ -104,7 +110,9 @@ Known limit: labels in non-Latin scripts are not drawn. Each frame names the tas
 | --- | --- | --- |
 | Orientation header | Day and part of day in large type ("Saturday morning"), date below; no minute clock | Must have |
 | Today list | 3–6 items, the due one highlighted, finished ones checked off. A task whose window closed without a confirmation is dimmed, on the display and on the phone, with no Done and no wording such as "missed"; the family handles it. On such a day the display never says everything is done; with nothing waiting it says "Nothing to do right now." An event that is over (after its end, or 60 minutes after its start when it has no end) is dimmed as well | Must have |
-| Next up | The next event and who it involves ("Sarah visits at 2pm") | Must have |
+| Next up | The next event and who it involves ("Sarah visits at 2pm"). In the new layout it is one line at the bottom of the left card (see Notes and phone numbers on the wall) | Must have |
+| Good to know | The notes that matter most today, at the top right of the Now page ("The elevator is broken."), with the full list on a page of its own. Sunny decides the order. Built on the server; the wall unit's firmware does not show the Good to know page yet | Must have |
+| Phone numbers | Two numbers in the same place at the bottom right of the Now page, and more on the Good to know page. Built on the server; the wall unit's firmware does not show the Good to know page yet | Must have |
 | Going-out strip | A fixed line at the bottom: "Going out? Wallet · Keys · Glasses · Phone"; visible all day, hidden in night view so it does not prompt night-time wandering; nothing to press | Must have |
 | Done button | A press confirms the task that is due; if two are due, the top one. There is no undo on the display; a caregiver can reopen the task | Must have |
 | Talk button | A second button, separate from Done, with its own shape, color and printed label; one press starts listening and it stops when they stop talking; no holding, no wake word, no always-listening | Must have |
@@ -122,6 +130,43 @@ Known limit: labels in non-Latin scripts are not drawn. Each frame names the tas
 The panel alternates between a Now page and a Today page. The page list and the interval are sent by the server, so the choice of whether to keep the carousel on real e-ink is made on the hardware, without reflashing. Each flip is a partial refresh, which leaves ghosting until the next full refresh. Apart from the page flips, the panel refreshes only on state changes and at part-of-day boundaries; skipping minute ticks keeps it calm and saves power.
 
 Talk on the ESP32 is parked until the base firmware works; the device API reserves a voice-token call for it.
+
+### Notes and phone numbers on the wall
+
+The display can show notes, phone numbers, directions and doctor's visit details. Kevin chose this layout from mockups on 2026-12-28, and asked the same day for several notes, ordered by Sunny, and a page with the full list. The server and the caregiver app do this as of 2026-12-29. Not built yet: the Good to know page in the wall unit's firmware, directions from an email, and the full-page answer when the senior asks for a number. The mockups are on the "Notes on the display" page of the Figma file "Sunny Caregiver App": M1 to M6 for the Now page, M7 for the Good to know page, R5 for a number the senior asked for, and C1 to C6 for the caregiver app (C6 is the approval of a number from an email).
+
+**Now page:**
+
+- The left card holds the task that is due, with Next up as one line below it ("Sarah visits at 2:00").
+- The right column holds Good to know at the top and the two phone numbers below it. Good to know has up to three notes of one line each. With no note, the space stays blank and the numbers do not move.
+- The card does not say "Taken them? Press Done". The printed label on the Done key is enough, and ambient voice may replace the key later, so nothing on the page depends on how the senior confirms.
+- From 60 minutes before the time to leave until the event starts, the left card shows the outing or visit, with "Leave at 1:15" where "Now" was. An outing has at most three steps of 50 characters. A doctor's visit has the time, who is driving and the address. A task that is due takes the card first, and with two outings the earlier leave time wins.
+- Only a caregiver sets the leave time, the driver and the directions, by telling Sunny in Chat. Sunny asks for what is missing and does not work out a time or a route. When a linked calendar or an email changes the event's date, time, place or title, or when its entry disappears, Sunny takes the whole plan for leaving off the wall and says so once in Chat. An event that a caregiver made stays in Sunny. When the calendar moves or cancels one date of a repeating event, only that date loses its card. When the calendar ends the series, or one of its weekdays, the card stays off from that date on. Sunny says either in Chat once. The card comes back on dates that the calendar has again, or when a caregiver tells Sunny that the event is still on. Sunny reads 90 days ahead and does not notice a date that was removed before it came that close, so the card can still show then. Disconnecting a calendar removes the events that came only from it, with their plans, and does not change an event that a caregiver made. When a caregiver changes the time, Sunny removes the leave time and asks for a new one; a new place removes the directions.
+- Next up is left out when the directions fill the card.
+
+**Good to know page:** the same panel changes to this page after a set time. It has the full wording of each note ("The elevator is broken until Friday. Use the stairs."), about five notes, and four phone numbers. The two numbers from the Now page stay in the place they have there.
+
+**Which notes come first:** Sunny judges what matters most that day and orders the notes. The top ones go on the Now page and the rest on the Good to know page. On the day of a doctor's visit, the visit's note goes first until the left card shows the visit. Sunny does not make up directions.
+
+**Where the content comes from:** a caregiver, or the senior's email. Package and prescription news from email shows by itself, in sentences that Sunny wrote. A phone number from an email reaches the display only after a caregiver approves it. Sunny posts it in Chat with the sender's full address, the subject and the number Sunny has now, if there is one. A caregiver with edit rights taps to use it or to leave things as they are, and until then nothing on the display changes. The chat agent cannot approve a number. It can store a phone number, in any text, only when a caregiver with edit rights typed it in the last 24 hours or this household's About entries or caregiver tasks already have it. A number in an event does not count, because a linked calendar can write events. It may stay in the field that holds it, but the agent may not copy it to another one. A ten-digit number counts however its digits are grouped, also after a word such as "order" or "claim". This keeps a number that the senior heard from a caller off the wall. Edits in the app are not checked. The reason is scams: a lookalike domain counts as a verified sender, and a phone number on the wall invites the senior to call it.
+
+An email in which the sender announces their own new phone number gets no offer, because the scam check treats that as a warning sign. Kevin kept this rule on 2026-12-28: a caregiver can call the old number and then type in the new one. Offers come from verified emails that give a number for someone in the About tab, or for the office of a new appointment. Sunny makes at most three offers a day, and offers only ordinary US and Canadian numbers, with their extension. When it cannot read the extension, or the number comes with a menu choice such as "press 2", it makes no offer. An offer lapses when the contact changes or a newer email gives another number. Directions from an email are not built.
+
+**When the senior asks for a number:** the display shows the name and number across the whole page, with the address and the next visit, for the same 3 minutes as any Talk answer. This needs Talk.
+
+**How a caregiver changes it:**
+
+- By telling Sunny in Chat, or by editing the entry in the About tab, where each entry is shown always, only on the days it applies, until a date, or not at all. These are the About tab's existing entries, not a second list.
+- A caregiver can undo taking an entry off the display and approving a number from an email. Removing a phone number also takes the entry off the display. A new number goes on the Good to know page when both places on the Now page are taken; a caregiver can ask for it on the Now page, for one day or for good.
+- The display picks up the change at its next check (see Power) and redraws it in the same place, with no sound and no "New" label.
+- The About tab shows a picture of the Now page and when the display last checked. It does not say that the senior sees that page now, because the panel turns between pages. After a change it says that the display may not have it yet, until the display confirms the new page. After 10 minutes without a check it says that the display is offline, when it last checked, and that its pages may not be on the screen now. Chat uses the same status. An entry that is not on the display says why: no room, a page the display cannot show yet, or letters the display's font does not have.
+
+**Proposed, not yet confirmed by Kevin:**
+
+- The pages go Now, Today, Now, Good to know. The panel's maker recommends at least 180 seconds between refreshes, so a page stays up for minutes, not seconds.
+- Sunny also picks the two numbers on the Now page, unless a caregiver has set them. It changes its picks at most once a day, overnight, so that a number does not move while the senior is reading or dialing it.
+
+**Not designed yet:** overdue and multi-step tasks in this layout, the Today page (sketch B2 is the only one with the numbers on it), and whether the night view hides the numbers. On the senior's phone the choice is open between one Call key beside Talk (P1) and a page of numbers (P2). A page of numbers would break the phone's rule of nothing to navigate. Anyone in the room can read the numbers on the wall, so a caregiver should know that when choosing them.
 
 ## Senior's phone
 
@@ -201,7 +246,7 @@ Sunny reads the senior's Gmail, so that appointments and news that arrive by ema
 | Escalation | Mail that needs a decision (a bill, an account notice, a test result, a question, government mail) and mail that looks like a scam goes to the caregivers as a post from Sunny in chat with a push, at most 6 pushes an hour. The post names the sender, the subject and the time, says what Sunny did, and gives a summary of two sentences. Mail that Sunny judges to be a scam is not shown to the senior |
 | Old mail | Mail that is more than a day old when Sunny reads it (at first connection, or after a break) can still add an event or post in chat, but sends no push and no sentence to the senior |
 
-**No words from email:** the senior's sentences and the titles of events contain no word from an email and no word written by a model. Sunny writes the senior's sentences itself and picks one by the type of news. Sunny also writes the title of an event ("Eye exam") from the type of appointment. An event that comes from email has no place filled in, because a place is free text from the sender. The caregivers see the sender, the subject and a summary, because they can judge them.
+**No words from email:** the senior's sentences and the titles of events contain no word from an email and no word written by a model. Sunny writes the senior's sentences itself and picks one by the type of news. Sunny also writes the title of an event ("Eye exam") from the type of appointment. An event that comes from email has no place filled in, because a place is free text from the sender. The caregivers see the sender, the subject and a summary, because they can judge them. The one exception is a phone number or directions that a caregiver has approved for the display (see Notes and phone numbers on the wall).
 
 **How Sunny decides:** mail that Gmail files as promotions, social or spam is skipped. For the rest, a decision model (TypeSafe's Jev) answers yes-or-no and pick-one questions about the email, such as whether it asks for money or confirms an appointment at a stated time. Rules in the code turn those answers into what Sunny does, so the rules can be read and tested. Claude Haiku writes the summary for the caregivers and nothing else. Email bodies are not stored.
 
@@ -379,4 +424,6 @@ Steps 6 and 7 start when a board that can be flashed arrives (expected around 20
 - 2026-11-21: A caregiver's revoke of a phone's device token holds until the phone is paired again. Caregivers are told once when a phone has gone 24 hours without confirming a Live Activity start. With nothing left today the phone does not name tomorrow's first task (unchanged: it names only a later event, like the wall display).
 - 2026-12-27: Sunny copies appointments from the senior's iCloud calendar (Public Calendar link, one-way, every 15 minutes). An edit made in Sunny stays until the entry changes in the calendar. An appointment cancelled in Sunny comes back only when its entry moves to another day.
 - 2026-12-28: Sunny moves from orange to yellow. The caregiver app's background is #FFF9E6, and its accent is one of four yellows, #FFC300 by default. On the senior's phone "now" is #FFC300, and the Talk key and its glow are #FFB200. Moderate alerts turn orange (#C2410C on #FFEDE3), in the caregiver app and in the "Trying to reconnect" banner during a call, so that they do not look like the accent. Where the caregiver app would draw text in the accent colour on a light background, it uses a dark amber (#8A5A00), because yellow text there is too faint to read.
+- 2026-12-28: New layout chosen for the display's Now page, designed and not built: Next up moves into the left card, and the right column holds Good to know notes and two phone numbers. A Good to know page has the full list. Sunny decides which notes matter most that day. Notes, numbers and directions can come from a caregiver or from email. A caregiver approves a number or directions from an email before the display shows them. The "Taken them? Press Done" line goes, because the label on the key is enough and voice may replace the key.
+- 2026-12-29: The notes, phone numbers and "Leave at" card are built on the server and in the caregiver app. A caregiver approves each number from an email, and an email that announces the sender's own new number gets no offer. Directions from email are left out for now. The wall unit's firmware still has to add the Good to know page; until then only three notes and two numbers show, and the app says so for the rest.
 - 2026-12-29: The setup screens (welcome, caregiver sign-in, onboarding, join code) are black with light text over an animated eclipse in the app's yellows. The eclipse does not move on the join code screen, which is on the senior's phone, or when Reduce Motion is on.

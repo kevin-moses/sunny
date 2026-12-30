@@ -3,17 +3,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { draftToSave, fieldKey, fieldRowKey, type FieldTarget } from './aboutFormat';
 import { useFlushOnLeave } from './useFlushOnLeave';
 
+export type EditorPlace = 'profile' | 'display';
+
 export interface OpenField {
   key: string;
+  place: EditorPlace;
   initialDraft: string;
 }
 
 export interface InlineEditor {
   open: OpenField | null;
   unsaved: ReadonlySet<string>;
-  toggle: (target: FieldTarget) => void;
+  toggle: (target: FieldTarget, place?: EditorPlace) => void;
   setDraft: (text: string) => void;
-  close: (key?: string) => void;
+  close: (key?: string, place?: EditorPlace) => void;
   settle: (target: FieldTarget) => boolean;
   hold: (rowKey: string) => void;
   forget: (rowKey: string) => void;
@@ -34,6 +37,7 @@ export function useInlineEditor(
   const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(NONE);
   const unsavedRef = useRef<ReadonlySet<string>>(NONE);
   const targetRef = useRef<FieldTarget | null>(null);
+  const placeRef = useRef<EditorPlace>('profile');
   const draftRef = useRef('');
   const keptRef = useRef<Partial<Record<string, KeptDraft>>>({});
   const saveRef = useRef(save);
@@ -110,16 +114,19 @@ export function useInlineEditor(
   );
 
   const close = useCallback(
-    (key?: string): void => {
-      closeAndSave(key);
+    (key?: string, place: EditorPlace = placeRef.current): void => {
+      if (place === placeRef.current) closeAndSave(key);
     },
     [closeAndSave],
   );
 
   const toggle = useCallback(
-    (target: FieldTarget): void => {
+    (target: FieldTarget, place: EditorPlace = 'profile'): void => {
       const key = fieldKey(target);
-      const wasOpen = targetRef.current !== null && fieldKey(targetRef.current) === key;
+      const wasOpen =
+        targetRef.current !== null &&
+        fieldKey(targetRef.current) === key &&
+        placeRef.current === place;
       closeAndSave();
       if (wasOpen) return;
       const kept = keptRef.current[key];
@@ -130,7 +137,8 @@ export function useInlineEditor(
       }
       draftRef.current = initialDraft;
       targetRef.current = target;
-      setOpen({ key, initialDraft });
+      placeRef.current = place;
+      setOpen({ key, place, initialDraft });
     },
     [closeAndSave, refresh],
   );

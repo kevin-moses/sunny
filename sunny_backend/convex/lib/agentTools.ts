@@ -9,13 +9,23 @@ import type { CreateTaskArgs, TaskChanges } from "../tasks";
 import { SETUP_TOOL_HANDLERS, SETUP_TOOLS } from "./agentSetupTools";
 import type { SetupToolName } from "./agentSetupTools";
 import { isAnytimeTask } from "./anytime";
+import { eventTexts, requireCaregiverNumbers, taskTexts } from "./caregiverNumbers";
 import { ALERT_MINUTES, alertsCaregivers } from "./escalation";
 import { appError, type AppErrorData } from "./errors";
-import type { OccurrenceJson } from "./occurrences";
+import { MAX_DIRECTION, MAX_DIRECTIONS, MAX_DRIVER } from "./eventLimits";
+import type { LeavePlan } from "./leavePlan";
+import type { DatesWithoutPlan, EventWithNext, OccurrenceJson } from "./occurrences";
 import { isAsNeededTask } from "./taskDraft";
-import { booleanField, changesOf, idField, stringField } from "./toolInput";
+import {
+  booleanField,
+  changesOf,
+  idField,
+  objectField,
+  rejectUnknownKeys,
+  stringField,
+} from "./toolInput";
 import type { ToolContext, ToolHandler } from "./toolInput";
-import { isoWeekday, WEEKDAY_CODES, weekdayCodes } from "./time";
+import { isoWeekday, WEEKDAY_CODES, weekdayCodes, weekdayName } from "./time";
 import { taskType } from "./validators";
 import type { TaskType } from "./validators";
 
@@ -49,9 +59,23 @@ const EVENT_FIELDS = {
   place: { type: "string", description: "Optional place or address." },
   visitor_name: {
     type: "string",
-    description: "Optional person involved (visitor, driver, doctor).",
+    description: "Optional person involved (visitor, doctor). Who drives goes in driver.",
   },
   notes: { type: "string", description: "Optional notes for caregivers." },
+  leave_at: {
+    type: "string",
+    description:
+      "Optional local time to leave for the event, 24-hour HH:MM, before start_time on the same day. From an hour before it until the event starts, the wall display shows when to leave. Without it the display shows no driver or directions. A repeating event uses it on every date. Changing start_time removes it unless the same call sends a new one.",
+  },
+  driver: {
+    type: "string",
+    description: `Optional name of who drives the senior, ${MAX_DRIVER} characters at most, only the name: "Sarah" is shown as "Sarah is driving".`,
+  },
+  directions: {
+    type: "array",
+    items: { type: "string" },
+    description: `Optional steps to get there, in order, in the caregiver's words: ${MAX_DIRECTIONS} at most, each ${MAX_DIRECTION} characters at most, without numbers in front. Changing place removes them unless the same call sends new ones. With directions the display leaves out the start time and the address. Replaces the whole list on update.`,
+  },
   repeat_weekdays: {
     type: "array",
     items: { type: "string", enum: WEEKDAY_CODES },
@@ -60,6 +84,26 @@ const EVENT_FIELDS = {
   repeat_until: {
     type: "string",
     description: "Optional last date of a weekly repeat, YYYY-MM-DD.",
+  },
+};
+
+const STILL_ON_FIELD = {
+  still_on: {
+    type: "object",
+    description:
+      "Only for dates that the linked calendar no longer has, and only when a caregiver has said that the event is still on then: the display shows when to leave on them again. Never send it on your own judgment. Use it instead of adding a separate event.",
+    properties: {
+      dates: {
+        type: "array",
+        items: { type: "string" },
+        description: "The event's dates that are still on, YYYY-MM-DD.",
+      },
+      later: {
+        type: "boolean",
+        description:
+          "true when every date is still on from the one where the calendar stops having the event.",
+      },
+    },
   },
 };
 
@@ -221,7 +265,7 @@ export const AGENT_TOOLS: NonNullable<Anthropic.Beta.Agents.AgentCreateParams["t
     type: "custom",
     name: "update_event",
     description:
-      "Change an existing event. Send only the fields that change. To make a repeating event one-off, send repeat_weekdays as an empty list.",
+      "Change an existing event. Send only the fields that change. To make a repeating event one-off, send repeat_weekdays as an empty list. null clears an optional field (leave_at, driver, directions, place).",
     input_schema: {
       type: "object",
       properties: {
@@ -229,7 +273,7 @@ export const AGENT_TOOLS: NonNullable<Anthropic.Beta.Agents.AgentCreateParams["t
           type: "string",
           description: "The event_id from the briefing or get_calendar.",
         },
-        changes: { type: "object", properties: EVENT_FIELDS },
+        changes: { type: "object", properties: { ...EVENT_FIELDS, ...STILL_ON_FIELD } },
       },
       required: ["event_id", "changes"],
     },
@@ -308,6 +352,16 @@ function idOf<T extends keyof typeof ID_SOURCES>(
   return idField(ctx, table, input[key], key, `the briefing or ${tool}`);
 }
 
+function stillOnField(value: unknown): NonNullable<EventChanges["stillOn"]> {
+  const fields = objectField(value, "still_on");
+  rejectUnknownKeys(fields, ["dates", "later"]);
+  const { dates = [], later = false } = fields;
+  return {
+    dates: stringListField(dates, "still_on dates"),
+    later: booleanField(later, "still_on later"),
+  };
+}
+
 export function toEventChanges(fields: Record<string, unknown>): EventChanges {
   const out: EventChanges = {};
   for (const [key, value] of Object.entries(fields)) {
@@ -326,11 +380,23 @@ export function toEventChanges(fields: Record<string, unknown>): EventChanges {
       case "notes":
         out[key] = stringField(value, key, true);
         break;
+      case "leave_at":
+        out.leaveAt = stringField(value, key, true);
+        break;
+      case "driver":
+        out.driver = stringField(value, key, true);
+        break;
+      case "directions":
+        out.directions = value === null ? null : stringListField(value, key);
+        break;
       case "visitor_name":
         out.visitorName = stringField(value, key, true);
         break;
       case "repeat_until":
         out.repeatUntil = stringField(value, key, true);
+        break;
+      case "still_on":
+        out.stillOn = stillOnField(value);
         break;
       case "duration_minutes":
         out.durationMinutes = numberField(value, key, true);
@@ -347,7 +413,8 @@ export function toEventChanges(fields: Record<string, unknown>): EventChanges {
 
 function toAddEventArgs(input: Record<string, unknown>): AddEventArgs {
   const mapped = toEventChanges(input);
-  const { title, onDate, startTime } = mapped;
+  const { title, onDate, startTime, stillOn } = mapped;
+  if (stillOn !== undefined) throw appError("invalid", "still_on is only for update_event");
   if (title === undefined || onDate === undefined || startTime === undefined) {
     throw appError("invalid", "title, date and start_time are required");
   }
@@ -544,6 +611,9 @@ function occurrenceForModel(o: OccurrenceJson): Record<string, unknown> {
     place: o.place,
     visitor_name: o.visitorName,
     notes: o.notes,
+    leave_at: o.leaveAt,
+    driver: o.driver,
+    directions: o.directions,
     repeat_weekdays: weekdayCodes(o.repeatDays),
     repeat_until: o.repeatUntil,
     created_via: o.createdVia,
@@ -552,6 +622,52 @@ function occurrenceForModel(o: OccurrenceJson): Record<string, unknown> {
     starts_at: o.startsAt,
     ends_at: o.endsAt,
   };
+}
+
+function removedPlanNotes({ leaveAt, directions }: LeavePlan): string[] {
+  return [
+    ...(leaveAt === undefined
+      ? []
+      : [
+          `The start time changed, so the old leave time ${leaveAt} was removed and the display will not show when to leave. Tell the caregiver and ask for the new leave time.`,
+        ]),
+    ...(directions === undefined
+      ? []
+      : [
+          `The place changed, so the old directions were removed: ${JSON.stringify(directions)}. Tell the caregiver and ask for the directions to the new place.`,
+        ]),
+  ];
+}
+
+function withoutPlanNote(
+  { leaveAt, startTime }: EventWithNext,
+  { dates, ended, except }: DatesWithoutPlan,
+): string[] {
+  if (leaveAt === null || dates.length + ended.length === 0) return [];
+  const where = [
+    ...dates,
+    ...ended.map(({ from }) => `any ${weekdayName(from)} from ${from} on`),
+  ].join(", ");
+  const but = except.length === 0 ? "" : ` (except ${except.join(", ")})`;
+  return [
+    `The display shows this leave time on the event's dates, but not on ${where}${but}, because the linked calendar no longer has the event at ${startTime} then. The calendar may have it at another time or on another day: check get_calendar. Tell the caregiver and ask whether it is still on at ${startTime}. Once a caregiver says so, send still_on with update_event. Do not add a separate event.`,
+  ];
+}
+
+function leaveCardNote(
+  event: EventWithNext,
+  removedPlan: LeavePlan = {},
+  withoutPlan: DatesWithoutPlan = { dates: [], ended: [], except: [] },
+): object {
+  const notes = [...removedPlanNotes(removedPlan), ...withoutPlanNote(event, withoutPlan)];
+  if (notes.length > 0) return { leave_note: notes.join(" ") };
+  if (event.leaveAt === null && (event.driver !== null || event.directions !== null)) {
+    return {
+      leave_note:
+        "The display shows the driver and directions only when leave_at is set. Ask the caregiver when the senior should leave.",
+    };
+  }
+  return {};
 }
 
 type ToolName =
@@ -574,16 +690,24 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
     const tasks = await listTasksCore(ctx, householdId, !withStopped);
     return tasks.filter((t) => only === undefined || t.type === only).map(taskForModel);
   },
-  add_task: async (ctx, { householdId, actor, now }, input) => {
+  add_task: async (ctx, toolCtx, input) => {
+    const { householdId, actor, now } = toolCtx;
     const args = toAddTaskArgs(input);
+    await requireCaregiverNumbers(ctx, toolCtx, { texts: taskTexts(args) });
     await rejectDuplicateTask(ctx, householdId, { ...args, times: args.times ?? [] });
     const task = await createTaskCore(ctx, actor, householdId, args, now);
     return taskForModel(task);
   },
-  update_task: async (ctx, { householdId, actor, now }, input) => {
+  update_task: async (ctx, toolCtx, input) => {
+    const { householdId, actor, now } = toolCtx;
     const taskId = idOf(ctx, "tasks", input);
     const changes = toTaskChanges(changesOf(input));
     const current = await ctx.db.get(taskId);
+    const stored = current?.householdId === householdId ? current : null;
+    await requireCaregiverNumbers(ctx, toolCtx, {
+      texts: taskTexts({ ...stored, ...changes }),
+      alreadyStored: stored === null ? [] : taskTexts(stored),
+    });
     if (current && current.householdId === householdId) {
       if (isAsNeededTask(current)) throw appError("invalid", AS_NEEDED_REFUSAL);
       const merged = mergedForDuplicateCheck(current, changes);
@@ -605,12 +729,32 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
     const to = stringField(input.to_date, "to_date");
     return (await listOccurrencesCore(ctx, householdId, from, to)).map(occurrenceForModel);
   },
-  add_event: async (ctx, { householdId, actor, now }, input) =>
-    await addEventCore(ctx, actor, householdId, toAddEventArgs(input), now),
-  update_event: async (ctx, { householdId, actor, now }, input) => {
+  add_event: async (ctx, toolCtx, input) => {
+    const { householdId, actor, now } = toolCtx;
+    const args = toAddEventArgs(input);
+    await requireCaregiverNumbers(ctx, toolCtx, { texts: eventTexts(args) });
+    const event = await addEventCore(ctx, actor, householdId, args, now);
+    return { ...event, ...leaveCardNote(event) };
+  },
+  update_event: async (ctx, toolCtx, input) => {
+    const { householdId, actor, now } = toolCtx;
     const eventId = idOf(ctx, "events", input);
     const changes = toEventChanges(changesOf(input));
-    return await updateEventCore(ctx, actor, householdId, eventId, changes, now);
+    const current = await ctx.db.get(eventId);
+    const stored = current?.householdId === householdId ? current : null;
+    await requireCaregiverNumbers(ctx, toolCtx, {
+      texts: eventTexts({ ...stored, ...changes }),
+      alreadyStored: stored === null ? [] : eventTexts(stored),
+    });
+    const { removedPlan, withoutPlan, ...event } = await updateEventCore(
+      ctx,
+      actor,
+      householdId,
+      eventId,
+      changes,
+      now,
+    );
+    return { ...event, ...leaveCardNote(event, removedPlan, withoutPlan) };
   },
   cancel_event: async (ctx, { householdId, actor, now }, input) =>
     await cancelEventCore(ctx, actor, householdId, idOf(ctx, "events", input), now),

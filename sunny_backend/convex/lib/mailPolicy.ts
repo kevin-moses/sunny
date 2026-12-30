@@ -54,7 +54,7 @@ function confirmsMove(kind: AppointmentKind, eventTitle: string): CaregiverConfi
   );
 }
 
-function isStale(facts: { receivedAt: number; now: number }): boolean {
+export function isStale(facts: { receivedAt: number; now: number }): boolean {
   return facts.receivedAt < facts.now - STALE_AFTER_MS;
 }
 

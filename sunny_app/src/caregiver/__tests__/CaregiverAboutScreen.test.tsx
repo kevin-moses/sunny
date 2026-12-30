@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { getFunctionName } from 'convex/server';
 import React from 'react';
-import { Alert, Text, TextInput } from 'react-native';
+import { Alert, TextInput } from 'react-native';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 
-import { callMutation } from '../../backend/api';
+import { callAction, callMutation } from '../../backend/api';
 import { useQueryWithStatus } from '../../backend/convex';
+import { makeDay } from '../../testing/dayFixtures';
+import { makeEntry, makeWallView } from '../../testing/profileFixtures';
+import { inputLabelled, textsIn } from '../../testing/renderQueries';
 import { AboutInput } from '../AboutComponents';
 import { CaregiverAboutScreen } from '../CaregiverAboutScreen';
 import { NoteFocusContext } from '../tabBarInset';
@@ -14,6 +17,7 @@ jest.mock('../../backend/convex', () => ({ convex: {}, useQueryWithStatus: jest.
 
 jest.mock('../../backend/api', () => ({
   ...jest.requireActual<typeof import('../../backend/api')>('../../backend/api'),
+  callAction: jest.fn(() => new Promise(() => undefined)),
   callMutation: jest.fn(),
 }));
 
@@ -25,15 +29,18 @@ jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 
 jest.mock('../../theme/ThemeProvider');
 
+jest.mock('../../theme/useReduceMotion', () => ({ useReduceMotion: () => true }));
+
 const mockQuery = useQueryWithStatus as unknown as jest.Mock<(ref: unknown) => unknown>;
 const mockCall = callMutation as unknown as jest.Mock<(...a: unknown[]) => Promise<unknown>>;
 
 const CREATED = { id: 'x', created: true, same: true, confirmed: false };
 
 const DATA: Record<string, unknown> = {
+  'wall:view': makeWallView(),
   'profile:listEntries': [
-    { id: 'e1', category: 'person', name: 'Sarah', details: 'Daughter' },
-    { id: 'e2', category: 'place', name: 'Library', details: null },
+    makeEntry('e1', { category: 'person', name: 'Sarah', details: 'Daughter' }),
+    makeEntry('e2', { category: 'place', name: 'Library' }),
   ],
   'profile:listTopics': [{ id: 't1', topic: 'her husband', guidance: 'Be gentle.' }],
   'profile:listMemory': {
@@ -89,34 +96,35 @@ const DATA: Record<string, unknown> = {
   ],
 };
 
+const DAY_VIEW = {
+  day: makeDay({ seniorPreferredName: 'Mom' }),
+  agenda: [],
+  errorMessage: null,
+  isOffline: false,
+};
+
 const mounted: ReactTestRenderer[] = [];
 
 function renderScreen(canEdit: boolean): ReactTestRenderer {
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(
-      <CaregiverAboutScreen householdId={'h1' as never} seniorName="Mom" canEdit={canEdit} />,
+      <CaregiverAboutScreen
+        householdId={'h1' as never}
+        dayView={DAY_VIEW}
+        canEdit={canEdit}
+        active
+      />,
     );
   });
   mounted.push(renderer);
   return renderer;
 }
 
-function texts(node: ReactTestInstance): string[] {
-  return node
-    .findAllByType(Text)
-    .map((t) => [t.props.children].flat().join(''))
-    .filter((s) => s !== '');
-}
-
 function byLabel(renderer: ReactTestRenderer, label: string): ReactTestInstance {
   return renderer.root.find(
     (n) => n.props.accessibilityLabel === label && typeof n.props.onPress === 'function',
   );
-}
-
-function field(renderer: ReactTestRenderer, label: string): ReactTestInstance {
-  return renderer.root.find((n) => n.type === TextInput && n.props.accessibilityLabel === label);
 }
 
 function addButton(renderer: ReactTestRenderer): ReactTestInstance {
@@ -148,7 +156,7 @@ describe('CaregiverAboutScreen', () => {
   });
 
   it('shows every section with grouped entries, marked facts and messages', () => {
-    const shown = texts(renderScreen(true).root);
+    const shown = textsIn(renderScreen(true).root);
     for (const text of [
       'About Mom',
       'People',
@@ -170,6 +178,11 @@ describe('CaregiverAboutScreen', () => {
     }
   });
 
+  it('asks for no picture while no display is paired', () => {
+    renderScreen(true);
+    expect(callAction).not.toHaveBeenCalled();
+  });
+
   it('confirms an unconfirmed fact with one tap', async () => {
     const r = renderScreen(true);
     await act(async () => {
@@ -184,7 +197,7 @@ describe('CaregiverAboutScreen', () => {
       byLabel(r, 'Fact: Went to the markt').props.onPress();
     });
     act(() => {
-      field(r, 'Fact').props.onChangeText('Went to the market');
+      inputLabelled(r, 'Fact').props.onChangeText('Went to the market');
     });
     await act(async () => {
       await byLabel(r, 'Confirm: Went to the markt').props.onPress();
@@ -210,7 +223,7 @@ describe('CaregiverAboutScreen', () => {
     act(() => {
       byLabel(r, 'Name: Sarah').props.onPress();
     });
-    const name = field(r, 'Name');
+    const name = inputLabelled(r, 'Name');
     expect(name.props.defaultValue).toBe('Sarah');
     await act(async () => {
       name.props.onChangeText('Sarah Lee');
@@ -228,7 +241,7 @@ describe('CaregiverAboutScreen', () => {
       byLabel(r, 'Name: Sarah').props.onPress();
     });
     act(() => {
-      field(r, 'Name').props.onChangeText('Sarah Lee');
+      inputLabelled(r, 'Name').props.onChangeText('Sarah Lee');
     });
     act(() => {
       byLabel(r, 'Remove Sarah').props.onPress();
@@ -252,7 +265,7 @@ describe('CaregiverAboutScreen', () => {
       byLabel(r, 'Name: Sarah').props.onPress();
     });
     act(() => {
-      field(r, 'Name').props.onChangeText('Sarah Lee');
+      inputLabelled(r, 'Name').props.onChangeText('Sarah Lee');
     });
     act(() => {
       byLabel(r, 'Remove Sarah').props.onPress();
@@ -260,7 +273,7 @@ describe('CaregiverAboutScreen', () => {
     act(() => {
       byLabel(r, 'Name: Sarah').props.onPress();
     });
-    expect(field(r, 'Name').props.defaultValue).toBe('Sarah Lee');
+    expect(inputLabelled(r, 'Name').props.defaultValue).toBe('Sarah Lee');
     expect(mockCall).not.toHaveBeenCalled();
     alert.mockRestore();
   });
@@ -273,7 +286,7 @@ describe('CaregiverAboutScreen', () => {
       byLabel(r, 'Name: Sarah').props.onPress();
     });
     act(() => {
-      field(r, 'Name').props.onChangeText('Sarah Lee');
+      inputLabelled(r, 'Name').props.onChangeText('Sarah Lee');
     });
     act(() => {
       byLabel(r, 'Remove Sarah').props.onPress();
@@ -283,11 +296,11 @@ describe('CaregiverAboutScreen', () => {
       buttons.find((b) => b.text === 'Remove')!.onPress!();
     });
     expect(calls().map(([fn]) => fn)).toEqual(['profile:removeEntry']);
-    expect(texts(r.root)).toContain('Unsaved edit. Tap the text to see it.');
+    expect(textsIn(r.root)).toContain('Unsaved edit. Tap the text to see it.');
     act(() => {
       byLabel(r, 'Name: Sarah').props.onPress();
     });
-    expect(field(r, 'Name').props.defaultValue).toBe('Sarah Lee');
+    expect(inputLabelled(r, 'Name').props.defaultValue).toBe('Sarah Lee');
     alert.mockRestore();
   });
 
@@ -298,50 +311,52 @@ describe('CaregiverAboutScreen', () => {
       byLabel(r, 'Fact: Went to the markt').props.onPress();
     });
     act(() => {
-      field(r, 'Fact').props.onChangeText('Went to the market');
+      inputLabelled(r, 'Fact').props.onChangeText('Went to the market');
     });
     await act(async () => {
-      field(r, 'Fact').props.onBlur();
+      inputLabelled(r, 'Fact').props.onBlur();
     });
-    expect(texts(r.root)).toContain('Unsaved edit. Tap the text to see it.');
+    expect(textsIn(r.root)).toContain('Unsaved edit. Tap the text to see it.');
     await act(async () => {
       await byLabel(r, 'Confirm: Went to the markt').props.onPress();
     });
     expect(calls().map(([fn]) => fn)).toEqual(['profile:correctFact']);
-    expect(field(r, 'Fact').props.defaultValue).toBe('Went to the market');
+    expect(inputLabelled(r, 'Fact').props.defaultValue).toBe('Went to the market');
   });
 
   it('Return adds a line in the message field and means done everywhere else', () => {
     const r = renderScreen(true);
-    expect(field(r, 'A message for Mom').props.submitBehavior).toBe('newline');
+    expect(inputLabelled(r, 'A message for Mom').props.submitBehavior).toBe('newline');
     for (const label of [
       'Details, for example her daughter, lives nearby',
       'How Sunny should answer',
     ]) {
-      expect(field(r, label).props.submitBehavior).toBe('blurAndSubmit');
+      expect(inputLabelled(r, label).props.submitBehavior).toBe('blurAndSubmit');
     }
     act(() => {
       byLabel(r, 'How to answer about her husband: Be gentle.').props.onPress();
     });
-    expect(field(r, 'How to answer about her husband').props.submitBehavior).toBe('blurAndSubmit');
+    expect(inputLabelled(r, 'How to answer about her husband').props.submitBehavior).toBe(
+      'blurAndSubmit',
+    );
   });
 
   it('hides the add form message once the caregiver edits a field', async () => {
     mockCall.mockResolvedValue({ id: 'e1', created: false, same: false, confirmed: false });
     const r = renderScreen(true);
     act(() => {
-      field(r, 'Name, for example Sarah').props.onChangeText('Sarah');
+      inputLabelled(r, 'Name, for example Sarah').props.onChangeText('Sarah');
     });
     await act(async () => {
       addButton(r).props.onPress();
     });
     const message =
       'Not saved: Sarah is already listed with other details. Tap them in the list above to change them.';
-    expect(texts(r.root)).toContain(message);
+    expect(textsIn(r.root)).toContain(message);
     act(() => {
-      field(r, 'Name, for example Sarah').props.onChangeText('Sarah B');
+      inputLabelled(r, 'Name, for example Sarah').props.onChangeText('Sarah B');
     });
-    expect(texts(r.root)).not.toContain(message);
+    expect(textsIn(r.root)).not.toContain(message);
   });
 
   it('enables Add once the name has text and adds with the chosen category', async () => {
@@ -351,12 +366,12 @@ describe('CaregiverAboutScreen', () => {
       .findAll(
         (n) => n.props.accessibilityRole === 'radio' && typeof n.props.onPress === 'function',
       )
-      .find((n) => texts(n).includes('Doctor'))!;
+      .find((n) => textsIn(n).includes('Doctor'))!;
     act(() => {
       doctorChip.props.onPress();
     });
     act(() => {
-      field(r, 'Name, for example Sarah').props.onChangeText('  Dr Lee ');
+      inputLabelled(r, 'Name, for example Sarah').props.onChangeText('  Dr Lee ');
     });
     expect(addButton(r).props.accessibilityState.disabled).toBe(false);
     await act(async () => {
@@ -368,7 +383,7 @@ describe('CaregiverAboutScreen', () => {
         { householdId: 'h1', category: 'doctor', name: 'Dr Lee', details: undefined },
       ],
     ]);
-    expect(field(r, 'Name, for example Sarah').props.value).toBe('');
+    expect(inputLabelled(r, 'Name, for example Sarah').props.value).toBe('');
   });
 
   it('locks the add form while the call runs', async () => {
@@ -376,33 +391,35 @@ describe('CaregiverAboutScreen', () => {
     mockCall.mockReturnValueOnce(new Promise((done) => (resolve = done)));
     const r = renderScreen(true);
     act(() => {
-      field(r, 'Name, for example Sarah').props.onChangeText('Ben');
+      inputLabelled(r, 'Name, for example Sarah').props.onChangeText('Ben');
     });
     act(() => {
       addButton(r).props.onPress();
     });
-    expect(field(r, 'Name, for example Sarah').props.editable).toBe(false);
+    expect(inputLabelled(r, 'Name, for example Sarah').props.editable).toBe(false);
     await act(async () => {
       resolve(CREATED);
     });
-    expect(field(r, 'Name, for example Sarah').props.editable).toBe(true);
+    expect(inputLabelled(r, 'Name, for example Sarah').props.editable).toBe(true);
   });
 
   it('keeps typed text and says it was not saved when the entry exists with other details', async () => {
     mockCall.mockResolvedValue({ id: 'e1', created: false, same: false, confirmed: false });
     const r = renderScreen(true);
     act(() => {
-      field(r, 'Name, for example Sarah').props.onChangeText('Sarah');
-      field(r, 'Details, for example her daughter, lives nearby').props.onChangeText('Neighbor');
+      inputLabelled(r, 'Name, for example Sarah').props.onChangeText('Sarah');
+      inputLabelled(r, 'Details, for example her daughter, lives nearby').props.onChangeText(
+        'Neighbor',
+      );
     });
     await act(async () => {
       addButton(r).props.onPress();
     });
-    expect(field(r, 'Name, for example Sarah').props.value).toBe('Sarah');
-    expect(field(r, 'Details, for example her daughter, lives nearby').props.value).toBe(
+    expect(inputLabelled(r, 'Name, for example Sarah').props.value).toBe('Sarah');
+    expect(inputLabelled(r, 'Details, for example her daughter, lives nearby').props.value).toBe(
       'Neighbor',
     );
-    expect(texts(r.root)).toContain(
+    expect(textsIn(r.root)).toContain(
       'Not saved: Sarah is already listed with other details. Tap them in the list above to change them.',
     );
   });
@@ -420,7 +437,7 @@ describe('CaregiverAboutScreen', () => {
 
   it('shows a viewer everything read only', () => {
     const r = renderScreen(false);
-    const shown = texts(r.root);
+    const shown = textsIn(r.root);
     expect(shown).toContain('Viewers can read this but cannot change it.');
     expect(shown).toContain('Mom said this on Nov 8. Not confirmed yet.');
     expect(shown).not.toContain('Add details');

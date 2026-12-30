@@ -8,7 +8,11 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { AGENT_CONFIG_FINGERPRINT } from "./lib/agentFingerprint";
+import { executeAgentTool } from "./lib/agentTools";
+import { loadDeviceState } from "./lib/deviceState";
+import type { DeviceState } from "./lib/deviceState";
 import type { AgentRequestStatus } from "./lib/validators";
+import type { EntryFields } from "./profile";
 
 const modules = import.meta.glob(["./**/*.ts", "!./**/*.test.ts", "!./**/*.helpers.ts"]);
 
@@ -100,6 +104,97 @@ export async function createFamilyHousehold(
   });
   await t.mutation(internal.households.pairDevice, { code, userId: "phone" });
   return householdId;
+}
+
+export interface Home {
+  t: TestConvex;
+  householdId: Id<"households">;
+  pat: ReturnType<TestConvex["withIdentity"]>;
+}
+
+export async function familyHome(): Promise<Home> {
+  const t = makeBackend();
+  const householdId = await createFamilyHousehold(t);
+  return { t, householdId, pat: t.withIdentity({ subject: "pat" }) };
+}
+
+export async function deviceStateOf({ t, householdId }: Home): Promise<DeviceState> {
+  return await t.run(async (ctx) => await loadDeviceState(ctx, householdId, Date.now()));
+}
+
+export async function addEntry(
+  { householdId, pat }: Home,
+  name: string,
+  fields: Partial<EntryFields> = {},
+): Promise<Id<"lifeProfileEntries">> {
+  const args = { householdId, category: "other" as const, name, ...fields };
+  return (await pat.mutation(api.profile.addEntry, args)).id;
+}
+
+export async function pairDisplay({ t, householdId, pat }: Home): Promise<{
+  deviceId: Id<"devices">;
+  display: ReturnType<TestConvex["withIdentity"]>;
+}> {
+  const { code } = await pat.mutation(api.households.createJoinCode, {
+    householdId,
+    grants: "home_display",
+  });
+  const { deviceId } = await t.mutation(internal.households.pairDevice, {
+    code,
+    userId: "display",
+  });
+  return { deviceId, display: t.withIdentity({ subject: "display" }) };
+}
+
+export interface FetchingDisplay {
+  token: string;
+  fetchPage: (page: string, shownTag?: string) => Promise<Response>;
+  showPage: (page: string) => Promise<string>;
+}
+
+export async function fetchingDisplay(t: TestConvex): Promise<FetchingDisplay> {
+  const display = t.withIdentity({ subject: "display" });
+  const { deviceToken } = await display.action(api.deviceApi.issueToken, {});
+  const fetchPage = async (page: string, shownTag?: string) =>
+    await t.fetch(`/device/frame?page=${page}&format=packed`, {
+      headers: {
+        Authorization: `Bearer ${deviceToken}`,
+        ...(shownTag === undefined ? {} : { "If-None-Match": shownTag }),
+      },
+    });
+  const showPage = async (page: string) => {
+    const tag = (await fetchPage(page)).headers.get("ETag")!;
+    await fetchPage(page, tag);
+    return tag;
+  };
+  return { token: deviceToken, fetchPage, showPage };
+}
+
+export async function pairFetchingDisplay(
+  h: Home,
+): Promise<FetchingDisplay & { deviceId: Id<"devices"> }> {
+  const { deviceId } = await pairDisplay(h);
+  return { deviceId, ...(await fetchingDisplay(h.t)) };
+}
+
+export interface ToolResult {
+  text: string;
+  isError: boolean;
+}
+
+export async function runTool(
+  t: TestConvex,
+  householdId: Id<"households">,
+  name: string,
+  input: Record<string, unknown>,
+  requestedBy = "pat",
+  requestId?: Id<"agentRequests">,
+): Promise<ToolResult> {
+  const actor = { kind: "agent", onBehalfOf: requestedBy, requestId } as const;
+  return await t.run(
+    async (ctx) =>
+      await executeAgentTool(ctx, { householdId, actor, now: Date.now() }, { name, input }),
+  );
 }
 
 export async function insertEvent(

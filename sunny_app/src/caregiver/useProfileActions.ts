@@ -9,18 +9,36 @@ import {
   type AddOutcome,
   type FieldTarget,
   type LifeCategory,
+  type ProfileEntry,
   type RowRef,
 } from './aboutFormat';
+import type { NowPin, WallSetting } from './wallFormat';
 
 export type ProfileActionState =
   | { status: 'working' }
   | { status: 'error'; message: string }
   | { status: 'notice'; message: string };
 
+export interface WallChange {
+  wall?: WallSetting | null;
+  nowPin?: NowPin | null;
+}
+
+type EntrySlot = 'entry' | 'display';
+
+interface NewEntry {
+  category: LifeCategory;
+  name: string;
+  details?: string;
+  phone?: string;
+  wall?: WallSetting;
+}
+
 export interface ProfileActions {
   states: Partial<Record<string, ProfileActionState>>;
   saveField: (target: FieldTarget, value: string | null) => Promise<boolean>;
-  addEntry: (entry: { category: LifeCategory; name: string; details?: string }) => Promise<boolean>;
+  addEntry: (slot: EntrySlot, entry: NewEntry) => Promise<boolean>;
+  changeWall: (id: ProfileEntry['id'], change: WallChange) => Promise<boolean>;
   addTopic: (topic: { topic: string; guidance: string }) => Promise<boolean>;
   addFact: (fact: string) => Promise<boolean>;
   verifyFact: (id: FactId) => Promise<boolean>;
@@ -83,6 +101,12 @@ export function useProfileActions(householdId: HouseholdId): ProfileActions {
               entryId: target.id,
               details: value,
             });
+          case 'entryPhone':
+            return callMutation(api.profile.updateEntry, {
+              householdId,
+              entryId: target.id,
+              phone: value,
+            });
           case 'topic':
             return callMutation(api.profile.updateTopic, {
               householdId,
@@ -107,11 +131,19 @@ export function useProfileActions(householdId: HouseholdId): ProfileActions {
   );
 
   const addEntry = useCallback(
-    (entry: { category: LifeCategory; name: string; details?: string }): Promise<boolean> =>
+    (slot: EntrySlot, entry: NewEntry): Promise<boolean> =>
       run(
-        'add:entry',
+        `add:${slot}`,
         () => callMutation(api.profile.addEntry, { householdId, ...entry }),
-        (result) => addOutcome('entry', result, entry.name),
+        (result) => addOutcome(slot, result, entry.name),
+      ),
+    [householdId, run],
+  );
+
+  const changeWall = useCallback(
+    (id: ProfileEntry['id'], change: WallChange): Promise<boolean> =>
+      run(rowKey({ kind: 'entry', id }), () =>
+        callMutation(api.profile.updateEntry, { householdId, entryId: id, ...change }),
       ),
     [householdId, run],
   );
@@ -165,5 +197,15 @@ export function useProfileActions(householdId: HouseholdId): ProfileActions {
     [householdId, run],
   );
 
-  return { states, saveField, addEntry, addTopic, addFact, verifyFact, remove, sendMessage };
+  return {
+    states,
+    saveField,
+    addEntry,
+    changeWall,
+    addTopic,
+    addFact,
+    verifyFact,
+    remove,
+    sendMessage,
+  };
 }

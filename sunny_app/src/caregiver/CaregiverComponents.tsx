@@ -237,7 +237,14 @@ function ScheduleRow({ row }: { row: EventRowData }) {
       <View style={styles.iconSlot}>
         <SymbolView name="calendar" size={22} tintColor={colors.secondaryText} />
       </View>
-      <TitleLine time={row.time} label={row.label} tone="plain" />
+      <View style={styles.fill}>
+        <TitleLine time={row.time} label={row.label} tone="plain" />
+        {row.detail !== null && (
+          <View style={styles.subtitles}>
+            <Text style={[type.caption, { color: colors.secondaryText }]}>{row.detail}</Text>
+          </View>
+        )}
+      </View>
     </View>
   );
 }

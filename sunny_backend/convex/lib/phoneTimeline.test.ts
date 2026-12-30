@@ -81,6 +81,10 @@ function event(id: string, label: string, time: string, date = DAY): DayEvent {
     label,
     startTime: time,
     visitorName: null,
+    place: null,
+    leaveAt: null,
+    driver: null,
+    directions: null,
     localDate: date,
     startsAt: at(time, date),
     endsAt: null,
@@ -119,8 +123,10 @@ function deviceInputAt(day: TimelineInput, now: number): DeviceStateInput {
       })),
     eventsToday: day.events.filter((e) => e.localDate === today),
     upcoming: day.events.filter((e) => e.localDate > today),
+    leaving: null,
     cueInputs: [],
     notes: [],
+    wall: { notes: [], numbers: [], moreNumbers: [] },
   };
 }
 

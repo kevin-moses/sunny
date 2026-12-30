@@ -6,20 +6,21 @@ import { colors, GRID } from '../theme/colors';
 import { useTheme } from '../theme/ThemeProvider';
 import { type } from '../theme/typography';
 
-const ANNOUNCEMENT = 'Task completed. Undo available.';
-
 const SLIDE_DISTANCE = 6 * GRID;
 
 export function UndoToast({
+  message,
   bottom,
   reduceMotion,
   onUndo,
 }: {
+  message: string;
   bottom: number;
   reduceMotion: boolean;
   onUndo: () => void;
 }) {
   const { accentColor } = useTheme();
+  const announcement = `${message}. Undo available.`;
   const [motion] = useState(() => {
     const progress = new Animated.Value(0);
     const translateY = progress.interpolate({
@@ -30,8 +31,8 @@ export function UndoToast({
   });
 
   useEffect(() => {
-    AccessibilityInfo.announceForAccessibility(ANNOUNCEMENT);
-  }, []);
+    AccessibilityInfo.announceForAccessibility(announcement);
+  }, [announcement]);
 
   useEffect(() => {
     if (reduceMotion) {
@@ -45,13 +46,13 @@ export function UndoToast({
     <Animated.View
       accessible
       accessibilityLiveRegion="polite"
-      accessibilityLabel={ANNOUNCEMENT}
+      accessibilityLabel={announcement}
       style={[
         styles.toast,
         { bottom, opacity: motion.progress, transform: [{ translateY: motion.translateY }] },
       ]}
     >
-      <Text style={[type.callout, styles.message]}>Task completed</Text>
+      <Text style={[type.callout, styles.message]}>{message}</Text>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Undo"

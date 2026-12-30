@@ -71,10 +71,6 @@ export function cueSpeech(task: SpeechTask): string {
   return withStepSpeech(baseCueSpeech(task), task.step);
 }
 
-export function doneQuestion(type: TaskType): string {
-  return type === "medication" ? "Taken them?" : "Finished?";
-}
-
 export function taskIcon(type: TaskType): DeviceIcon {
   switch (type) {
     case "medication":
@@ -92,6 +88,11 @@ export function taskIcon(type: TaskType): DeviceIcon {
 
 export function fullDate(dateLabel: string, localDate: string): string {
   return `${dateLabel}, ${localDate.slice(0, 4)}`;
+}
+
+export function nextUpTail(day: string | null, clock: string): string {
+  if (day === null) return ` at ${clock}`;
+  return `, ${day === "Tomorrow" ? "tomorrow" : day} at ${clock}`;
 }
 
 export function relativeDayName(date: string, today: string): string | null {

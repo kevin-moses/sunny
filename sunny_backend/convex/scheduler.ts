@@ -23,6 +23,7 @@ import type { EscalationStep } from "./lib/escalation";
 import { sweepLiveActivities } from "./lib/liveActivitySync";
 import { changeInstance, expandTasks } from "./lib/schedule";
 import { formatTime12 } from "./lib/time";
+import { refreshWallOnNewDay } from "./lib/wallRefresh";
 
 const TICK_PAGE_SIZE = 500;
 
@@ -203,6 +204,7 @@ export async function tickHouseholdCore(
   await sweepLiveActivities(ctx, householdId, now);
   const household = await ctx.db.get(householdId);
   if (!household) return { created, opened, stepsFired, escalated, missed, noticed: 0 };
+  await refreshWallOnNewDay(ctx, household, now);
   const noticed = await announceEvents(ctx, household, now);
   await queueDigestIfDue(ctx, household, now);
   return { created, opened, stepsFired, escalated, missed, noticed };

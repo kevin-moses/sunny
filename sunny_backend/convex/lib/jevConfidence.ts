@@ -1,4 +1,4 @@
-import type { JevAnswer } from "./mailTypes";
+import type { JevAnswer, JevAnswers } from "./mailTypes";
 
 export type Level = "yes" | "unsure" | "no";
 
@@ -22,4 +22,16 @@ export function sure(pick: Picked): string | null {
 
 export function oneOf<T extends string>(values: readonly T[], value: string | null): T | null {
   return values.find((v) => v === value) ?? null;
+}
+
+export function probabilityOf(answers: JevAnswers, name: string): number {
+  const answer = answers[name];
+  if (typeof answer === "number") return answer;
+  throw new Error(`No Noul answer for ${name}`);
+}
+
+export function pickOf(answers: JevAnswers, name: string): Picked {
+  const answer = answers[name];
+  if (typeof answer === "object") return answer;
+  throw new Error(`No Choice answer for ${name}`);
 }

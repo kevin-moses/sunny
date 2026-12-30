@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { AGENT_MODEL, AGENT_NAME, AGENT_SYSTEM_PROMPT } from "./lib/agentConfig";
-import { buildBriefing, DIGEST_HEADING, MAIL_HEADING, MAX_DIGEST_CHARS } from "./lib/agentBriefing";
+import {
+  buildBriefing,
+  DIGEST_HEADING,
+  MAIL_HEADING,
+  MAX_DIGEST_CHARS,
+  PHONE_HEADING,
+} from "./lib/agentBriefing";
 import { listTasksCore } from "./tasks";
 import {
   AGENT_TOOLS,
@@ -195,6 +201,15 @@ describe("toEventChanges", () => {
     expect(toEventChanges({ repeat_weekdays: null })).toEqual({ repeatDays: null });
   });
 
+  test("maps the dates that a caregiver says are still on", () => {
+    expect(toEventChanges({ still_on: { dates: ["2027-01-05"] } })).toEqual({
+      stillOn: { dates: ["2027-01-05"], later: false },
+    });
+    expect(toEventChanges({ still_on: { later: true } })).toEqual({
+      stillOn: { dates: [], later: true },
+    });
+  });
+
   test.each([
     [{ bogus: 1 }, "Unknown field bogus"],
     [{ repeat_weekdays: ["funday"] }, "repeat_weekdays"],
@@ -203,12 +218,28 @@ describe("toEventChanges", () => {
     [{ duration_minutes: 1.5 }, "duration_minutes must be a whole number"],
     [{ place: 5 }, "place must be a string"],
     [{ title: null }, "title is missing or malformed"],
+    [{ still_on: "2027-01-05" }, "still_on must be an object"],
+    [{ still_on: { dates: "2027-01-05" } }, "still_on dates must be a list"],
+    [{ still_on: { later: "yes" } }, "still_on later must be true or false"],
+    [{ still_on: { from: "2027-01-05" } }, "Unknown field from"],
   ])("rejects %j", (fields, message) => {
     expect(() => toEventChanges(fields)).toThrow(message);
   });
 });
 
 describe("add_event", () => {
+  test("refuses still_on, which belongs to an event that Sunny has", async () => {
+    const { t, a } = await makeWorld();
+    const result = await tool(t, a, "add_event", {
+      title: "Physio",
+      date: "2027-03-04",
+      start_time: "14:00",
+      still_on: { later: true },
+    });
+    expect(result).toMatchObject({ isError: true });
+    expect(result.text).toContain("still_on is only for update_event");
+  });
+
   test("adds an agent event and audits it", async () => {
     const { t, a } = await makeWorld();
     const result = await tool(t, a, "add_event", {
@@ -502,6 +533,8 @@ describe("buildBriefing", () => {
         "- Calendar, today and the next 7 days:",
         "  (nothing scheduled)",
         "- Active tasks, with today's status:",
+        "  (none)",
+        PHONE_HEADING,
         "  (none)",
         MAIL_HEADING,
         "  (none)",

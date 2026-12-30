@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Id } from "../_generated/dataModel";
+import { canonicalJson, fnv1a64 } from "./contentHash";
 import {
   CUE_HORIZON_MS,
   buildAgenda,
   buildDeviceState,
-  canonicalJson,
   doneTarget,
-  fnv1a64,
   todayRows,
 } from "./deviceState";
 import type { DayTask } from "./today";
 import type { CueInput, DayEvent, DeviceStateInput } from "./deviceState";
+import { fixtureNote } from "./frameFixtures.helpers";
 import { taskStep } from "./taskSteps";
 import { ESCALATION_LADDER } from "./escalation";
 import type { EscalationStep } from "./escalation";
@@ -55,6 +55,7 @@ function makeEvent(overrides: Partial<Record<keyof DayEvent, unknown>> = {}): Da
     label: "Sarah visits",
     startTime: "14:00",
     visitorName: "Sarah",
+    leaveAt: null,
     localDate: "2026-11-07",
     ...overrides,
   } as DayEvent;
@@ -67,8 +68,10 @@ function makeInput(overrides: Partial<DeviceStateInput> = {}): DeviceStateInput 
     tasks: [],
     eventsToday: [],
     upcoming: [],
+    leaving: null,
     cueInputs: [],
     notes: [],
+    wall: { notes: [], numbers: [], moreNumbers: [] },
     ...overrides,
   };
 }
@@ -201,7 +204,6 @@ describe("done (the phone's doneTarget)", () => {
       early: true,
       overdue: false,
       time: "10:00",
-      question: "Finished?",
       icon: "clock",
     });
     expect(state.rows.map((r) => r.mark)).toEqual(["now"]);
@@ -228,7 +230,6 @@ describe("now (the Now card)", () => {
       label: "Morning pills",
       time: "8:00",
       icon: "pills",
-      question: "Taken them?",
       pillDescription: null,
     });
   });
@@ -328,6 +329,8 @@ describe("nextUp", () => {
     expect(state.nextUp).toEqual({
       title: "Morning walk",
       when: "10:00",
+      day: null,
+      clock: "10:00",
       icon: "clock",
       initial: null,
       type: "routine",
@@ -349,6 +352,8 @@ describe("nextUp", () => {
     expect(state.nextUp).toEqual({
       title: "Sarah visits",
       when: "2:00",
+      day: null,
+      clock: "2:00",
       icon: "calendar",
       initial: "S",
       type: "event",
@@ -630,6 +635,7 @@ describe("the state's shape", () => {
         "dateLabel",
         "fullDate",
         "now",
+        "leaving",
         "done",
         "nextUp",
         "nextUpAfterDue",
@@ -637,6 +643,7 @@ describe("the state's shape", () => {
         "rowsHidden",
         "cues",
         "notes",
+        "wall",
         "tuning",
       ].sort(),
     );
@@ -648,7 +655,6 @@ describe("the state's shape", () => {
         "label",
         "time",
         "icon",
-        "question",
         "pillDescription",
         "overdue",
         "early",
@@ -657,8 +663,9 @@ describe("the state's shape", () => {
       ].sort(),
     );
     expect(keys(state.done)).toEqual(["early", "instanceId", "step"]);
-    expect(keys(state.nextUp)).toEqual(["icon", "initial", "title", "type", "when"]);
-    expect(keys(state.nextUpAfterDue)).toEqual(["icon", "initial", "title", "type", "when"]);
+    const nextKeys = ["clock", "day", "icon", "initial", "title", "type", "when"];
+    expect(keys(state.nextUp)).toEqual(nextKeys);
+    expect(keys(state.nextUpAfterDue)).toEqual(nextKeys);
     expect(state.rows.length).toBeGreaterThan(0);
     for (const row of state.rows) {
       expect(keys(row)).toEqual(["key", "label", "mark", "time", "type"]);
@@ -739,6 +746,16 @@ describe("version", () => {
     expect(after.cues[0]!.promptTimes).toEqual([]);
     expect(after.version).not.toBe(before.version);
     expect(after.displayVersion).toBe(before.displayVersion);
+  });
+
+  it("adds the know page and changes displayVersion when the wall has something on it", () => {
+    const notes = [fixtureNote("n1", "The elevator is broken")];
+    const wall = { notes, numbers: [], moreNumbers: [] };
+    const base = stateOf({});
+    const withNote = stateOf({ wall });
+    expect(withNote.wall).toEqual(wall);
+    expect(withNote.tuning.carousel.pages).toEqual(["now", "today", "now", "know"]);
+    expect(withNote.displayVersion).not.toBe(base.displayVersion);
   });
 
   it("changes displayVersion with what is drawn, and version with it", () => {

@@ -22,10 +22,12 @@ import { parseGmailMessage } from "./lib/mailParse";
 import { icsKey } from "./lib/mailLinks";
 import { planWithRule } from "./lib/mailPolicy";
 import { caregiverMessage } from "./lib/mailProse";
-import type { KnownInvite, MailHeader, ParsedEmail } from "./lib/mailTypes";
+import type { KnownInvite, MailHeader, ParsedEmail, Triaged } from "./lib/mailTypes";
 import { TRIAGE_PICKUP_MS, enqueueTriage, jobInPool } from "./lib/mailPool";
+import { appointmentOffice, judgePhones, phonesToJudge } from "./lib/phoneJudge";
+import { offerPhone } from "./lib/phoneOfferEffects";
 import { summarizeForCaregivers } from "./lib/mailSummary";
-import { unavailableService } from "./lib/mailFailure";
+import { mailFailure, unavailableService } from "./lib/mailFailure";
 import {
   MAIL_SERVICES,
   enterGate,
@@ -36,7 +38,8 @@ import {
 } from "./lib/serviceHolds";
 import type { HoldGate, HoldService } from "./lib/serviceHolds";
 import { MINUTE_MS } from "./lib/time";
-import { icsEvent, mailHeader, triaged as triagedValidator } from "./lib/validators";
+import { icsEvent, mailHeader, phoneFinding, triaged as triagedValidator } from "./lib/validators";
+import type { PhoneFinding } from "./lib/validators";
 
 export const MAX_TRIAGE_ATTEMPTS = 10;
 const LEASE_MS = 10 * MINUTE_MS;
@@ -49,6 +52,7 @@ type Claim =
   | {
       kind: "claimed";
       attempt: number;
+      isLastAttempt: boolean;
       gmailId: string;
       mailboxId: Id<"mailboxes">;
       timezone: string;
@@ -139,10 +143,12 @@ export const claimItem = internalMutation({
     const gate = await enterGate(ctx, MAIL_SERVICES, now);
     if (gate === "held") return { kind: "skip", reason: "mail held" };
     const attempt = item.attempt + 1;
+    const isLastAttempt = attemptsUsedUp({ ...item, attempt });
     await ctx.db.patch(itemId, { state: "triaging", attempt, leaseUntil: now + LEASE_MS });
     return {
       kind: "claimed",
       attempt,
+      isLastAttempt,
       gmailId: item.gmailId,
       mailboxId: mailbox._id,
       timezone: household.timezone,
@@ -217,6 +223,7 @@ const triageInput = v.object({
   attempt: v.number(),
   ics: v.union(v.null(), icsEvent),
   triaged: triagedValidator,
+  phone: v.union(v.null(), phoneFinding),
 });
 
 type TriageInput = Infer<typeof triageInput>;
@@ -254,9 +261,16 @@ export const applyTriage = internalMutation({
       return "lost";
     }
     const { item, household, facts, events } = ready;
-    const { triaged } = input;
+    const { triaged, phone } = input;
     const plan = planWithRule(triaged, facts);
     const effects = await carryOut({ ctx, household, item, facts, events }, plan.effects);
+    if (phone !== null && phone.offer !== null) {
+      const { sender, subject, receivedAt } = facts;
+      const alreadyPushed = effects.some((e) => "pushed" in e && e.pushed);
+      const header = { sender, subject, receivedAt };
+      const scope = { ctx, household, item, header, alreadyPushed, now };
+      effects.push(...(await offerPhone(scope, phone.offer)));
+    }
     await ctx.db.patch(item._id, {
       state: "done",
       leaseUntil: undefined,
@@ -264,6 +278,7 @@ export const applyTriage = internalMutation({
       rule: plan.rule,
       judgeRule: triaged.rule,
       judgeAnswers: triaged.answers ?? undefined,
+      phoneRule: phone?.rule,
       effects,
       escalatedAt: effects.some((e) => e.kind === "escalated") ? now : undefined,
       calendarChangedAt: effects.some(
@@ -348,6 +363,30 @@ async function settleTriageError(
   }
 }
 
+async function findPhone(
+  ctx: ActionCtx,
+  itemId: Id<"mailItems">,
+  email: ParsedEmail,
+  triaged: Triaged,
+  isLastAttempt: boolean,
+): Promise<PhoneFinding | null> {
+  const phones = phonesToJudge(email, triaged);
+  if (phones.length === 0) return null;
+  const contacts = await ctx.runQuery(internal.phoneOffers.contacts, {
+    itemId,
+    office: appointmentOffice(triaged),
+  });
+  if (contacts.length === 0) return null;
+  try {
+    return await judgePhones(email, phones, contacts, askJev);
+  } catch (e) {
+    const cause = mailFailure(e);
+    if (cause !== "permanent" && !(cause === "retry" && isLastAttempt)) throw e;
+    console.error(`Phone numbers in an email were not judged: ${errorText(e)}`);
+    return null;
+  }
+}
+
 async function triageClaimed(
   ctx: ActionCtx,
   itemId: Id<"mailItems">,
@@ -376,11 +415,13 @@ async function triageClaimed(
   if (parsed === null) return { outcome: "lost", used: ["gmail"] };
   const triaged = await triageEmail(email, { now: claim.now, timezone }, parsed.known, askJev);
   const used: HoldService[] = triaged.answers === null ? ["gmail"] : ["gmail", "jev"];
+  const phone = await findPhone(ctx, itemId, email, triaged, claim.isLastAttempt);
   const applied: Applied = await ctx.runMutation(internal.mailTriage.applyTriage, {
     itemId,
     attempt,
     ics: email.ics,
     triaged,
+    phone,
   });
   if (applied === "lost") return { outcome: "lost", used };
   if (applied === "posted") await summarizePost(ctx, itemId, attempt, email);
