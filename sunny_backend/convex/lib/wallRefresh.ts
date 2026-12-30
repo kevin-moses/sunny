@@ -1,12 +1,14 @@
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import type { Actor } from "./access";
 import { canonicalJson } from "./contentHash";
 import { SECOND_MS, localDate } from "./time";
 import { loadJudgedWall, numberChoice, rankingOf } from "./wallData";
 import type { JudgedWall } from "./wallData";
 import { judgementOf } from "./wallQuestions";
 import type { Judgement } from "./wallQuestions";
+import { requestWidgetRefresh } from "./widgetRefresh";
 
 const JUDGE_AFTER_MS = 5 * SECOND_MS;
 
@@ -49,14 +51,20 @@ export async function refreshWall(
   }
 }
 
-export async function wallDayPlanChanged(
-  ctx: MutationCtx,
-  householdId: Id<"households">,
-): Promise<void> {
+async function queueWallRefresh(ctx: MutationCtx, householdId: Id<"households">): Promise<void> {
   const ranking = await rankingOf(ctx, householdId);
   if (ranking === null || ranking.fingerprint === null || ranking.refreshQueued) return;
   await ctx.db.patch(ranking._id, { refreshQueued: true });
   await ctx.scheduler.runAfter(0, internal.wall.refresh, { householdId });
+}
+
+export async function dayPlanChanged(
+  ctx: MutationCtx,
+  actor: Actor,
+  householdId: Id<"households">,
+): Promise<void> {
+  await requestWidgetRefresh(ctx, actor, householdId);
+  await queueWallRefresh(ctx, householdId);
 }
 
 export async function refreshWallOnNewDay(

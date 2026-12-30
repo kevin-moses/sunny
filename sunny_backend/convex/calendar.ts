@@ -7,7 +7,6 @@ import { actorUserId, loadHousehold, requireEditor, requireReader } from "./lib/
 import type { Actor } from "./lib/access";
 import { audit } from "./lib/audit";
 import { queueEventSync } from "./lib/calendarSync";
-import { dayPlanChanged } from "./lib/dayPlanChanged";
 import { appError } from "./lib/errors";
 import { MAX_DRIVER, MAX_EVENT_MINUTES, MAX_EVENT_PLACE, MAX_EVENT_TITLE } from "./lib/eventLimits";
 import { alteredDetails, followPlan, removedAnything } from "./lib/leavePlan";
@@ -36,6 +35,7 @@ import {
 import { cleanOptional, normalizeWeekdays, oneLine, requireNonBlank } from "./lib/text";
 import { todayInstances } from "./lib/today";
 import { upcomingTasks } from "./lib/upcomingTasks";
+import { dayPlanChanged } from "./lib/wallRefresh";
 
 const MAX_LABEL = 80;
 const MAX_VISITOR = 120;

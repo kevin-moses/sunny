@@ -1,8 +1,10 @@
+import { expect } from "vitest";
 import { buildDeviceState } from "./deviceState";
 import type { DayTask } from "./today";
 import type { CueInput, DayEvent, DeviceState, DeviceStateInput } from "./deviceState";
 import { MAX_DIRECTION, MAX_DIRECTIONS, MAX_DRIVER } from "./eventLimits";
 import { DEFAULT_SCREEN } from "./frame";
+import type { Frame } from "./frame";
 import { leavingEvent } from "./leaving";
 import { taskStep } from "./taskSteps";
 import { MINUTE_MS, zonedInstant } from "./time";
@@ -417,3 +419,18 @@ export const FRAME_CASES: { name: string; state: DeviceState }[] = [
 ];
 
 export const FRAME_SCREENS = [DEFAULT_SCREEN, { width: 800, height: 480, greys: 2 }];
+
+export function caseState(name: string): DeviceState {
+  const found = FRAME_CASES.find((c) => c.name === name);
+  if (found === undefined) throw new Error(`no case ${name}`);
+  return found.state;
+}
+
+export function expectSameFrame(actual: Frame, expected: Frame): void {
+  expect([actual.width, actual.height, actual.greys]).toEqual([
+    expected.width,
+    expected.height,
+    expected.greys,
+  ]);
+  expect(Buffer.from(actual.levels).equals(Buffer.from(expected.levels))).toBe(true);
+}
