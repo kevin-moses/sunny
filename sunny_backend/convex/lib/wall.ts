@@ -1,7 +1,15 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import { appError } from "./errors";
 import { isLocalDate } from "./time";
-import type { EntrySnapshot, LifeCategory, NowPin, PhoneOnEntry, WallSetting } from "./validators";
+import type {
+  CarouselPage,
+  EntrySnapshot,
+  LifeCategory,
+  NowPin,
+  PhoneOnEntry,
+  WallSetting,
+  ShownNumber,
+} from "./validators";
 
 const NOW_NUMBERS = 2;
 
@@ -313,6 +321,15 @@ export function placeNumbers(
     numbers: [...inSlot(1), ...inSlot(2)],
     moreNumbers: numbers.filter((n) => !slots.includes(n.id)).map(numberView),
   };
+}
+
+export function numbersOnPage(wall: Wall, page: CarouselPage): ShownNumber[] {
+  const drawn = {
+    now: wall.numbers,
+    know: [...wall.numbers, ...wall.moreNumbers.slice(0, MORE_NUMBERS)],
+    today: [],
+  }[page];
+  return drawn.map(({ id, phone }) => ({ entryId: id, phone }));
 }
 
 export function isBareWall(wall: Wall): boolean {

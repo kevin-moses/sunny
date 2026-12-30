@@ -1,7 +1,8 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { canonicalJson } from "./contentHash";
 import { minutes } from "./time";
-import type { CarouselPage } from "./validators";
+import type { CarouselPage, ShownNumber } from "./validators";
 
 const LAST_SEEN_INTERVAL_MS = minutes(5);
 
@@ -20,15 +21,12 @@ export type DisplayReport =
   | { kind: "change_pending"; lastCheckedAt: number }
   | { kind: "up_to_date"; lastCheckedAt: number };
 
-export function hasLatest(display: DisplayReport): boolean {
-  return display.kind === "up_to_date" || (display.kind === "offline" && display.hasLatest);
-}
-
 export interface FrameFetch {
   page: CarouselPage;
   version: string;
   sentBack: boolean;
-  at: number;
+  numbers: ShownNumber[];
+  bareWall: boolean;
 }
 
 export function seenLongAgo(lastSeenAt: number | null | undefined, now: number): boolean {
@@ -45,18 +43,30 @@ export async function lastFetchOf(
     .unique();
 }
 
-export function shownAfter(
-  before: Shown | null,
-  { page, version, sentBack, at }: FrameFetch,
-): Shown | null {
+type ShownPage = NonNullable<Shown[WallPage]>;
+
+export function includesNumber(numbers: ShownNumber[], { entryId, phone }: ShownNumber): boolean {
+  return numbers.some((number) => number.entryId === entryId && number.phone === phone);
+}
+
+function pageAfter(
+  last: ShownPage | undefined,
+  { version, sentBack, numbers }: FrameFetch,
+): ShownPage | undefined {
+  if (sentBack) return { version, had: numbers, mayHave: [] };
+  if (last === undefined || last.version === version) return last;
+  const had = last.had.filter((number) => includesNumber(numbers, number));
+  const replaced = last.had.filter((number) => !includesNumber(numbers, number));
+  return { had, mayHave: [...last.mayHave, ...replaced] };
+}
+
+export function shownAfter(before: Shown | null, fetched: FrameFetch): Shown | null {
+  const { page, sentBack, bareWall } = fetched;
   const shown = before ?? {};
-  const unchanged = before === null ? shown : null;
-  if (page === "today") return unchanged;
-  const last = shown[page];
-  if (last?.version === version) return unchanged;
-  if (sentBack) return { ...shown, [page]: { provenAt: at, version } };
-  if (last?.version === undefined) return unchanged;
-  return { ...shown, [page]: { provenAt: last.provenAt } };
+  const after: Shown =
+    page === "today" ? shown : { ...shown, [page]: pageAfter(shown[page], fetched) };
+  if (page === "now" && sentBack && bareWall) delete after.know;
+  return before !== null && canonicalJson(after) === canonicalJson(before) ? null : after;
 }
 
 export async function recordShown(
@@ -89,4 +99,22 @@ export function displayReport(
     return { kind: "offline", lastCheckedAt: lastSeenAt, hasLatest };
   }
   return { kind: hasLatest ? "up_to_date" : "change_pending", lastCheckedAt: lastSeenAt };
+}
+
+function heldOnAnyPage(shown: Shown, held: (page: ShownPage) => ShownNumber[]): ShownNumber[] {
+  return Object.values(shown).flatMap(held);
+}
+
+export interface NumberProof {
+  had: boolean;
+  mayHaveHad: boolean;
+}
+
+export function proofOf(shown: Shown, number: ShownNumber): NumberProof {
+  const had = includesNumber(
+    heldOnAnyPage(shown, (page) => page.had),
+    number,
+  );
+  const mayHave = heldOnAnyPage(shown, (page) => page.mayHave);
+  return { had, mayHaveHad: had || includesNumber(mayHave, number) };
 }

@@ -6,7 +6,8 @@ import { audit } from "./audit";
 import { canonicalJson } from "./contentHash";
 import { offerText } from "./phoneOfferText";
 import type { OfferFacts, OfferPlace } from "./phoneOfferText";
-import { hasLatest } from "./displayFetches";
+import { proofOf } from "./displayFetches";
+import type { NumberProof } from "./displayFetches";
 import { entriesInOrder } from "./profileReads";
 import { loadShownWall } from "./shownWall";
 import type { ShownWall } from "./shownWall";
@@ -120,20 +121,23 @@ function placeOf(reader: OfferReader, entry: Entry | null): OfferPlace {
   );
 }
 
-function hasPickedUp({ wall }: OfferReader, place: OfferPlace, since: number): boolean {
-  if (place === "now_page") return (wall.shown.now?.provenAt ?? 0) > since;
-  if (place === "good_to_know_page") return (wall.shown.know?.provenAt ?? 0) > since;
-  return hasLatest(wall.display);
+function proofFor(
+  { wall }: OfferReader,
+  entryId: Id<"lifeProfileEntries"> | undefined,
+  phone: string | null | undefined,
+): NumberProof {
+  return entryId === undefined || phone == null
+    ? { had: false, mayHaveHad: false }
+    : proofOf(wall.shown, { entryId, phone });
+}
+
+function entryIdOf({ state, target }: Doc<"phoneOffers">): Id<"lifeProfileEntries"> | undefined {
+  if (state.kind === "approved") return state.entryId;
+  return target.kind === "entry" ? target.entryId : undefined;
 }
 
 function entryOf(reader: OfferReader, offer: Doc<"phoneOffers">): Entry | null {
-  const { state, target } = offer;
-  const id =
-    state.kind === "approved"
-      ? state.entryId
-      : target.kind === "entry"
-        ? target.entryId
-        : undefined;
+  const id = entryIdOf(offer);
   return reader.entries.find((entry) => entry._id === id) ?? null;
 }
 
@@ -151,8 +155,6 @@ function shownState(reader: OfferReader, offer: Doc<"phoneOffers">): OfferFacts[
         kind: "approved",
         by: reader.names.get(state.by) ?? null,
         stillThere: entryOf(reader, offer)?.phone === state.after.phone,
-        pickedUp: hasPickedUp(reader, placeOf(reader, entryOf(reader, offer)), state.at),
-        replacedOnWall: state.before?.phone != null && state.before.wall !== null,
       };
     case "kept":
     case "undone":
@@ -182,6 +184,8 @@ export function showOffer(reader: OfferReader, offer: Doc<"phoneOffers">): Shown
       senderIsNew: offer.senderIsNew,
       display: reader.wall.display,
       place: placeOf(reader, entryOf(reader, offer)),
+      newNumber: proofFor(reader, entryIdOf(offer), offer.phone),
+      oldNumber: proofFor(reader, entryIdOf(offer), offer.previousPhone),
       state,
     }),
     offer: {

@@ -524,3 +524,6 @@ export const pushStateReport = v.object({
 export type PushStateReport = Infer<typeof pushStateReport>;
 
 export const reportedPushToken = v.object({ token: v.string() });
+
+export const shownNumber = v.object({ entryId: v.id("lifeProfileEntries"), phone: v.string() });
+export type ShownNumber = Infer<typeof shownNumber>;

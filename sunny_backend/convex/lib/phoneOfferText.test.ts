@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { offerText } from "./phoneOfferText";
 import type { OfferFacts, OfferPlace } from "./phoneOfferText";
-import type { DisplayReport } from "./displayFetches";
+import type { DisplayReport, NumberProof } from "./displayFetches";
 
 const OLD = "718-555-0177";
 const NEW = "718-555-0199";
@@ -11,6 +11,10 @@ const PENDING: DisplayReport = { kind: "change_pending", lastCheckedAt: 1 };
 const MISSED: DisplayReport = { kind: "offline", lastCheckedAt: 1, hasLatest: false };
 const CUT_OFF: DisplayReport = { kind: "offline", lastCheckedAt: 1, hasLatest: true };
 const UNUSED: DisplayReport = { kind: "never_fetched", lastCheckedAt: 1 };
+
+const NEVER: NumberProof = { had: false, mayHaveHad: false };
+const MAYBE: NumberProof = { had: false, mayHaveHad: true };
+const HAD: NumberProof = { had: true, mayHaveHad: true };
 
 function facts(fields: Partial<OfferFacts> = {}): OfferFacts {
   return {
@@ -22,6 +26,8 @@ function facts(fields: Partial<OfferFacts> = {}): OfferFacts {
     senderIsNew: false,
     display: UP_TO_DATE,
     place: "now_page",
+    newNumber: NEVER,
+    oldNumber: HAD,
     state: { kind: "pending" },
     ...fields,
   };
@@ -31,13 +37,13 @@ const approved = {
   kind: "approved",
   by: "Sarah",
   stillThere: true,
-  pickedUp: true,
-  replacedOnWall: true,
 } as const;
 
 describe("offerText", () => {
   const outcomeOf = (fields: Partial<OfferFacts>): string =>
-    offerText(facts({ state: approved, ...fields })).split("\n")[1]!;
+    offerText(facts({ state: approved, newNumber: HAD, oldNumber: NEVER, ...fields })).split(
+      "\n",
+    )[1]!;
 
   it.each<[OfferPlace, string]>([
     ["now_page", `Changed to ${NEW} on the display. Sarah approved it.`],
@@ -69,13 +75,13 @@ describe("offerText", () => {
       `The display is offline. It may still have had ${OLD} when it last checked.`,
     ],
   ])("does not claim that the display shows an approved number: %s", (_, display, text) => {
-    const state = { ...approved, pickedUp: false };
-    expect(outcomeOf({ display, state })).toBe(`Changed to ${NEW}. ${text} Sarah approved it.`);
+    expect(outcomeOf({ display, newNumber: NEVER, oldNumber: MAYBE })).toBe(
+      `Changed to ${NEW}. ${text} Sarah approved it.`,
+    );
   });
 
   it("claims no old number on an offline display that never had one", () => {
-    const state = { ...approved, pickedUp: false, replacedOnWall: false };
-    expect(outcomeOf({ display: MISSED, previousPhone: null, state })).toBe(
+    expect(outcomeOf({ display: MISSED, previousPhone: null, newNumber: NEVER })).toBe(
       `Added ${NEW}. The display is offline. It has not picked the number up yet. Sarah approved it.`,
     );
     expect(outcomeOf({ display: CUT_OFF })).toBe(
@@ -101,8 +107,9 @@ describe("offerText", () => {
   it("says what an offline display had, and only when it had the number", () => {
     const had = "The display is offline. It had this number when it last checked.";
     expect(offerText(facts({ display: CUT_OFF }))).toContain(had);
-    expect(offerText(facts({ display: CUT_OFF, place: "another_day" }))).not.toContain(had);
-    expect(offerText(facts({ display: MISSED }))).not.toContain(had);
+    expect(offerText(facts({ display: MISSED, place: "another_day" }))).toContain(had);
+    expect(offerText(facts({ display: CUT_OFF, oldNumber: NEVER }))).not.toContain(had);
+    expect(offerText(facts({ display: MISSED, oldNumber: MAYBE }))).not.toContain(had);
   });
 
   it("does not claim that a missing display shows a number", () => {

@@ -44,12 +44,17 @@ import {
   toolCall,
   feedAppointment,
   feedFailureCause,
+  shownNumber,
   storedNowPin,
   wallSetting,
 } from "./lib/validators";
 import { serviceHoldRow } from "./lib/serviceHolds";
 
-const shownPage = v.object({ provenAt: v.number(), version: v.optional(v.string()) });
+const shownPage = v.object({
+  version: v.optional(v.string()),
+  had: v.array(shownNumber),
+  mayHave: v.array(shownNumber),
+});
 
 export default defineSchema({
   households: defineTable({

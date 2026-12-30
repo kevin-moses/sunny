@@ -475,6 +475,105 @@ describe("deciding", () => {
     );
   });
 
+  describe("what the display is said to have had", () => {
+    const TODAY = "2026-11-18";
+    const TOMORROW = "2026-11-19";
+
+    async function addToWall(h: MailHousehold, name: string, phone?: string) {
+      const { id } = await as(h, "pat").mutation(api.profile.addEntry, {
+        householdId: h.householdId,
+        category: "other",
+        name,
+        phone,
+        wall: { show: "always" },
+      });
+      return id;
+    }
+
+    test("not a number that was on another page when the display checked", async () => {
+      const h = await setup();
+      await addToWall(h, "Ann", "718-555-0101");
+      await addToWall(h, "Bob", "718-555-0102");
+      const entryId = await addPatel(h);
+      await triageEmail(h, patelMail(), PATEL);
+      const display = await fetchingDisplay(h.t);
+      await display.showPage("now");
+      await decide(h, (await offerPost(h)).phoneOffer!.id, true);
+      vi.setSystemTime(NOW + MINUTE_MS);
+      await addToWall(h, "The elevator is broken");
+      await display.showPage("now");
+      await as(h, "pat").mutation(api.profile.updateEntry, {
+        householdId: h.householdId,
+        entryId,
+        nowPin: { from: TODAY, to: null },
+      });
+      expect((await offerPost(h)).body).toContain("The display has not picked it up yet.");
+      vi.setSystemTime(NOW + 20 * MINUTE_MS);
+      expect((await offerPost(h)).body).toContain("It has not picked the number up yet.");
+      vi.setSystemTime(NOW + 21 * MINUTE_MS);
+      await display.showPage("now");
+      vi.setSystemTime(NOW + 60 * MINUTE_MS);
+      expect((await offerPost(h)).body).toContain("It had the number when it last checked.");
+    });
+
+    test("not a number that shows on a later day than the last check", async () => {
+      const h = await setup();
+      await addPatel(h, { phone: OLD, wall: { show: "on", date: TOMORROW } });
+      await triageEmail(h, patelMail(), PATEL);
+      await decide(h, (await offerPost(h)).phoneOffer!.id, true);
+      vi.setSystemTime(NOW + MINUTE_MS);
+      await (await fetchingDisplay(h.t)).showPage("now");
+      vi.setSystemTime(NOW + DAY_MS);
+      expect((await offerPost(h)).body).toContain(
+        "The display is offline. It has not picked the number up yet.",
+      );
+    });
+
+    test("not a number that left the wall before the last check", async () => {
+      const { h, entryId, offerId } = await offered();
+      const { deviceId } = await h.t.run(async (ctx) => ({
+        deviceId: (await ctx.db.query("devices").first())!._id,
+      }));
+      await h.t.run(
+        async (ctx) => await ctx.db.patch(deviceId, { pages: ["now", "today", "know"] }),
+      );
+      const display = await fetchingDisplay(h.t);
+      await decide(h, offerId, true);
+      await display.showPage("now");
+      await display.showPage("know");
+      await as(h, "pat").mutation(api.profile.updateEntry, {
+        householdId: h.householdId,
+        entryId,
+        wall: null,
+      });
+      expect((await offerPost(h)).body).toContain("The display had it when it last checked.");
+      await display.showPage("now");
+      vi.setSystemTime(NOW + 20 * MINUTE_MS);
+      expect((await offerPost(h)).body).toContain("The display does not show it today.");
+    });
+
+    test("the number that is now in question, although a note has changed since", async () => {
+      const { h } = await offered();
+      const display = await fetchingDisplay(h.t);
+      await display.showPage("now");
+      await addToWall(h, "The elevator is broken");
+      vi.setSystemTime(NOW + 20 * MINUTE_MS);
+      expect((await offerPost(h)).body).toContain("It had this number when it last checked.");
+    });
+
+    test("only maybe the old number, once the new one was sent without an answer", async () => {
+      const { h, offerId } = await offered();
+      const display = await fetchingDisplay(h.t);
+      await display.showPage("now");
+      await decide(h, offerId, true);
+      await display.fetchPage("now");
+      expect((await offerPost(h)).body).toContain("The display has not picked it up yet.");
+      vi.setSystemTime(NOW + 20 * MINUTE_MS);
+      expect((await offerPost(h)).body).toContain(`It may still have had ${OLD}`);
+      await undo(h, offerId);
+    });
+  });
+
   test("a number that was not on the wall goes on it and is never pinned", async () => {
     const h = await setup();
     const entryId = await addPatel(h, {});

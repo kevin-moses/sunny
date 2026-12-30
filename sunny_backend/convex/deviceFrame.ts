@@ -32,8 +32,9 @@ import { encodePacked } from "./lib/framePacked";
 import { encodePng } from "./lib/framePng";
 import { NO_STORE, errorResponse } from "./lib/httpResponse";
 import type { NowPage } from "./lib/nowPage";
-import { CAROUSEL_PAGES, carouselPage } from "./lib/validators";
+import { CAROUSEL_PAGES, carouselPage, shownNumber } from "./lib/validators";
 import type { CarouselPage, DeviceScreen } from "./lib/validators";
+import { isBareWall, numbersOnPage } from "./lib/wall";
 import { pairedDisplay } from "./lib/wallData";
 
 const FRAME_CONTENT_TYPES: Record<FrameFormat, string> = {
@@ -67,7 +68,8 @@ export const recordFrame = internalMutation({
     page: carouselPage,
     version: v.string(),
     sentBack: v.boolean(),
-    at: v.number(),
+    numbers: v.array(shownNumber),
+    bareWall: v.boolean(),
   },
   handler: async (ctx, { tokenHash, ...fetched }): Promise<null> => {
     const device = await findDeviceByTokenHash(ctx, tokenHash);
@@ -129,7 +131,6 @@ export const getFrame = deviceRoute("Could not draw the frame", async (ctx, requ
   if (tokenHash instanceof Response) return tokenHash;
   const query = parseFrameQuery(new URL(request.url));
   if (typeof query === "string") return errorResponse(400, "invalid", query);
-  const at = Date.now();
   const source = await ctx.runQuery(internal.deviceFrame.frameSourceByToken, { tokenHash });
   if (source === null) return unauthorizedResponse();
   const screen = source.screen ?? DEFAULT_SCREEN;
@@ -147,7 +148,8 @@ export const getFrame = deviceRoute("Could not draw the frame", async (ctx, requ
     page: query.page,
     version: modelVersion(model),
     sentBack: sendsBack(request, etag),
-    at,
+    numbers: numbersOnPage(source.state.wall, query.page),
+    bareWall: isBareWall(source.state.wall),
   };
   if (shownAfter(source.lastFetch?.shown ?? null, fetched) !== null) {
     await ctx.runMutation(internal.deviceFrame.recordFrame, { tokenHash, ...fetched });
