@@ -80,10 +80,10 @@ Scripts (not part of the deployed backend):
   - `day` prints the day's schedule.
   - `codes` prints new join codes for a senior phone and a home display.
   - `pair-display` pairs an e-ink display and writes its token to the git-ignored `sunny_display/display_poc/device_credentials.h`.
-  - `codes` and `pair-display` take `--household <id>` for another household on the dev deployment. They then act as that household's primary caregiver, and join codes carry that person's user id.
+  - `codes`, `pair-display`, `google` and `gmail` take `--household <id>` for another household on the dev deployment. They then act as that household's primary caregiver, and join codes carry that person's user id.
   - `invite [primary|member|viewer]` prints a caregiver invite code (member by default).
   - `calendar-link [--household <id>]` connects an iCloud calendar. Copy its Public Calendar link, then run `pbpaste | npx tsx scripts/caregiver.ts calendar-link`. `calendar-links` lists the connected calendars, and `calendar-unlink <id>` disconnects one.
-  - `google` prints a one-time start link. Open it once, within 5 minutes, in the browser you sign in with.
+  - `google` (a caregiver's Google Calendar) and `gmail` (the senior's mailbox) print a one-time start link. Open it once, within 5 minutes, in the browser you sign in with.
   - `phone <number>` waits for the text to go out, then prints "Texted a code" or the failure reason.
   - `confirm-phone <code>`.
   - `profile-load <file.json> [--update]` loads life profile entries, sensitive topics and caregiver facts through the public `profile:*` mutations. It starts one `convex run` process per item, so it is slow. Re-running it adds nothing. An item that is stored with other text is reported as "differs" and left alone, unless `--update` is given. With `--update`, an entry's details change only when the item has a `details` key, and are cleared only for `null` or `""`. The format is described in `scripts/profileLoader.ts`. The example in `scripts/profile.example.json` is made up; keep real data in `scripts/profile.local.json`, since `scripts/*.local.json` is git-ignored.

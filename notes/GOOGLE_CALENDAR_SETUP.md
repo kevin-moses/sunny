@@ -66,6 +66,8 @@ cd sunny_backend
 npx tsx scripts/caregiver.ts gmail
 ```
 
+The link connects the mailbox to the dev household. For another household on the dev deployment, add `--household <id>`.
+
 Only a primary caregiver or member can connect. Sunny backfills the last 7 days (at most 50 messages) and then checks for new mail every 5 minutes, except while the household is paused. Connecting again replaces the grant. The app can show the mailbox with `gmail:mailboxStatus` and remove it with `gmail:disconnect`. Disconnecting revokes the grant at Google when no other Sunny connection uses that Google account.
 
 To check that it worked: `gmail:mailboxStatus` shows `active`, and the caregiver chat has a post "Sunny now reads <address>." Sunny acts by itself on mail from senders Gmail verified. Mail it could not verify, and mail that needs a decision, arrives as a post in the chat. Reply there to add or move the appointment.
