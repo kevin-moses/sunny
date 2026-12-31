@@ -245,15 +245,15 @@ class Assistant(Agent):
 
     @function_tool(
         description=(
-            "Read today's schedule and what has already been done, so questions like "
-            '"Did I take my pills?" or "What\'s next today?" are answered from the '
-            "household's live state rather than memory."
+            "Read today's tasks and events in time order and what has already been done, "
+            'so questions like "Did I take my pills?", "What\'s next?" or "What do I have '
+            "today?\" are answered from the household's live state rather than memory."
         )
     )
     async def list_today(self, context: RunContext) -> str:
         return await self._household_tool(
             "check today's schedule",
-            lambda h: db_list_today(self._convex, h, self._timezone),
+            lambda h: db_list_today(self._convex, h),
         )
 
     @function_tool(
@@ -802,7 +802,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     await ctx.connect()
 
-    session_ctx = resolve_session(ctx.room)
+    session_ctx = resolve_session(await ctx.wait_for_participant())
     household_id = session_ctx.household_id
     session_instance_id = session_ctx.task_instance_id
 

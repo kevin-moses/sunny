@@ -12,7 +12,7 @@ import { asNeededEntries } from "./voiceDoses";
 import type { AsNeededEntry } from "./voiceDoses";
 import { householdCaregivers } from "./access";
 
-const EVENT_WINDOW_DAYS = 7;
+const EVENT_WINDOW_DAYS = 30;
 const RECENT_CONVERSATIONS = 5;
 const TOPIC_LOOKBACK_MS = 7 * DAY_MS;
 const MAX_RECENT_TOPICS = 30;
@@ -69,7 +69,7 @@ async function upcomingEvents(
     addDays(today, EVENT_WINDOW_DAYS),
   );
   return occurrences
-    .filter((o) => (o.endsAt ?? o.startsAt) >= now && o.startsAt < now + EVENT_WINDOW_DAYS * DAY_MS)
+    .filter((o) => o.startsAt < now + EVENT_WINDOW_DAYS * DAY_MS)
     .map((o) => ({
       title: o.event.title,
       label: o.event.label ?? o.event.title,

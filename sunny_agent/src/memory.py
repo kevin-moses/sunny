@@ -135,17 +135,20 @@ class SessionInfo:
     device_id: str | None
 
 
-def resolve_session(room: rtc.Room) -> SessionInfo:
-    data: dict[str, str | None] = {}
-    for participant in room.remote_participants.values():
-        if participant.metadata:
-            try:
-                parsed = json.loads(participant.metadata)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(parsed, dict):
-                data = parsed
-                break
+def _participant_metadata(
+    participant: rtc.RemoteParticipant,
+) -> dict[str, str | None]:
+    if not participant.metadata:
+        return {}
+    try:
+        parsed = json.loads(participant.metadata)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def resolve_session(participant: rtc.RemoteParticipant) -> SessionInfo:
+    data = _participant_metadata(participant)
 
     household_id = (
         data.get("household_id") or os.environ.get("DEV_HOUSEHOLD_ID") or None

@@ -1,12 +1,15 @@
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from convex_client import ConvexArgs
-from convex_types import AgentContext, TodayEntry
+from convex_types import AgentContext, TodayEntry, UpcomingEvent
 from prompts import format_user_context
 from tools import (
     ANYTIME,
+    MISSED_DOSE_STATUS,
     StepsRead,
     db_cancel_senior_reminder,
     db_confirm_task,
@@ -14,6 +17,7 @@ from tools import (
     db_list_today,
     describe_instance,
     format_time_for_voice,
+    todays_schedule,
 )
 
 TZ = "America/New_York"
@@ -79,6 +83,7 @@ def today_entry(instance_id: str, label: str) -> TodayEntry:
         "checklistItems": [],
         "step": None,
         "scheduledTime": "08:00",
+        "carriedOver": False,
         "state": "upcoming",
         "confirmedAt": None,
     }
@@ -150,9 +155,10 @@ def test_describe_instance_names_the_current_step_until_done() -> None:
 
 @pytest.mark.asyncio
 async def test_list_today_describes_the_current_step() -> None:
-    client = FakeConvex({"agent:today": [GOING_OUT]})
-    assert await db_list_today(client, "h1", TZ) == (
-        "Today: 8 AM, Going out: due now, on step 2 of 3: Take your keys."
+    client = FakeConvex({"agent:getContext": context_with(GOING_OUT)})
+    assert await db_list_today(client, "h1") == (
+        "Today: 8 AM, Going out: due now, on step 2 of 3: Take your keys "
+        "(checklist: Put on your coat, Take your keys, Lock the door)."
     )
 
 
@@ -395,18 +401,18 @@ async def test_cancel_reminder_phrases_each_outcome(
 
 @pytest.mark.asyncio
 async def test_list_today_describes_schedule() -> None:
-    client = FakeConvex({"agent:today": [MORNING_DONE, EVENING]})
-    result = await db_list_today(client, "h1", TZ)
+    client = FakeConvex({"agent:getContext": context_with(MORNING_DONE, EVENING)})
+    result = await db_list_today(client, "h1")
     assert result == (
         "Today: 8 AM, Morning pills: done at 8:10 AM; 8 PM, Evening pills: later today."
     )
-    assert client.calls == [("agent:today", {"householdId": "h1"})]
+    assert client.calls == [("agent:getContext", {"householdId": "h1"})]
 
 
 @pytest.mark.asyncio
 async def test_list_today_empty() -> None:
-    client = FakeConvex({"agent:today": []})
-    result = await db_list_today(client, "h1", TZ)
+    client = FakeConvex({"agent:getContext": context_with()})
+    result = await db_list_today(client, "h1")
     assert result == "There is nothing on the schedule for today."
 
 
@@ -469,6 +475,7 @@ def test_format_user_context_events_and_conversations() -> None:
         {
             "title": "Dentist",
             "startsAt": 1804946400000,
+            "endsAt": None,
             "visitorName": "Sarah",
             "place": "Main St",
         }
@@ -484,10 +491,83 @@ def test_format_user_context_events_and_conversations() -> None:
         {"startedAt": 1804943400000, "summary": "Asked time."}
     ]
     block = format_user_context(ctx)
-    assert "Saturday, March 13, 9 AM: Dentist, with Sarah, at Main St" in block
+    assert "9 AM, Dentist, with Sarah, at Main St: later today" in block
     assert (
         "Latest family message: from Sarah, not read yet. Call read_latest_message to "
         "read it." in block
     )
     assert "Hi Mom" not in block
     assert "2027-03-13: Asked time." in block
+
+
+def _event(title: str, starts: str) -> UpcomingEvent:
+    moment = datetime.fromisoformat(starts).replace(tzinfo=ZoneInfo(TZ))
+    return {
+        "title": title,
+        "startsAt": moment.timestamp() * 1000,
+        "endsAt": None,
+        "visitorName": None,
+        "place": None,
+    }
+
+
+def test_todays_schedule_puts_events_among_tasks_in_time_order() -> None:
+    walk: TodayEntry = {**today_entry("i-walk", "Walk"), "scheduledTime": "14:00"}
+    plants: TodayEntry = {
+        **today_entry("i-plants", "Water plants"),
+        "scheduledTime": "anytime",
+    }
+    ctx = context_with(plants, EVENING, walk)
+    ctx["events"] = [
+        _event("Lunch", "2027-03-13T16:00"),
+        _event("Late call", "2027-03-13T21:00"),
+        _event("Dentist", "2027-03-15T10:00"),
+    ]
+    assert [line.split(":")[0] for line in todays_schedule(ctx)] == [
+        "2 PM, Walk",
+        "4 PM, Lunch",
+        "8 PM, Evening pills",
+        "9 PM, Late call",
+        "Water plants, anytime today",
+    ]
+    assert "Monday, March 15, 10 AM, Dentist" in format_user_context(ctx)
+
+
+def test_yesterdays_open_task_comes_first_and_says_so() -> None:
+    carried: TodayEntry = {**EVENING, "carriedOver": True, "state": "escalated"}
+    assert todays_schedule(context_with(MORNING_DUE, carried, EVENING)) == [
+        f"from yesterday, 8 PM, Evening pills: {MISSED_DOSE_STATUS}",
+        "8 AM, Morning pills: due now",
+        "8 PM, Evening pills: later today",
+    ]
+
+
+def test_yesterdays_anytime_task_is_not_called_todays() -> None:
+    carried: TodayEntry = {
+        **EVENING,
+        "displayLabel": "Call Sarah today",
+        "type": "routine",
+        "scheduledTime": "anytime",
+        "carriedOver": True,
+        "state": "due",
+    }
+    assert todays_schedule(context_with(carried)) == [
+        "from yesterday, Call Sarah today, anytime: still open"
+    ]
+
+
+def test_todays_schedule_says_which_events_are_over() -> None:
+    ctx = context_with()
+    ctx["household"]["localNow"] = "2027-03-13T12:00:00"
+    over = _event("Dentist", "2027-03-13T09:00")
+    over["endsAt"] = over["startsAt"] + 60 * 60 * 1000
+    ctx["events"] = [
+        over,
+        _event("Visit", "2027-03-13T11:00"),
+        _event("Lunch", "2027-03-13T13:00"),
+    ]
+    assert todays_schedule(ctx) == [
+        "9 AM, Dentist: already over",
+        "11 AM, Visit: already started",
+        "1 PM, Lunch: later today",
+    ]

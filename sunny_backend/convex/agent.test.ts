@@ -150,7 +150,6 @@ function allCalls(): AgentCall[] {
   });
   return [
     q("getContext", api.agent.getContext, (f) => ({ householdId: f.householdId, now: NOW })),
-    q("today", api.agent.today, (f) => ({ householdId: f.householdId, now: NOW })),
     m("confirmDueTask", api.agent.confirmDueTask, (f) => ({ householdId: f.householdId })),
     m("createSeniorReminder", api.agent.createSeniorReminder, (f) => ({
       householdId: f.householdId,
@@ -257,7 +256,7 @@ describe("agent key", () => {
     await expect(
       f.t
         .withIdentity({ subject: "user_a" })
-        .query(api.agent.today, { agentKey: "nope", householdId: f.householdId }),
+        .query(api.agent.getContext, { agentKey: "nope", householdId: f.householdId }),
     ).rejects.toMatchObject(FORBIDDEN);
   });
 });
@@ -346,9 +345,6 @@ describe("getContext", () => {
         snoozedUntil: null,
       },
     ]);
-    expect(
-      await f.t.query(api.agent.today, { agentKey: KEY, householdId: f.householdId, now: NOW }),
-    ).toEqual(context.today);
   });
 
   test("as-needed lists active as-needed tasks with doses since local midnight", async () => {
@@ -414,7 +410,7 @@ describe("getContext", () => {
     ]);
   });
 
-  test("events cover the next 7 days and drop those that have ended or are cancelled", async () => {
+  test("events cover all of today and the next 30 days, without cancelled ones", async () => {
     const f = await setup();
     await insertEvent(f, {
       title: "Ended",
@@ -436,8 +432,8 @@ describe("getContext", () => {
       startsOn: "2027-03-11",
       startTime: "14:00",
     });
-    await insertEvent(f, { title: "Edge in", startsOn: "2027-03-17", startTime: "09:00" });
-    await insertEvent(f, { title: "Edge out", startsOn: "2027-03-17", startTime: "11:00" });
+    await insertEvent(f, { title: "Edge in", startsOn: "2027-04-09", startTime: "09:00" });
+    await insertEvent(f, { title: "Edge out", startsOn: "2027-04-09", startTime: "11:00" });
     await insertEvent(f, {
       title: "Cancelled",
       startsOn: "2027-03-12",
@@ -457,8 +453,18 @@ describe("getContext", () => {
       now: NOW,
     });
 
-    expect(events.map((e) => e.title)).toEqual(["Ongoing", "Dentist", "Weekly yoga", "Edge in"]);
-    expect(events[0]).toEqual({
+    expect(events.map((e) => e.title)).toEqual([
+      "No end, past",
+      "Ended",
+      "Ongoing",
+      "Dentist",
+      "Weekly yoga",
+      "Weekly yoga",
+      "Weekly yoga",
+      "Weekly yoga",
+      "Edge in",
+    ]);
+    expect(events[2]).toEqual({
       title: "Ongoing",
       label: "Ongoing",
       startsAt: Date.parse("2027-03-10T14:30:00Z"),
@@ -467,12 +473,12 @@ describe("getContext", () => {
       visitorName: null,
       notes: null,
     });
-    expect(events[1]).toMatchObject({
+    expect(events[3]).toMatchObject({
       label: "Teeth check",
       startsAt: Date.parse("2027-03-11T19:00:00Z"),
       endsAt: null,
     });
-    expect(events[2]!.startsAt).toBe(Date.parse("2027-03-12T21:00:00Z"));
+    expect(events[4]!.startsAt).toBe(Date.parse("2027-03-12T21:00:00Z"));
   });
 
   test("events use the DST offset of their own day", async () => {
@@ -1063,11 +1069,11 @@ describe("logTurn length cap and accepted trust model", () => {
     expect(turns[0]!.content).toBe(content);
   });
 
-  test("today gives not_found for an unknown household", async () => {
+  test("getContext gives not_found for an unknown household", async () => {
     const f = await setup();
     await f.t.run(async (ctx) => await ctx.db.delete(f.householdId));
     await expect(
-      f.t.query(api.agent.today, { agentKey: KEY, householdId: f.householdId, now: NOW }),
+      f.t.query(api.agent.getContext, { agentKey: KEY, householdId: f.householdId, now: NOW }),
     ).rejects.toMatchObject({ data: { code: "not_found" } });
   });
 
