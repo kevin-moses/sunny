@@ -544,7 +544,7 @@ describe("daily digest", () => {
     await tick(f, "2027-03-13T15:01:00Z");
     const facts = await f.t.run(async (ctx) => {
       const household = (await ctx.db.get(f.householdId))!;
-      return await gatherDigestFacts(ctx, household, "2027-03-13");
+      return await gatherDigestFacts(ctx, household, "2027-03-13", Date.now());
     });
     expect(facts.tasks.map((t) => t.label)).toEqual(["Morning pills"]);
   });

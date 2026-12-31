@@ -944,7 +944,9 @@ describe("a window that closes before the caregivers were alerted", () => {
     await tick(f.t, "2027-03-13T13:30:00Z");
     expect(await alerts(f, i1)).toHaveLength(3);
     const lines = await f.t.run(async (ctx) =>
-      fixedLines(await gatherDigestFacts(ctx, (await ctx.db.get(f.householdId))!, "2027-03-13")),
+      fixedLines(
+        await gatherDigestFacts(ctx, (await ctx.db.get(f.householdId))!, "2027-03-13", Date.now()),
+      ),
     );
     expect(lines).toEqual([
       "Not done: Morning pills (8:00 AM) missed.",

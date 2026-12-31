@@ -16,6 +16,7 @@ import type {
 } from "./mailTypes";
 import { canStillOccur, expandOccurrences, liveEvents } from "./occurrences";
 import { addDays, localDate, localMidnight } from "./time";
+import type { MailEffectRecord } from "./validators";
 
 export interface FactSources {
   household: Doc<"households">;
@@ -188,4 +189,10 @@ export async function loadFacts(
     },
     events,
   };
+}
+
+export type Escalated = Extract<MailEffectRecord, { kind: "escalated" }>;
+
+export function escalatedEffect(item: Doc<"mailItems">): Escalated | undefined {
+  return item.effects?.find((effect): effect is Escalated => effect.kind === "escalated");
 }

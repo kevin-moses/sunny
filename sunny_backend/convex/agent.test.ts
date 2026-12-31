@@ -1949,7 +1949,7 @@ describe("logQuestions", () => {
     ]);
     expect(rows[1]!.toolsUsed).toEqual(["list_today"]);
     const facts = await f.t.run(async (ctx) =>
-      gatherDigestFacts(ctx, (await ctx.db.get(f.householdId))!, "2027-03-10"),
+      gatherDigestFacts(ctx, (await ctx.db.get(f.householdId))!, "2027-03-10", Date.now()),
     );
     expect(facts).toMatchObject({
       questionCount: 3,
@@ -2736,7 +2736,7 @@ describe("undo: only this conversation's recent dose, never deleted", () => {
       flagStatus: null,
     });
     const facts = await f.t.run(async (ctx) =>
-      gatherDigestFacts(ctx, (await ctx.db.get(f.householdId))!, "2027-03-10"),
+      gatherDigestFacts(ctx, (await ctx.db.get(f.householdId))!, "2027-03-10", Date.now()),
     );
     expect(facts.doses).toEqual([{ label: "Pain reliever", times: ["10:03 AM"] }]);
     expect((await doseRows(f)).filter((d) => d.taskId === relief)).toHaveLength(2);

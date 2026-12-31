@@ -248,24 +248,44 @@ function declarations(style: string): Map<string, string> {
   return found;
 }
 
-function hidesContent(style: string): boolean {
-  const d = declarations(style);
+function hidesContent(d: Map<string, string>): boolean {
   const zero = (name: string) => ZERO_LENGTH.test(d.get(name) ?? "");
   return (
     d.get("display") === "none" ||
     d.get("visibility") === "hidden" ||
     d.get("mso-hide") === "all" ||
     zero("opacity") ||
-    zero("font-size") ||
     zero("max-height") ||
     ((zero("height") || zero("width")) && d.get("overflow") === "hidden")
   );
 }
 
-function isHidden(attributes: string): boolean {
-  if (/(?:^|\s)hidden(?:\s|=|\/|$)/i.test(attributes) || ARIA_HIDDEN.test(attributes)) return true;
-  const style = STYLE_ATTRIBUTE.exec(attributes);
-  return style !== null && hidesContent(style[1] ?? style[2] ?? style[3] ?? "");
+interface Shown {
+  displayed: boolean;
+  sized: boolean;
+}
+
+const SHOWN: Shown = { displayed: true, sized: true };
+const RELATIVE_SIZE = /(?:em|ex|ch|%)$|^(?:inherit|unset|larger|smaller)$/;
+const SHORTHAND_SIZE =
+  /(?:^|\s)(0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|pt|em|rem|ex|ch|%|vw|vh|in|cm|mm))(?:\/|\s)/;
+
+function isSized(d: Map<string, string>, parentIsSized: boolean): boolean {
+  const size = d.get("font-size") ?? SHORTHAND_SIZE.exec(d.get("font") ?? "")?.[1];
+  if (size === undefined) return parentIsSized;
+  if (ZERO_LENGTH.test(size)) return false;
+  return parentIsSized || size.endsWith("rem") || !RELATIVE_SIZE.test(size);
+}
+
+function shownInside(parent: Shown, name: string, attributes: string): Shown {
+  const found = STYLE_ATTRIBUTE.exec(attributes);
+  const style = declarations(found?.[1] ?? found?.[2] ?? found?.[3] ?? "");
+  const hidden =
+    SKIPPED_TAGS.has(name) ||
+    /(?:^|\s)hidden(?:\s|=|\/|$)/i.test(attributes) ||
+    ARIA_HIDDEN.test(attributes) ||
+    hidesContent(style);
+  return { displayed: parent.displayed && !hidden, sized: isSized(style, parent.sized) };
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -320,31 +340,33 @@ function normalizeText(text: string): string {
 }
 
 const HTML_TOKEN =
-  /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:[^<>"']|"[^"<]*"|'[^'<]*')*)>|[^<]+|</g;
+  /<!--[\s\S]*?(?:-->|$)|<![^>]*(?:>|$)|<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?![a-zA-Z0-9])((?:[^<>"']|"[^"<]*"|'[^'<]*')*)>|[^<]+|</g;
 
 export function htmlToText(html: string): string {
-  const stack: string[] = [];
-  let hiddenFrom: number | null = null;
+  const stack: { name: string; shown: Shown }[] = [];
+  const openCount = new Map<string, number>();
+  const current = () => stack.at(-1)?.shown ?? SHOWN;
   let out = "";
   for (const match of html.slice(0, MAX_BODY_SOURCE).matchAll(HTML_TOKEN)) {
     const [token, closing, rawName, attributes = ""] = match;
-    if (token.startsWith("<!--")) continue;
+    if (token.startsWith("<!")) continue;
     if (rawName === undefined) {
-      if (hiddenFrom === null) out += decodeEntities(token);
+      const { displayed, sized } = current();
+      if (displayed && sized) out += decodeEntities(token);
       continue;
     }
     const name = rawName.toLowerCase();
     if (closing === "/") {
-      const at = stack.lastIndexOf(name);
-      if (at >= 0) stack.length = at;
-      if (hiddenFrom !== null && stack.length <= hiddenFrom) hiddenFrom = null;
-    } else if (!VOID_TAGS.has(name) && !attributes.trimEnd().endsWith("/")) {
-      if (hiddenFrom === null && (SKIPPED_TAGS.has(name) || isHidden(attributes))) {
-        hiddenFrom = stack.length;
+      while ((openCount.get(name) ?? 0) > 0) {
+        const closed = stack.pop()!.name;
+        openCount.set(closed, openCount.get(closed)! - 1);
+        if (closed === name) break;
       }
-      stack.push(name);
+    } else if (!VOID_TAGS.has(name) && !attributes.trimEnd().endsWith("/")) {
+      stack.push({ name, shown: shownInside(current(), name, attributes) });
+      openCount.set(name, (openCount.get(name) ?? 0) + 1);
     }
-    if (hiddenFrom !== null) continue;
+    if (!current().displayed) continue;
     if (BLOCK_TAGS.has(name)) out += "\n";
     else if (name === "td" || name === "th") out += " ";
   }

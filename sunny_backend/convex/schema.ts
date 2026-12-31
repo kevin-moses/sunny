@@ -430,6 +430,7 @@ export default defineSchema({
     judgeRule: v.optional(v.string()),
     judgeAnswers: v.optional(jevAnswers),
     effects: v.optional(v.array(mailEffectRecord)),
+    settledAt: v.optional(v.number()),
     escalatedAt: v.optional(v.number()),
     calendarChangedAt: v.optional(v.number()),
     classifier: v.optional(classifierRecord),
@@ -440,6 +441,7 @@ export default defineSchema({
     .index("by_state_lease", ["state", "leaseUntil"])
     .index("by_household_received", ["householdId", "receivedAt"])
     .index("by_household_sender", ["householdId", "sender.address", "receivedAt"])
+    .index("by_household_settled", ["householdId", "settledAt"])
     .index("by_household_escalated", ["householdId", "escalatedAt"])
     .index("by_household_calendar_changed", ["householdId", "calendarChangedAt"]),
 

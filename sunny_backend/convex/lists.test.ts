@@ -299,12 +299,12 @@ describe("digest line", () => {
     });
     await addAs(f, "pat", "Light bulbs");
     const facts = await f.t.run(async (ctx) =>
-      gatherDigestFacts(ctx, (await ctx.db.get(f.householdId))!, "2027-03-10"),
+      gatherDigestFacts(ctx, (await ctx.db.get(f.householdId))!, "2027-03-10", Date.now()),
     );
     expect(facts.listAdded).toEqual(["milk", "eggs"]);
     expect(templateDigest(facts)).toBe("Added to the list: milk; eggs.");
     const nextDay = await f.t.run(async (ctx) =>
-      gatherDigestFacts(ctx, (await ctx.db.get(f.householdId))!, "2027-03-11"),
+      gatherDigestFacts(ctx, (await ctx.db.get(f.householdId))!, "2027-03-11", Date.now()),
     );
     expect(nextDay.listAdded).toEqual([]);
   });

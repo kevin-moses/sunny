@@ -5,20 +5,22 @@ import { isAsNeededTask } from "./taskDraft";
 import { findMember, householdCaregivers } from "./access";
 import { isAnytimeTask } from "./anytime";
 import { domainOf } from "./mailParse";
+import { escalatedEffect } from "./mailFacts";
+import { MAX_CHARS } from "./digestText";
+import type { Escalated } from "./mailFacts";
 import { appointmentTitle } from "./mailTypes";
 import { householdWeek } from "./occurrences";
 import { joinLines } from "./text";
 import { DAY_MS, addDays, localDate, localDateTime, localTime, weekdayCodes } from "./time";
 import { targetIsUnchanged } from "./phoneOffers";
 import { entriesInOrder } from "./profileReads";
-import type { MailEffectRecord } from "./validators";
 import { todayInstances } from "./today";
 import type { TodayEntry } from "./today";
 
 const MAX_BRIEFING_TASKS = 30;
 const MAX_BRIEFING_TIMES = 6;
 const DIGEST_DAYS = 2;
-export const MAX_DIGEST_CHARS = 600;
+export const MAX_DIGEST_CHARS = MAX_CHARS;
 const MAIL_LOOKBACK_MS = 3 * DAY_MS;
 const MAX_BRIEFING_MAIL = 10;
 const MAX_BRIEFING_PHONES = 10;
@@ -104,8 +106,6 @@ async function digestLines(
   return lines.length ? lines : ["  (none)"];
 }
 
-type Escalated = Extract<MailEffectRecord, { kind: "escalated" }>;
-
 const SHOWN_DOMAIN = /^[a-z0-9.-]{1,253}$/;
 
 function senderDomain(row: Doc<"mailItems">): string {
@@ -155,7 +155,7 @@ async function escalatedMailLines(
     .take(MAX_BRIEFING_MAIL);
   const lines: string[] = [];
   for (const row of rows) {
-    const escalated = row.effects?.find((e): e is Escalated => e.kind === "escalated");
+    const escalated = escalatedEffect(row);
     if (escalated !== undefined)
       lines.push(await mailLine(ctx, row, escalated, household.timezone));
   }

@@ -550,6 +550,64 @@ describe("htmlToText hidden content", () => {
   });
 });
 
+describe("htmlToText font size zero", () => {
+  test("reads text that sets its own size inside a wrapper of size zero", () => {
+    const wrapped = [
+      '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN">',
+      '<html><body><table><tr><td style="font-size:0px;padding:20px">',
+      '<div style="font-size:16px">Your new card is ready.</div>',
+      "</td></tr></table></body></html>",
+    ].join("");
+    expect(htmlToText(wrapped)).toBe("Your new card is ready.");
+  });
+
+  test.each(["font-size:14px", "font-size: medium", "font: bold 14px/20px Arial"])(
+    "shows the text again under %s",
+    (style) => {
+      expect(
+        htmlToText(`<td style="font-size:0">Hidden<p style="${style}">Shown</p>Hidden</td>`),
+      ).toBe("Shown");
+    },
+  );
+
+  test.each([
+    "font-size:2em",
+    "font-size:100%",
+    "font-size:inherit",
+    "font: 400 1em Arial",
+    "color:red",
+  ])("keeps the text hidden under %s, which is still zero", (style) => {
+    expect(htmlToText(`<td style="font-size:0"><p style="${style}">Hidden</p></td>`)).toBe("");
+  });
+
+  test.each(["font: 0/0 a", "font: bold 0/0 a", "font: 700 0px/0 a"])(
+    "hides text under %s",
+    (style) => {
+      expect(htmlToText(`<p style="${style}">Hidden</p>`)).toBe("");
+    },
+  );
+
+  test("a size set inside an element that is not displayed shows nothing", () => {
+    expect(htmlToText('<div style="display:none"><p style="font-size:14px">Hidden</p></div>')).toBe(
+      "",
+    );
+  });
+});
+
+describe("htmlToText on hostile input", () => {
+  const count = MAX_BODY_SOURCE / 8;
+  test.each([
+    ["a long run of digits in a font", `<p style="font:${"1".repeat(MAX_BODY_SOURCE - 20)}">`],
+    ["unclosed declarations", "<!".repeat(MAX_BODY_SOURCE / 2)],
+    ["an unclosed tag name", `<${"a".repeat(MAX_BODY_SOURCE - 1)}`],
+    ["closing tags that match nothing", "<b>".repeat(count) + "</i>".repeat(count)],
+  ])("reads %s in a moment", (_label, html) => {
+    const started = performance.now();
+    htmlToText(html);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
 describe("parseIcs", () => {
   test("reads UTC times, folded lines and escapes", () => {
     const ics = [

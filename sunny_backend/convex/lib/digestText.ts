@@ -1,9 +1,9 @@
 import type { DigestFacts, TaskFact } from "./digestFacts";
 import { client } from "./managedAgents";
 
-const MAX_CHARS = 600;
+export const MAX_CHARS = 820;
 
-const MAX_LINES = 5;
+const MAX_LINES = 7;
 
 const LINE_MAX = 115;
 
@@ -36,16 +36,21 @@ function clean(text: string): string {
   return flat.length <= FIELD_MAX ? flat : `${flat.slice(0, FIELD_MAX - 3).trimEnd()}...`;
 }
 
+function cleanTask(t: TaskFact): TaskFact {
+  return {
+    ...t,
+    label: clean(t.label),
+    ...(t.resolvedBy === undefined ? {} : { resolvedBy: clean(t.resolvedBy) }),
+    ...(t.claimedBy === undefined ? {} : { claimedBy: clean(t.claimedBy) }),
+  };
+}
+
 function sanitize(facts: DigestFacts): DigestFacts {
   return {
     ...facts,
     seniorName: clean(facts.seniorName),
-    tasks: facts.tasks.map((t) => ({
-      ...t,
-      label: clean(t.label),
-      ...(t.resolvedBy === undefined ? {} : { resolvedBy: clean(t.resolvedBy) }),
-      ...(t.claimedBy === undefined ? {} : { claimedBy: clean(t.claimedBy) }),
-    })),
+    yesterday: facts.yesterday.map(cleanTask),
+    tasks: facts.tasks.map(cleanTask),
     doses: facts.doses.map((d) => ({ ...d, label: clean(d.label) })),
     unanswered: facts.unanswered.map(clean),
     routed: facts.routed.map(clean),
@@ -56,6 +61,7 @@ function sanitize(facts: DigestFacts): DigestFacts {
 
 export function isQuietDay(facts: DigestFacts): boolean {
   return (
+    facts.yesterday.length === 0 &&
     facts.tasks.length === 0 &&
     facts.doses.length === 0 &&
     facts.questionCount === 0 &&
@@ -93,13 +99,31 @@ function donePhrase(task: TaskFact): string {
   return `${task.label} at ${at}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`;
 }
 
+function outcomePhrase(task: TaskFact): string {
+  const due = `${task.label} (${task.scheduledAt})`;
+  switch (task.outcome) {
+    case "confirmed":
+    case "resolved":
+      return donePhrase(task);
+    case "missed":
+      return `${due} missed`;
+    case "escalated":
+      return `${due} not confirmed`;
+    case "open":
+      return `${due} still open`;
+    case "later":
+      return due;
+  }
+}
+
 function fixedLinesOf(facts: DigestFacts): string[] {
   const lines: string[] = [];
+  if (facts.yesterday.length > 0) {
+    lines.push(listLine("Since the last digest: ", facts.yesterday.map(outcomePhrase)));
+  }
   const notDone = facts.tasks
     .filter((t) => t.outcome === "missed" || t.outcome === "open")
-    .map(
-      (t) => `${t.label} (${t.scheduledAt}) ${t.outcome === "missed" ? "missed" : "still open"}`,
-    );
+    .map(outcomePhrase);
   if (notDone.length > 0) lines.push(listLine("Not done: ", notDone));
   const alerted = facts.tasks.filter((t) => t.alerted || t.outcome === "escalated");
   if (alerted.length > 0) {
@@ -108,6 +132,8 @@ function fixedLinesOf(facts: DigestFacts): string[] {
     );
     lines.push(listLine("Caregiver alerts sent for: ", items));
   }
+  const later = facts.tasks.filter((t) => t.outcome === "later").map(outcomePhrase);
+  if (later.length > 0) lines.push(listLine("Still to come today: ", later));
   return lines;
 }
 
@@ -166,7 +192,7 @@ export function templateDigest(facts: DigestFacts): string {
 
 export function factsForPrompt(facts: DigestFacts): string {
   const safe = sanitize(facts);
-  const rows: string[] = [`Person: ${safe.seniorName}`, `Date: ${safe.localDate}`];
+  const rows: string[] = [`Person: ${safe.seniorName}`];
   for (const t of safe.tasks) {
     if (t.outcome !== "confirmed" && t.outcome !== "resolved") continue;
     const parts = [`${t.label}, scheduled ${t.scheduledAt}: ${t.outcome}`];
@@ -177,7 +203,7 @@ export function factsForPrompt(facts: DigestFacts): string {
     rows.push(`Task: ${parts.join(", ")}`);
   }
   for (const d of safe.doses) rows.push(`As-needed dose: ${d.label} at ${d.times.join(", ")}`);
-  rows.push(`Questions asked: ${safe.questionCount}`);
+  rows.push(`Questions ${safe.seniorName} asked Sunny: ${safe.questionCount}`);
   for (const q of safe.unanswered) rows.push(`Unanswered question: ${q}`);
   for (const q of safe.routed) rows.push(`Question passed to family: ${q}`);
   for (const r of safe.repeats) rows.push(`Repeated topic: ${r.topic}, ${r.count} times`);

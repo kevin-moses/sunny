@@ -192,7 +192,13 @@ export const closeUnread = internalMutation({
   args: { itemId: v.id("mailItems"), attempt: v.number(), rule: unreadRule },
   handler: async (ctx, { itemId, attempt, rule }): Promise<boolean> => {
     if (!holdsClaim(await ctx.db.get(itemId), attempt)) return false;
-    await ctx.db.patch(itemId, { state: "done", leaseUntil: undefined, rule, effects: [] });
+    await ctx.db.patch(itemId, {
+      state: "done",
+      leaseUntil: undefined,
+      settledAt: Date.now(),
+      rule,
+      effects: [],
+    });
     return true;
   },
 });
@@ -280,6 +286,7 @@ export const applyTriage = internalMutation({
       judgeAnswers: triaged.answers ?? undefined,
       phoneRule: phone?.rule,
       effects,
+      settledAt: now,
       escalatedAt: effects.some((e) => e.kind === "escalated") ? now : undefined,
       calendarChangedAt: effects.some(
         (e) => e.kind === "event_added" || e.kind === "event_rescheduled",
@@ -489,10 +496,10 @@ export const probeAgain = internalMutation({
 });
 
 async function failUnread(ctx: MutationCtx, item: Doc<"mailItems">): Promise<void> {
-  await ctx.db.patch(item._id, { state: "failed", leaseUntil: undefined });
+  const now = Date.now();
+  await ctx.db.patch(item._id, { state: "failed", leaseUntil: undefined, settledAt: now });
   const household = await ctx.db.get(item.householdId);
   if (household) {
-    const now = Date.now();
     await postMail(ctx, household, item, unreadPost(item), now);
   }
 }

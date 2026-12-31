@@ -5,7 +5,9 @@ import { displayHeader } from "./mailProse";
 import type { DisplayHeader } from "./mailTypes";
 import { offerReader, showOffer } from "./phoneOffers";
 import type { PhoneOfferView, ShownOffer } from "./phoneOffers";
-import { localDate } from "./time";
+import { DAY_MS, localDate } from "./time";
+
+const DIGEST_LOOKBACK_MS = 3 * DAY_MS;
 
 export interface ChatPostView {
   id: Id<"chatPosts">;
@@ -83,6 +85,23 @@ export async function postNotice(
     body,
     localDate: localDate(now, household.timezone),
   });
+}
+
+export async function lastDigestAt(
+  ctx: QueryCtx,
+  householdId: Id<"households">,
+  now: number,
+): Promise<number> {
+  const earliest = now - DIGEST_LOOKBACK_MS;
+  const last = await ctx.db
+    .query("chatPosts")
+    .withIndex("by_household", (q) =>
+      q.eq("householdId", householdId).gte("_creationTime", earliest),
+    )
+    .order("desc")
+    .filter((q) => q.eq(q.field("kind"), "digest"))
+    .first();
+  return last?._creationTime ?? earliest;
 }
 
 export async function recentPosts(

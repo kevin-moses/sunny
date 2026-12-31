@@ -3,14 +3,15 @@ import type { QueryCtx } from "../_generated/server";
 import { isAsNeededTask } from "./taskDraft";
 import { memberNames } from "./access";
 import { isAnytimeInstance } from "./anytime";
+import { lastDigestAt } from "./chatPosts";
 import { caregiverAlerted } from "./escalation";
-import { dayRange, formatTime12, localTime } from "./time";
+import { addDays, dayRange, formatTime12, localTime } from "./time";
 import { receivedDaysLater } from "./today";
 import type { ConfirmVia } from "./validators";
 
 const DAY_READ_CAP = 200;
 
-export type TaskOutcome = "confirmed" | "resolved" | "missed" | "escalated" | "open";
+export type TaskOutcome = "confirmed" | "resolved" | "missed" | "escalated" | "open" | "later";
 
 export interface TaskFact {
   label: string;
@@ -38,6 +39,7 @@ export interface RepeatFact {
 export interface DigestFacts {
   seniorName: string;
   localDate: string;
+  yesterday: TaskFact[];
   tasks: TaskFact[];
   doses: DoseFact[];
   questionCount: number;
@@ -51,11 +53,24 @@ function nameOf(names: Map<string, string>, userId: string | undefined): string 
   return userId === undefined ? undefined : (names.get(userId) ?? "a caregiver");
 }
 
+function outcomeOf(instance: Doc<"taskInstances">, now: number): TaskOutcome {
+  if (instance.state === "upcoming" && instance.windowStart > now) return "later";
+  return instance.state === "upcoming" || instance.state === "due" ? "open" : instance.state;
+}
+
+function settledOrEndsAfter(instance: Doc<"taskInstances">, since: number): boolean {
+  const { state, confirmedAt, confirmReceivedAt = confirmedAt, windowEnd } = instance;
+  const isDone = state === "confirmed" || state === "resolved";
+  return (isDone && confirmReceivedAt !== undefined ? confirmReceivedAt : windowEnd) > since;
+}
+
 async function taskFacts(
   ctx: QueryCtx,
   household: Doc<"households">,
   localDate: string,
   names: Map<string, string>,
+  now: number,
+  since = 0,
 ): Promise<TaskFact[]> {
   const instances = await ctx.db
     .query("taskInstances")
@@ -64,7 +79,7 @@ async function taskFacts(
     )
     .take(DAY_READ_CAP);
   const logged = instances
-    .filter((i) => !isAnytimeInstance(i))
+    .filter((i) => !isAnytimeInstance(i) && settledOrEndsAfter(i, since))
     .sort((a, b) => a.windowStart - b.windowStart);
   const taskIds = [...new Set(logged.map((i) => i.taskId))];
   const labels = new Map<Id<"tasks">, string | undefined>(
@@ -79,8 +94,7 @@ async function taskFacts(
   for (const instance of logged) {
     const label = labels.get(instance.taskId);
     if (label === undefined) continue;
-    const state: TaskOutcome =
-      instance.state === "upcoming" || instance.state === "due" ? "open" : instance.state;
+    const state = outcomeOf(instance, now);
     const fact: TaskFact = {
       label,
       scheduledAt: formatTime12(instance.scheduledTime),
@@ -173,6 +187,7 @@ export async function gatherDigestFacts(
   ctx: QueryCtx,
   household: Doc<"households">,
   localDate: string,
+  now: number,
 ): Promise<DigestFacts> {
   const range = dayRange(localDate, household.timezone);
   const names = await memberNames(ctx, household._id);
@@ -182,8 +197,11 @@ export async function gatherDigestFacts(
       q.eq("householdId", household._id).gte("askedAt", range.start).lt("askedAt", range.end),
     )
     .take(DAY_READ_CAP);
-  const [tasks, doses] = await Promise.all([
-    taskFacts(ctx, household, localDate, names),
+  const dayBefore = addDays(localDate, -1);
+  const since = await lastDigestAt(ctx, household._id, now);
+  const [yesterday, tasks, doses] = await Promise.all([
+    taskFacts(ctx, household, dayBefore, names, now, since),
+    taskFacts(ctx, household, localDate, names, now),
     doseFacts(ctx, household, range),
   ]);
   const listAdded = (
@@ -199,6 +217,7 @@ export async function gatherDigestFacts(
   return {
     seniorName: household.seniorPreferredName,
     localDate,
+    yesterday,
     tasks,
     doses,
     ...questionFacts(questions, household.shareTranscripts),

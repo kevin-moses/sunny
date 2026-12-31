@@ -127,7 +127,7 @@ const NAMED_DECISIONS: NamedDecision[] = [
   },
 ];
 
-const NEEDS_ACTION: NamedDecision = {
+export const NEEDS_ACTION: NamedDecision = {
   id: "action-needed",
   flag: "needs_action",
   reason: "other",

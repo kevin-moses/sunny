@@ -14,6 +14,7 @@ import {
   SWEEP_BATCH,
 } from "./lib/delivery";
 import { gatherDigestFacts } from "./lib/digestFacts";
+import { digestPost } from "./lib/digestPost";
 import {
   composeWithClaude,
   factsForPrompt,
@@ -91,7 +92,7 @@ export const load = internalQuery({
     if (!digest || digest.status !== "pending") return null;
     const household = await ctx.db.get(digest.householdId);
     if (!household) return null;
-    const facts = await gatherDigestFacts(ctx, household, digest.localDate);
+    const facts = await gatherDigestFacts(ctx, household, digest.localDate, Date.now());
     return {
       quiet: isQuietDay(facts),
       template: templateDigest(facts),
@@ -109,7 +110,8 @@ export const complete = internalMutation({
     if (!digest || digest.status !== "pending") return 0;
     const household = await ctx.db.get(digest.householdId);
     if (!household) return 0;
-    await postDigest(ctx, digest, text);
+    const { body, notice } = await digestPost(ctx, household, digest, text, Date.now());
+    await postDigest(ctx, digest, body);
     const members = await householdCaregivers(ctx, household._id);
     const recipients = await reachableMembers(ctx, members);
     for (const member of recipients) {
@@ -118,7 +120,7 @@ export const complete = internalMutation({
         kind: "digest",
         recipientUserId: member.userId,
         title: `Sunny: ${household.seniorPreferredName}'s day`,
-        body: text,
+        body: notice,
         payload: {
           digestId,
           localDate: digest.localDate,
