@@ -3,7 +3,6 @@ import { nextUpTail } from "./deviceWording";
 import { cleanText } from "./frameText";
 import type { LeavingCard } from "./leaving";
 import type { TaskStep } from "./taskSteps";
-import { NOW_NOTES } from "./wall";
 import type { NowNumber } from "./wall";
 
 export type NowLead = "Now" | "Later" | "Still to do";
@@ -87,7 +86,7 @@ function cardOf(state: DeviceState): NowPageCard {
   return { kind: "clear", allDone: state.now.allDone };
 }
 
-export function nowPageOf(state: DeviceState): NowPage {
+export function nowPageOf(state: DeviceState): Omit<NowPage, "notes"> {
   const next = state.nextUpAfterDue;
   return {
     header: cleanText(state.header),
@@ -97,7 +96,6 @@ export function nowPageOf(state: DeviceState): NowPage {
       next === null
         ? null
         : `${drawnLabel(next.title, next.type)}${nextUpTail(next.day, next.clock)}`,
-    notes: state.wall.notes.slice(0, NOW_NOTES).map(({ line }) => line),
     numbers: state.wall.numbers,
   };
 }

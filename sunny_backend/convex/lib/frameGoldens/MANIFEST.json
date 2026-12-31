@@ -1,5 +1,5 @@
 {
-  "rendererVersion": 5,
-  "goldens": "c19596821f4266c25adac7661bce52d3969ca2e85112db9df66b2e93c4f49811",
+  "rendererVersion": 7,
+  "goldens": "42b8a31eabb1d4dd733212a5abd0ce7f95a2acd158102b4531bfbb2768418dd8",
   "fontData": "9f470962454dbb4014918ab4c47d86f892922092d693e1788e294601b311dc0c"
 }

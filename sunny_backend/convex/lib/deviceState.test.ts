@@ -10,6 +10,7 @@ import {
 } from "./deviceState";
 import type { DayTask } from "./today";
 import type { CueInput, DayEvent, DeviceStateInput } from "./deviceState";
+import { buildFrameModel } from "./frame";
 import { fixtureNote } from "./frameFixtures.helpers";
 import { taskStep } from "./taskSteps";
 import { ESCALATION_LADDER } from "./escalation";
@@ -68,6 +69,7 @@ function makeInput(overrides: Partial<DeviceStateInput> = {}): DeviceStateInput 
     tasks: [],
     eventsToday: [],
     upcoming: [],
+    ahead: [],
     leaving: null,
     cueInputs: [],
     notes: [],
@@ -135,7 +137,7 @@ describe("header, dates and conventions", () => {
   it("carries the tuning values", () => {
     expect(stateOf().tuning).toEqual({
       checkAfterMs: { powered: 20_000, battery: 120_000 },
-      carousel: { pages: ["now", "today"], intervalMs: 45_000 },
+      carousel: { pages: ["now"], intervalMs: 45_000 },
     });
   });
 });
@@ -641,6 +643,7 @@ describe("the state's shape", () => {
         "nextUpAfterDue",
         "rows",
         "rowsHidden",
+        "comingUp",
         "cues",
         "notes",
         "wall",
@@ -754,8 +757,30 @@ describe("version", () => {
     const base = stateOf({});
     const withNote = stateOf({ wall });
     expect(withNote.wall).toEqual(wall);
-    expect(withNote.tuning.carousel.pages).toEqual(["now", "today", "now", "know"]);
+    expect(withNote.tuning.carousel.pages).toEqual(["now", "know"]);
     expect(withNote.displayVersion).not.toBe(base.displayVersion);
+  });
+
+  it("leaves out the today page until it has two rows, because Now covers a single one", () => {
+    const pagesWith = (tasks: DayTask[]) => stateOf({ tasks }).tuning.carousel.pages;
+    const morning = makeTask({ state: "confirmed" });
+    const bedtime = makeTask({ instanceId: "bedtime", scheduledTime: "22:00" });
+    expect(pagesWith([])).toEqual(["now"]);
+    expect(pagesWith([bedtime])).toEqual(["now"]);
+    expect(pagesWith([morning, bedtime])).toEqual(["now", "today"]);
+  });
+
+  it("gives appointments a page of their own when the wall takes their place on Now", () => {
+    const ahead = [{ label: "Eye exam", localDate: "2027-01-12", startTime: "14:10", place: null }];
+    const visits = { ahead };
+    const wall = { notes: [fixtureNote("n1", "Note")], numbers: [], moreNumbers: [] };
+    const bare = buildDeviceState({ ...input, ...visits }, NOW);
+    const full = buildDeviceState({ ...input, ...visits, wall }, NOW);
+    expect(bare.tuning.carousel.pages).toEqual(["now", "today"]);
+    expect(buildFrameModel(bare, "now")).toMatchObject({ comingUp: [{ label: "Eye exam" }] });
+    expect(full.tuning.carousel.pages).toEqual(["now", "today", "now", "know", "now", "ahead"]);
+    expect(buildFrameModel(full, "now")).toMatchObject({ comingUp: [] });
+    expect(buildFrameModel(full, "ahead")).toMatchObject({ comingUp: [{ label: "Eye exam" }] });
   });
 
   it("changes displayVersion with what is drawn, and version with it", () => {

@@ -1,6 +1,8 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { ANYTIME, compareDayOrder, isAnytimeInstance } from "./anytime";
+import { comingUp } from "./comingUp";
+import type { AheadEvent, ComingUpVisit } from "./comingUp";
 import { isDoneState } from "./confirmRule";
 import { canonicalJson, fnv1a64 } from "./contentHash";
 import { clockTime, cueSpeech, fullDate, relativeDayName, taskIcon } from "./deviceWording";
@@ -10,7 +12,7 @@ import { escalationSteps, isOpenState, isSnoozed, upcomingPromptTimes } from "./
 import type { EscalationStep, PromptTiming } from "./escalation";
 import { leavingCard, leavingEvent } from "./leaving";
 import type { LeavingCard, LeavingEvent } from "./leaving";
-import { householdWeek, occurrenceJson } from "./occurrences";
+import { AHEAD_DAYS, expandOccurrences, householdWeek, occurrenceJson } from "./occurrences";
 import type { Occurrence, OccurrenceJson } from "./occurrences";
 import {
   DAY_MS,
@@ -45,14 +47,23 @@ export interface DeviceTuning {
   carousel: { pages: CarouselPage[]; intervalMs: number };
 }
 
-function carouselPages(wall: Wall): CarouselPage[] {
-  return isBareWall(wall) ? ["now", "today"] : ["now", "today", "now", "know"];
+const ROWS_WORTH_A_PAGE = 2;
+
+function carouselPages(wall: Wall, visits: ComingUpVisit[], rows: TodayRow[]): CarouselPage[] {
+  const bare = isBareWall(wall);
+  const worthShowing = {
+    today: rows.length >= ROWS_WORTH_A_PAGE,
+    know: !bare,
+    ahead: !bare && visits.length > 0,
+  };
+  const others = (["today", "know", "ahead"] as const).filter((page) => worthShowing[page]);
+  return others.length === 0 ? ["now"] : others.flatMap((page) => ["now", page] as const);
 }
 
-function deviceTuning(wall: Wall): DeviceTuning {
+function deviceTuning(pages: CarouselPage[]): DeviceTuning {
   return {
     checkAfterMs: { powered: 20_000, battery: 120_000 },
-    carousel: { pages: carouselPages(wall), intervalMs: 45_000 },
+    carousel: { pages, intervalMs: 45_000 },
   };
 }
 
@@ -88,6 +99,7 @@ export interface DeviceStateInput {
   tasks: DayTask[];
   eventsToday: DayEvent[];
   upcoming: DayEvent[];
+  ahead: AheadEvent[];
   leaving: DayEvent | null;
   cueInputs: CueInput[];
   notes: SeniorNoteView[];
@@ -166,6 +178,7 @@ export interface DeviceState {
   nextUpAfterDue: NextItem | null;
   rows: TodayRow[];
   rowsHidden: number;
+  comingUp: ComingUpVisit[];
   cues: Cue[];
   notes: SeniorNoteView[];
   wall: Wall;
@@ -397,6 +410,7 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
   const label = dateLabel(today);
   const { eventsToday, upcoming, leaving } = input;
   const afterLeaving = buildAgenda(input.tasks, withoutEvent(eventsToday, leaving));
+  const visits = comingUp(input.ahead, today);
   const content = {
     seniorPreferredName: input.seniorPreferredName,
     timezone,
@@ -419,10 +433,11 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
     nextUpAfterDue: nextItem(afterLeaving, withoutEvent(upcoming, leaving), today, time, dueTaskId),
     rows,
     rowsHidden: hidden,
+    comingUp: visits,
     cues: cueList(input.cueInputs, now),
     notes: input.notes,
     wall: input.wall,
-    tuning: deviceTuning(input.wall),
+    tuning: deviceTuning(carouselPages(input.wall, visits, rows)),
   };
   const drawn = {
     localDate: content.localDate,
@@ -436,6 +451,7 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
     nextUpAfterDue: content.nextUpAfterDue,
     rows: content.rows,
     rowsHidden: content.rowsHidden,
+    comingUp: content.comingUp,
     wall: content.wall,
   };
   return {
@@ -470,6 +486,7 @@ export interface DeviceDay {
   entries: TodayEntry[];
   week: Occurrence[];
   events: OccurrenceJson[];
+  liveEvents: Doc<"events">[];
   instances: LoadedInstance[];
   notes: SeniorNoteView[];
 }
@@ -479,7 +496,7 @@ export async function loadDeviceDay(
   householdId: Id<"households">,
   now: number,
 ): Promise<DeviceDay> {
-  const [{ household, today, week }, entries, notes] = await Promise.all([
+  const [{ household, today, week, events }, entries, notes] = await Promise.all([
     householdWeek(ctx, householdId, now),
     todayInstances(ctx, householdId, now, null),
     activeSeniorNotes(ctx, householdId, now),
@@ -507,6 +524,7 @@ export async function loadDeviceDay(
     entries,
     week,
     events: week.map(occurrenceJson),
+    liveEvents: events,
     instances,
     notes,
   };
@@ -561,6 +579,12 @@ function deviceStateInput({ day, leaving, wall }: WallDay, now: number): DeviceS
     timezone: day.timezone,
     tasks: day.entries,
     ...splitEvents(day.events, day.today),
+    ahead: expandOccurrences(
+      day.liveEvents,
+      day.timezone,
+      day.today,
+      addDays(day.today, AHEAD_DAYS),
+    ).map(occurrenceJson),
     leaving,
     cueInputs: day.instances.map(({ instance, task }) => ({
       entry: instanceDayTask(instance, task, now),

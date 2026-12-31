@@ -127,6 +127,7 @@ describe("goldens", () => {
     for (const screen of FRAME_SCREENS) {
       for (const page of CAROUSEL_PAGES) {
         if (page === "know" && isBareWall(state.wall)) continue;
+        if (page === "ahead" && state.comingUp.length === 0) continue;
         const file = goldenName(name, page, screen);
         it(`${file} matches its golden`, () => {
           const png = encodePng(renderFrame(state, screen, page));

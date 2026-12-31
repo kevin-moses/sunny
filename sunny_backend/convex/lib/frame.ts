@@ -1,3 +1,4 @@
+import type { ComingUpVisit } from "./comingUp";
 import { canonicalJson, fnv1a64 } from "./contentHash";
 import type { DeviceState, ItemType, NextItem, NowTask, TodayRow } from "./deviceState";
 import { nextUpTail } from "./deviceWording";
@@ -20,11 +21,11 @@ import { breakLines, cleanText, clipAtWord, drawLine, fitText, measure, scaled }
 import type { FaceName, Lines, TextStyle } from "./frameText";
 import type { CarouselPage } from "./validators";
 import { MORE_NUMBERS, NOW_NOTES } from "./wall";
-import type { NowNumber, WallNumber } from "./wall";
+import type { NowNumber, Wall, WallNumber } from "./wall";
 
 export type { Frame, Screen } from "./frameRaster";
 
-export const FRAME_RENDERER_VERSION = 5;
+export const FRAME_RENDERER_VERSION = 7;
 
 export const DEFAULT_SCREEN: Screen = { width: 960, height: 680, greys: 4 };
 
@@ -35,6 +36,8 @@ const MIN_TEXT_PX = 12;
 const TAB_SEPARATOR = "  ·  ";
 
 const MAX_PROGRESS_BOXES = 5;
+
+const AHEAD_SCALE = 1.25;
 
 const LEAVING_SCALE = { step: 0.05, smallest: 0.6 };
 
@@ -57,6 +60,9 @@ const STYLES = {
   stepCounter: ["bold", 34, 120],
   nextLine: ["extraBold", 40, 120],
   note: ["serifMedium", 34, 118],
+  visitDay: ["bold", 32, 120],
+  visit: ["semiBold", 32, 113],
+  visitPlace: ["regular", 30, 113],
   numberName: ["semiBold", 32, 113],
   phoneNumber: ["extraBold", 48, 108],
   rowTime: ["bold", 34, 120],
@@ -134,11 +140,13 @@ export type FrameModel = {
       page: "now";
       now: NowView;
       next: FrameNext | null;
-      notes: string[];
+      notes: FrameNote[];
       numbers: FrameNumber[];
+      comingUp: ComingUpVisit[];
     }
   | { page: "today"; rows: FrameRow[]; hidden: number }
   | { page: "know"; notes: FrameNote[]; numbers: FrameNumber[]; moreNumbers: FrameNumber[] }
+  | { page: "ahead"; comingUp: ComingUpVisit[] }
 );
 
 function taskView(state: DeviceState, task: NowTask): NowView {
@@ -197,6 +205,14 @@ function moreNumberViews(numbers: WallNumber[]): FrameNumber[] {
     .map((number, i) => numberView({ ...number, slot: i === 0 ? 1 : 2 }));
 }
 
+function comingUpView(visit: ComingUpVisit): ComingUpVisit {
+  return {
+    ...visit,
+    label: drawnLabel(visit.label, "event"),
+    place: drawnOrNull(visit.place),
+  };
+}
+
 export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameModel {
   const header = { header: cleanText(state.header), date: cleanText(state.fullDate) };
   const task = dueNowTask(state);
@@ -209,6 +225,8 @@ export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameMo
     }));
     return { ...header, page, rows, hidden: state.rowsHidden };
   }
+  const visits = state.comingUp.map(comingUpView);
+  if (page === "ahead") return { ...header, page, comingUp: visits };
   const notes = state.wall.notes.map(({ line, full }) => ({ line, full }));
   const numbers = state.wall.numbers.map(numberView);
   if (page === "know") {
@@ -225,8 +243,9 @@ export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameMo
     page,
     now: nowView(state),
     next: state.nextUpAfterDue === null ? null : nextView(state.nextUpAfterDue),
-    notes: notes.slice(0, NOW_NOTES).map((note) => note.line),
+    notes: notes.slice(0, NOW_NOTES),
     numbers,
+    comingUp: state.tuning.carousel.pages.includes("ahead") ? [] : visits,
   };
 }
 
@@ -473,9 +492,12 @@ function drawClearContent(ctx: Ctx, allDone: boolean, area: Rect): void {
   drawLines(ctx, breakLines(text, style, area.w, lines).lines, style, area.x, y, "ink");
 }
 
-interface LeavingBlock extends Lines {
+interface ColumnBlock extends Lines {
   style: TextStyle;
   gap: number;
+}
+
+interface LeavingBlock extends ColumnBlock {
   mustFit: boolean;
 }
 
@@ -529,8 +551,16 @@ function leavingBlocks(
   ];
 }
 
-function blocksHeight(blocks: LeavingBlock[]): number {
+function blocksHeight(blocks: ColumnBlock[]): number {
   return blocks.reduce((sum, b) => sum + b.gap + b.lines.length * b.style.lineHeight, 0);
+}
+
+function drawBlocks(ctx: Ctx, blocks: ColumnBlock[], area: Rect): void {
+  let y = area.y;
+  for (const { lines, style, gap } of blocks) {
+    y += gap;
+    y += drawLines(ctx, lines, style, area.x, y, "ink");
+  }
 }
 
 function fitLeaving(
@@ -574,11 +604,7 @@ function drawLeavingBody(ctx: Ctx, card: LeavingView, next: FrameNext | null, in
     fitLeaving(r, card, area, floor, 2) ??
     fitLeaving(r, card, area, floor, 1) ??
     leavingBlocks(r, card, area.w, floor, 1, 1);
-  let y = area.y;
-  for (const { lines, style, gap } of blocks) {
-    y += gap;
-    y += drawLines(ctx, lines, style, area.x, y, "ink");
-  }
+  drawBlocks(ctx, blocks, area);
   if (next !== null && beside !== null) drawNextBlock(ctx, next, inner);
 }
 
@@ -622,8 +648,9 @@ function drawNowBody(ctx: Ctx, model: Extract<FrameModel, { page: "now" }>, body
     if (next !== null) drawNextBlock(ctx, next, inner);
   }
   const { right } = columnsOf(r, body);
-  drawNoteLines(ctx, model.notes, right);
+  drawNotes(ctx, placeNowNotes(r, model.notes, model.numbers.length, right), right);
   drawNowNumbers(ctx, model.numbers, right);
+  drawComingUp(ctx, model.comingUp, right);
 }
 
 function columnsOf(r: Ruler, body: Rect): { left: Rect; right: Rect } {
@@ -632,22 +659,58 @@ function columnsOf(r: Ruler, body: Rect): { left: Rect; right: Rect } {
   return { left, right: { ...body, x, w: body.x + body.w - x } };
 }
 
-function drawNotesHeading(ctx: Ctx, column: Rect): number {
+function drawColumnHeading(ctx: Ctx, words: string, column: Rect): number {
   const { canvas, r } = ctx;
   const heading = r.text("heading");
   const top = column.y + r.u(8);
-  drawLine(canvas, "Good to know", heading, column.x, top, "ink");
+  drawLine(canvas, words, heading, column.x, top, "ink");
   return notesTop(r, column);
 }
 
-function drawNoteLines(ctx: Ctx, notes: string[], column: Rect): void {
-  if (notes.length === 0) return;
-  const style = ctx.r.text("note");
-  const top = drawNotesHeading(ctx, column);
-  notes.forEach((note, i) => {
-    const y = top + i * (style.lineHeight + ctx.r.u(14));
-    drawLine(ctx.canvas, clipAtWord(note, style, column.w), style, column.x, y, "ink");
+function comingUpBlocks(
+  r: Ruler,
+  visits: ComingUpVisit[],
+  width: number,
+  wholeTitles: number,
+  scale = 1,
+): ColumnBlock[] {
+  const block = (text: string, name: StyleName, gap: number, maxLines: number): ColumnBlock => {
+    const style = scaled(r.text(name), scale);
+    return { ...breakLines(text, style, width, maxLines), style, gap: r.u(gap) * scale };
+  };
+  return visits.flatMap(({ day, time, label, place }, i) => {
+    const next = visits[i + 1];
+    const blocks = [block(`${time} ${label}`, "visit", 6, i < wholeTitles ? 2 : 1)];
+    if (visits[i - 1]?.day !== day) blocks.unshift(block(day, "visitDay", i === 0 ? 0 : 22, 1));
+    const samePlaceNext = next?.day === day && next.place === place;
+    if (place !== null && !samePlaceNext) blocks.push(block(place, "visitPlace", 2, 2));
+    return blocks;
   });
+}
+
+function fitComingUp(r: Ruler, visits: ComingUpVisit[], area: Rect): ColumnBlock[] {
+  for (let count = visits.length; count > 0; count -= 1) {
+    for (let wholeTitles = count; wholeTitles >= 0; wholeTitles -= 1) {
+      const blocks = comingUpBlocks(r, visits.slice(0, count), area.w, wholeTitles);
+      if (blocksHeight(blocks) <= area.h) return blocks;
+    }
+  }
+  return [];
+}
+
+function drawComingUp(ctx: Ctx, visits: ComingUpVisit[], column: Rect): void {
+  if (visits.length === 0) return;
+  const y = drawColumnHeading(ctx, "Coming up", column);
+  const area = { ...column, y, h: column.y + column.h - y };
+  drawBlocks(ctx, fitComingUp(ctx.r, visits, area), area);
+}
+
+function drawAheadBody(ctx: Ctx, visits: ComingUpVisit[], body: Rect): void {
+  const y = drawColumnHeading(ctx, "Coming up", body);
+  const area = { ...body, y, h: body.y + body.h - y };
+  const large = comingUpBlocks(ctx.r, visits, area.w, visits.length, AHEAD_SCALE);
+  const fits = blocksHeight(large) <= area.h && !large.some((block) => block.truncated);
+  drawBlocks(ctx, fits ? large : fitComingUp(ctx.r, visits, area), area);
 }
 
 function drawNumbers(
@@ -671,12 +734,22 @@ function drawNumbers(
   }
 }
 
+function nowNumbersTop(r: Ruler, column: Rect): number {
+  return column.y + r.u(250);
+}
+
+function nowNotesArea(r: Ruler, column: Rect, numbers: number): Rect {
+  return numbers === 0 ? column : { ...column, h: nowNumbersTop(r, column) - r.u(14) - column.y };
+}
+
 function drawNowNumbers(ctx: Ctx, numbers: FrameNumber[], column: Rect): void {
-  drawNumbers(ctx, "Phone numbers", numbers, column, column.y + ctx.r.u(250));
+  drawNumbers(ctx, "Phone numbers", numbers, column, nowNumbersTop(ctx.r, column));
 }
 
 interface PlacedNote {
   index: number;
+  text: string;
+  whole: boolean;
   lines: string[];
   top: number;
 }
@@ -685,7 +758,12 @@ function notesTop(r: Ruler, column: Rect): number {
   return column.y + r.u(8) + r.text("heading").lineHeight + r.u(14);
 }
 
-function placeFullNotes(r: Ruler, notes: FrameNote[], column: Rect): PlacedNote[] {
+function placeNotes(
+  r: Ruler,
+  notes: FrameNote[],
+  column: Rect,
+  whenCrowded: "title" | "skip",
+): PlacedNote[] {
   const style = r.text("note");
   const bottom = column.y + column.h;
   const linesOf = (text: string): string[] => breakLines(text, style, column.w, Infinity).lines;
@@ -693,34 +771,46 @@ function placeFullNotes(r: Ruler, notes: FrameNote[], column: Rect): PlacedNote[
   const placed: PlacedNote[] = [];
   let top = notesTop(r, column);
   const room = bottom - top;
-  notes.forEach((note, index) => {
-    if (top + style.lineHeight > bottom) return;
-    const full = linesOf(note.full);
-    const lines = heightOf(full) > room ? linesOf(note.line) : full;
-    if (top + heightOf(lines) > bottom) return;
-    placed.push({ index, lines, top });
+  notes.forEach(({ line, full }, index) => {
+    const fits = (text: string): boolean => top + heightOf(linesOf(text)) <= bottom;
+    const titleAllowed = whenCrowded === "title" || heightOf(linesOf(full)) > room;
+    const text = [full, ...(titleAllowed ? [line] : [])].find(fits);
+    if (text === undefined) return;
+    const lines = linesOf(text);
+    placed.push({ index, text, whole: text === full, lines, top });
     top += heightOf(lines) + r.u(16);
   });
   return placed;
 }
 
-function drawFullNotes(ctx: Ctx, notes: FrameNote[], column: Rect): void {
-  if (notes.length === 0) return;
-  drawNotesHeading(ctx, column);
-  for (const { lines, top } of placeFullNotes(ctx.r, notes, column)) {
+function placeNowNotes(r: Ruler, notes: FrameNote[], numbers: number, column: Rect): PlacedNote[] {
+  const area = nowNotesArea(r, column, numbers);
+  return placeNotes(r, notes.slice(0, NOW_NOTES), area, "title");
+}
+
+function drawNotes(ctx: Ctx, placed: PlacedNote[], column: Rect): void {
+  if (placed.length === 0) return;
+  drawColumnHeading(ctx, "Good to know", column);
+  for (const { lines, top } of placed) {
     drawLines(ctx, lines, ctx.r.text("note"), column.x, top, "ink");
   }
+}
+
+export function notesOnNowPage({ notes, numbers }: Wall, screen: Screen): PlacedNote[] {
+  const r = new Ruler(screen);
+  const { right } = columnsOf(r, pageGeometry(r, screen).body);
+  return placeNowNotes(r, notes, numbers.length, right);
 }
 
 export function notesOnKnowPage(notes: FrameNote[], screen: Screen): number[] {
   const r = new Ruler(screen);
   const { left } = columnsOf(r, pageGeometry(r, screen).body);
-  return placeFullNotes(r, notes, left).map(({ index }) => index);
+  return placeNotes(r, notes, left, "skip").map(({ index }) => index);
 }
 
 function drawKnowBody(ctx: Ctx, model: Extract<FrameModel, { page: "know" }>, body: Rect): void {
   const { left, right } = columnsOf(ctx.r, body);
-  drawFullNotes(ctx, model.notes, left);
+  drawNotes(ctx, placeNotes(ctx.r, model.notes, left, "skip"), left);
   const top = right.y - ctx.r.u(11);
   drawNumbers(ctx, "More phone numbers", model.moreNumbers, right, top);
   drawNowNumbers(ctx, model.numbers, right);
@@ -828,7 +918,8 @@ export function drawFrame(model: FrameModel, screen: Screen): Frame {
   drawHeader(ctx, model, { x: padX, y: r.u(28), w: body.w, h: 0 });
   if (model.page === "now") drawNowBody(ctx, model, body);
   else if (model.page === "today") drawTodayBody(ctx, model, body);
-  else drawKnowBody(ctx, model, body);
+  else if (model.page === "know") drawKnowBody(ctx, model, body);
+  else drawAheadBody(ctx, model.comingUp, body);
   drawStrip(ctx, stripTop, padX);
   return canvas.toFrame();
 }
@@ -861,7 +952,10 @@ export function isDrawableScreen(screen: Screen): boolean {
 }
 
 export function drawnNowPage(state: DeviceState, screen: Screen): NowPage {
-  const page = nowPageOf(state);
+  const page = {
+    ...nowPageOf(state),
+    notes: notesOnNowPage(state.wall, screen).map(({ text }) => text),
+  };
   return drawsNextUp(state, screen) ? page : { ...page, next: null };
 }
 

@@ -64,7 +64,9 @@ export function shownAfter(before: Shown | null, fetched: FrameFetch): Shown | n
   const { page, sentBack, bareWall } = fetched;
   const shown = before ?? {};
   const after: Shown =
-    page === "today" ? shown : { ...shown, [page]: pageAfter(shown[page], fetched) };
+    page === "now" || page === "know"
+      ? { ...shown, [page]: pageAfter(shown[page], fetched) }
+      : shown;
   if (page === "now" && sentBack && bareWall) delete after.know;
   return before !== null && canonicalJson(after) === canonicalJson(before) ? null : after;
 }

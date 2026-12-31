@@ -328,6 +328,7 @@ export function numbersOnPage(wall: Wall, page: CarouselPage): ShownNumber[] {
     now: wall.numbers,
     know: [...wall.numbers, ...wall.moreNumbers.slice(0, MORE_NUMBERS)],
     today: [],
+    ahead: [],
   }[page];
   return drawn.map(({ id, phone }) => ({ entryId: id, phone }));
 }
