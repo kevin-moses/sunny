@@ -229,7 +229,7 @@ describe("facts", () => {
     });
     const digestId = await pendingDigest(f);
     const input = await load(f, digestId);
-    expect(input?.factsMessage).toContain("Questions asked: 1");
+    expect(input?.factsMessage).toContain("Questions Mom asked Sunny: 1");
     expect(input?.template).toContain("Today pills");
     expect(input?.template).not.toContain("Yesterday pills");
     expect(input?.factsMessage).not.toContain("next day");
@@ -427,7 +427,7 @@ describe("compose", () => {
     const message = modelMock.mock.calls[0]![0] as string;
     expect(message).toContain("Morning pills");
     expect(message).not.toContain("Evening pills");
-    expect(message).toContain("Write at most 4 lines");
+    expect(message).toContain("Write at most 6 lines");
     expect((await digests(f))[0]?.text).toBe(
       `Not done: Evening pills (6:00 PM) missed.\n${GOOD_REPLY}`,
     );
@@ -473,8 +473,8 @@ describe("compose", () => {
   });
 
   test.each([
-    ["too many lines", "a\nb\nc\nd\ne\nf"],
-    ["too long", "x".repeat(601)],
+    ["too many lines", "a\nb\nc\nd\ne\nf\ng\nh"],
+    ["too long", "x".repeat(821)],
     ["markdown", "**Bold** line"],
     ["a bullet list", "- one\n- two"],
     ["an emoji", "All good \u{1F600}"],
@@ -851,6 +851,7 @@ describe("text", () => {
   const facts: DigestFacts = {
     seniorName: "Mom",
     localDate: "2026-11-02",
+    yesterday: [],
     tasks: [],
     doses: [],
     questionCount: 0,
@@ -908,7 +909,7 @@ describe("text", () => {
     expect(validateDigestReply("4 questions were asked.", FACTS_MESSAGE)).not.toBeNull();
   });
 
-  test("the template stays under 600 characters with many long items", () => {
+  test("the template stays under 820 characters with many long items", () => {
     const many: DigestFacts = {
       ...facts,
       tasks: Array.from({ length: 30 }, (_, i) =>
@@ -927,8 +928,8 @@ describe("text", () => {
       repeats: [{ topic: "visit", count: 9 }],
     };
     const text = templateDigest(many);
-    expect(text.length).toBeLessThanOrEqual(600);
-    expect(text.split("\n").length).toBeLessThanOrEqual(5);
+    expect(text.length).toBeLessThanOrEqual(820);
+    expect(text.split("\n").length).toBeLessThanOrEqual(7);
     expect(validateDigestReply(text, text)).not.toBeNull();
     expect(text).toMatch(/and \d+ more/);
   });
@@ -958,8 +959,8 @@ describe("text", () => {
       "Confirmed: Morning pills at 8:05 AM (voice).",
       "2 questions asked.",
     ]);
-    expect(modelBudget(day)).toMatchObject({ maxLines: 3, hasMore: true });
-    expect(modelBudget(day).maxChars).toBe(600 - fixedLines(day).join("\n").length - 1);
+    expect(modelBudget(day)).toMatchObject({ maxLines: 5, hasMore: true });
+    expect(modelBudget(day).maxChars).toBe(820 - fixedLines(day).join("\n").length - 1);
   });
 
   test("with only fixed lines the model has nothing to write", () => {
