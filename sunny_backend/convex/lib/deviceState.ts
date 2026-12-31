@@ -2,7 +2,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { ANYTIME, compareDayOrder, isAnytimeInstance } from "./anytime";
 import { comingUp } from "./comingUp";
-import type { ComingUpVisit } from "./comingUp";
+import type { AheadEvent, ComingUpVisit } from "./comingUp";
 import { isDoneState } from "./confirmRule";
 import { canonicalJson, fnv1a64 } from "./contentHash";
 import { clockTime, cueSpeech, fullDate, relativeDayName, taskIcon } from "./deviceWording";
@@ -47,21 +47,23 @@ export interface DeviceTuning {
   carousel: { pages: CarouselPage[]; intervalMs: number };
 }
 
-function carouselPages(wall: Wall, visits: ComingUpVisit[]): CarouselPage[] {
-  if (isBareWall(wall)) return ["now", "today"];
-  return [
-    "now",
-    "today",
-    "now",
-    "know",
-    ...(visits.length === 0 ? [] : (["now", "ahead"] as const)),
-  ];
+const ROWS_WORTH_A_PAGE = 2;
+
+function carouselPages(wall: Wall, visits: ComingUpVisit[], rows: TodayRow[]): CarouselPage[] {
+  const bare = isBareWall(wall);
+  const worthShowing = {
+    today: rows.length >= ROWS_WORTH_A_PAGE,
+    know: !bare,
+    ahead: !bare && visits.length > 0,
+  };
+  const others = (["today", "know", "ahead"] as const).filter((page) => worthShowing[page]);
+  return others.length === 0 ? ["now"] : others.flatMap((page) => ["now", page] as const);
 }
 
-function deviceTuning(wall: Wall, visits: ComingUpVisit[]): DeviceTuning {
+function deviceTuning(pages: CarouselPage[]): DeviceTuning {
   return {
     checkAfterMs: { powered: 20_000, battery: 120_000 },
-    carousel: { pages: carouselPages(wall, visits), intervalMs: 45_000 },
+    carousel: { pages, intervalMs: 45_000 },
   };
 }
 
@@ -97,7 +99,7 @@ export interface DeviceStateInput {
   tasks: DayTask[];
   eventsToday: DayEvent[];
   upcoming: DayEvent[];
-  ahead: DayEvent[];
+  ahead: AheadEvent[];
   leaving: DayEvent | null;
   cueInputs: CueInput[];
   notes: SeniorNoteView[];
@@ -435,7 +437,7 @@ export function buildDeviceState(input: DeviceStateInput, now: number): DeviceSt
     cues: cueList(input.cueInputs, now),
     notes: input.notes,
     wall: input.wall,
-    tuning: deviceTuning(input.wall, visits),
+    tuning: deviceTuning(carouselPages(input.wall, visits, rows)),
   };
   const drawn = {
     localDate: content.localDate,

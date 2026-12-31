@@ -215,10 +215,10 @@ describe("GET /device/frame", () => {
       };
     };
     const bare = await pagesOf();
-    expect(bare).toMatchObject({ status: 200, pages: "now,today" });
+    expect(bare).toMatchObject({ status: 200, pages: "now" });
     expect(await pagesOf({ "If-None-Match": bare.etag })).toMatchObject({
       status: 304,
-      pages: "now,today",
+      pages: "now",
     });
     await t.run(async (ctx) => {
       await ctx.db.insert("lifeProfileEntries", {
@@ -228,7 +228,7 @@ describe("GET /device/frame", () => {
         wall: { show: "always" },
       });
     });
-    expect(await pagesOf()).toMatchObject({ pages: "now,today,now,know" });
+    expect(await pagesOf()).toMatchObject({ pages: "now,know" });
   });
 
   test("a change to what is drawn changes the ETag; a minute passing does not", async () => {

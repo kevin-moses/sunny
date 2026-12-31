@@ -43,16 +43,15 @@ export function wallPlaces(
   screen: Screen,
 ): Map<string, WallPlace> {
   const { notes, numbers, moreNumbers } = wall;
-  const onNow = new Map(notesOnNowPage(wall, screen).map(({ index, whole }) => [index, whole]));
+  const wholeOnNow = new Set(
+    notesOnNowPage(wall, screen)
+      .filter(({ whole }) => whole)
+      .map(({ index }) => index),
+  );
   const onKnow = new Set(notesOnKnowPage(notes, screen));
-  const placeOfNote = (i: number): WallPlace => {
-    const place = placeOn(onNow.get(i) === true, onKnow.has(i), pages);
-    const titleOnNow = onNow.has(i) && pages.includes("now");
-    return titleOnNow && place !== "good_to_know_page" ? "now_page" : place;
-  };
   return new Map<string, WallPlace>([
     ...undrawable.map((id) => [id, "cannot_draw"] as const),
-    ...notes.map(({ id }, i) => [id, placeOfNote(i)] as const),
+    ...notes.map(({ id }, i) => [id, placeOn(wholeOnNow.has(i), onKnow.has(i), pages)] as const),
     ...numbers.map(({ id }) => [id, placeOn(true, true, pages)] as const),
     ...moreNumbers.map(({ id }, i) => [id, placeOn(false, i < MORE_NUMBERS, pages)] as const),
   ]);

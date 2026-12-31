@@ -85,7 +85,16 @@ describe("notes and phone numbers", () => {
     expect(drawnNowPage(withWall(wall), DEFAULT_SCREEN).notes).toEqual([first.full, second.line]);
     const places = wallPlaces(wall, [], ["now", "today", "know"], DEFAULT_SCREEN);
     expect([places.get("a"), places.get("b")]).toEqual(["now_page", "good_to_know_page"]);
-    expect(wallPlaces(wall, [], ["now", "today"], DEFAULT_SCREEN).get("b")).toBe("now_page");
+    expect(wallPlaces(wall, [], ["now", "today"], DEFAULT_SCREEN).get("b")).toBe("page_not_drawn");
+  });
+
+  it("says a note has no room when only its title is drawn", () => {
+    const long = (id: string, sentences: number) =>
+      fixtureNote(id, `Note ${id}`, "Water the garden. ".repeat(sentences));
+    const wall = { ...USUAL_WALL, notes: [long("a", 17), long("b", 28)], moreNumbers: [] };
+    expect(drawnNowPage(withWall(wall), DEFAULT_SCREEN).notes).toEqual(["Note a.", "Note b."]);
+    const places = wallPlaces(wall, [], ["now", "today", "know"], DEFAULT_SCREEN);
+    expect([places.get("a"), places.get("b")]).toEqual(["good_to_know_page", "no_room"]);
   });
 
   it("draws the two numbers at the same place on Now and on the know page", () => {

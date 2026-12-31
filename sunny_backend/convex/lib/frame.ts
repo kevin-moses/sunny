@@ -20,7 +20,7 @@ import type { Frame, Paint, Screen } from "./frameRaster";
 import { breakLines, cleanText, clipAtWord, drawLine, fitText, measure, scaled } from "./frameText";
 import type { FaceName, Lines, TextStyle } from "./frameText";
 import type { CarouselPage } from "./validators";
-import { MORE_NUMBERS, NOW_NOTES, isBareWall } from "./wall";
+import { MORE_NUMBERS, NOW_NOTES } from "./wall";
 import type { NowNumber, Wall, WallNumber } from "./wall";
 
 export type { Frame, Screen } from "./frameRaster";
@@ -245,7 +245,7 @@ export function buildFrameModel(state: DeviceState, page: CarouselPage): FrameMo
     next: state.nextUpAfterDue === null ? null : nextView(state.nextUpAfterDue),
     notes: notes.slice(0, NOW_NOTES),
     numbers,
-    comingUp: isBareWall(state.wall) ? visits : [],
+    comingUp: state.tuning.carousel.pages.includes("ahead") ? [] : visits,
   };
 }
 

@@ -44,8 +44,8 @@ Plug the board into a USB wall charger. It stays on Wi-Fi all the time, so a bat
 
 ## Screen updates and errors
 
-- The sketch asks the backend for changes once a minute and repaints only when the page changed.
-- It shows Now for 10 minutes, then Today for 3 minutes. When the household has notes or phone numbers for the display, it goes back to Now for 10 minutes and then shows Good to know for 3. If there are appointments in the next 30 days, Now and then Coming up follow in the same way. The backend names the pages in the `Sunny-Pages` header of each page. While a page other than Now is up, a task that becomes due can take up to 3 minutes to appear on Now. If a page change fails, the sketch tries it again after a minute.
+- The sketch asks the backend for changes once a minute and repaints when the page changed or it is time to turn. When Now is the only page, it is repainted every 10 minutes.
+- It shows Now for 10 minutes, then Today for 3 minutes if the day has at least two items. When the household has notes or phone numbers for the display, it goes back to Now for 10 minutes and then shows Good to know for 3. If there are appointments in the next 30 days, Now and then Coming up follow in the same way. The backend names the pages in the `Sunny-Pages` header of each page. While a page other than Now is up, a task that becomes due can take up to 3 minutes to appear on Now. If a page change fails, the sketch tries it again after a minute.
 - These times are constants in `display_poc.ino`. The backend also sends timings (`tuning` in `GET /device/state`), which the sketch does not read.
 - Each check costs three Convex function calls and about 7 KB of database traffic, measured on 2026-12-30. Once a minute comes to about 130,000 calls and 0.3 GB in 30 days.
 - Waveshare recommends at least 180 seconds between refreshes. Page changes are at least 180 seconds apart. A change to the page being shown is painted at the next check, so two refreshes can be closer than that.

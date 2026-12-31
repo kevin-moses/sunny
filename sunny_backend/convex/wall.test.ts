@@ -134,7 +134,7 @@ describe("what is on the wall", () => {
     await add(h, "Likes tea", { wall: undefined });
     expect(await wallNow(h)).toEqual({ notes: [], numbers: [], moreNumbers: [] });
     const state = await h.t.run(async (ctx) => await loadDeviceState(ctx, h.householdId, NOW));
-    expect(state.tuning.carousel.pages).toEqual(["now", "today"]);
+    expect(state.tuning.carousel.pages).toEqual(["now"]);
   });
 
   test("the device state reads the day's tables once each", async () => {
