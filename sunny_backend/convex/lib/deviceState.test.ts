@@ -10,6 +10,7 @@ import {
 } from "./deviceState";
 import type { DayTask } from "./today";
 import type { CueInput, DayEvent, DeviceStateInput } from "./deviceState";
+import { buildFrameModel } from "./frame";
 import { fixtureNote } from "./frameFixtures.helpers";
 import { taskStep } from "./taskSteps";
 import { ESCALATION_LADDER } from "./escalation";
@@ -68,6 +69,7 @@ function makeInput(overrides: Partial<DeviceStateInput> = {}): DeviceStateInput 
     tasks: [],
     eventsToday: [],
     upcoming: [],
+    ahead: [],
     leaving: null,
     cueInputs: [],
     notes: [],
@@ -641,6 +643,7 @@ describe("the state's shape", () => {
         "nextUpAfterDue",
         "rows",
         "rowsHidden",
+        "comingUp",
         "cues",
         "notes",
         "wall",
@@ -756,6 +759,19 @@ describe("version", () => {
     expect(withNote.wall).toEqual(wall);
     expect(withNote.tuning.carousel.pages).toEqual(["now", "today", "now", "know"]);
     expect(withNote.displayVersion).not.toBe(base.displayVersion);
+  });
+
+  it("gives appointments a page of their own when the wall takes their place on Now", () => {
+    const ahead = [{ label: "Eye exam", localDate: "2027-01-12", startTime: "14:10", place: null }];
+    const visits = { ahead: ahead as unknown as DeviceStateInput["ahead"] };
+    const wall = { notes: [fixtureNote("n1", "Note")], numbers: [], moreNumbers: [] };
+    const bare = buildDeviceState({ ...input, ...visits }, NOW);
+    const full = buildDeviceState({ ...input, ...visits, wall }, NOW);
+    expect(bare.tuning.carousel.pages).toEqual(["now", "today"]);
+    expect(buildFrameModel(bare, "now")).toMatchObject({ comingUp: [{ label: "Eye exam" }] });
+    expect(full.tuning.carousel.pages).toEqual(["now", "today", "now", "know", "now", "ahead"]);
+    expect(buildFrameModel(full, "now")).toMatchObject({ comingUp: [] });
+    expect(buildFrameModel(full, "ahead")).toMatchObject({ comingUp: [{ label: "Eye exam" }] });
   });
 
   it("changes displayVersion with what is drawn, and version with it", () => {

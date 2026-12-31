@@ -1,7 +1,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { LIST_CONTEXT_MAX, openListItems } from "./householdList";
-import { householdOccurrences } from "./occurrences";
+import { AHEAD_DAYS, householdOccurrences } from "./occurrences";
 import { findMember } from "./access";
 import { agentMemoryWindow, entriesInOrder } from "./profileReads";
 import { activeSeniorNotes } from "./seniorNotes";
@@ -12,7 +12,6 @@ import { asNeededEntries } from "./voiceDoses";
 import type { AsNeededEntry } from "./voiceDoses";
 import { householdCaregivers } from "./access";
 
-const EVENT_WINDOW_DAYS = 30;
 const RECENT_CONVERSATIONS = 5;
 const TOPIC_LOOKBACK_MS = 7 * DAY_MS;
 const MAX_RECENT_TOPICS = 30;
@@ -66,10 +65,10 @@ async function upcomingEvents(
     household._id,
     household.timezone,
     today,
-    addDays(today, EVENT_WINDOW_DAYS),
+    addDays(today, AHEAD_DAYS),
   );
   return occurrences
-    .filter((o) => o.startsAt < now + EVENT_WINDOW_DAYS * DAY_MS)
+    .filter((o) => o.startsAt < now + AHEAD_DAYS * DAY_MS)
     .map((o) => ({
       title: o.event.title,
       label: o.event.label ?? o.event.title,

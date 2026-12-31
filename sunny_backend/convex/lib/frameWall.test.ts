@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceState } from "./deviceState";
-import { DEFAULT_SCREEN, buildFrameModel, frameEtag, renderFrame } from "./frame";
+import { DEFAULT_SCREEN, buildFrameModel, frameEtag, renderFrame, drawnNowPage } from "./frame";
 import type { Frame, Screen } from "./frame";
+import { wallPlaces } from "./shownWall";
 import {
   LONGEST_WALL,
   USUAL_WALL,
@@ -36,10 +37,14 @@ describe("notes and phone numbers", () => {
   const inked = (rows: number[][], paper: number): boolean =>
     rows.some((row) => row.some((level) => level !== paper));
 
-  it("draws at most three notes in one line on Now, and the full wording on the know page", () => {
+  it("gives Now at most three notes, with their full wording", () => {
     const state = withWall(USUAL_WALL);
     expect(buildFrameModel(state, "now")).toMatchObject({
-      notes: ["The elevator is broken.", "A package comes today.", "The trash goes out tonight."],
+      notes: [
+        { full: "The elevator is broken. Use the stairs until Friday." },
+        { full: "A package comes today." },
+        { full: "The trash goes out tonight. Use the blue bin." },
+      ],
     });
     const know = buildFrameModel(state, "know");
     expect(know.page === "know" && know.notes.map((n) => n.full)).toEqual([
@@ -48,6 +53,39 @@ describe("notes and phone numbers", () => {
       "The trash goes out tonight. Use the blue bin.",
       "Linda's birthday is Friday.",
     ]);
+  });
+
+  it("draws a note's details on Now, above the phone numbers", () => {
+    const directions = fixtureNote(
+      "d",
+      "Directions to the library",
+      "Take the 5 bus to Main Street",
+    );
+    const wall = { ...USUAL_WALL, notes: [directions], moreNumbers: [] };
+    expect(drawnNowPage(withWall(wall), DEFAULT_SCREEN).notes).toEqual([
+      "Directions to the library. Take the 5 bus to Main Street.",
+    ]);
+    const titleOnly = { ...wall, notes: [{ ...directions, full: directions.line }] };
+    const block = [680, 206, 1194, 456];
+    expect(region(withWall(wall), "now", DEFAULT_SCREEN, block)).not.toEqual(
+      region(withWall(titleOnly), "now", DEFAULT_SCREEN, block),
+    );
+  });
+
+  it("keeps the title of a note on Now when its details do not fit beside the others", () => {
+    const [first, second] = [
+      fixtureNote("a", "The elevator is broken", "Use the stairs until Friday"),
+      fixtureNote(
+        "b",
+        "Directions to the library",
+        "Take the 5 bus to Main Street, then walk two blocks west",
+      ),
+    ];
+    const wall = { ...USUAL_WALL, notes: [first, second], moreNumbers: [] };
+    expect(drawnNowPage(withWall(wall), DEFAULT_SCREEN).notes).toEqual([first.full, second.line]);
+    const places = wallPlaces(wall, [], ["now", "today", "know"], DEFAULT_SCREEN);
+    expect([places.get("a"), places.get("b")]).toEqual(["now_page", "good_to_know_page"]);
+    expect(wallPlaces(wall, [], ["now", "today"], DEFAULT_SCREEN).get("b")).toBe("now_page");
   });
 
   it("draws the two numbers at the same place on Now and on the know page", () => {

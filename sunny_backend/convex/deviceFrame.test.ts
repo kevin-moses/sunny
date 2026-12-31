@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { DONE_INSTANCE_HEADER } from "./deviceApi";
+import { PAGES_HEADER } from "./deviceFrame";
 import { loadDeviceState } from "./lib/deviceState";
 import { DEFAULT_SCREEN, drawFrame, renderFrame } from "./lib/frame";
 import type { Screen } from "./lib/frame";
@@ -200,6 +201,34 @@ describe("GET /device/frame", () => {
       ),
     );
     expect(new Set([etag, ...tags]).size).toBe(4);
+  });
+
+  test("names the pages to turn between on 200 and 304, with know once the wall has a note", async () => {
+    const t = makeBackend();
+    const { householdId, token } = await household(t, "", "Morning pills");
+    const pagesOf = async (headers: Record<string, string> = {}) => {
+      const res = await getFrame(t, token, "page=now&format=png", headers);
+      return {
+        status: res.status,
+        pages: res.headers.get(PAGES_HEADER),
+        etag: res.headers.get("ETag")!,
+      };
+    };
+    const bare = await pagesOf();
+    expect(bare).toMatchObject({ status: 200, pages: "now,today" });
+    expect(await pagesOf({ "If-None-Match": bare.etag })).toMatchObject({
+      status: 304,
+      pages: "now,today",
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("lifeProfileEntries", {
+        householdId,
+        category: "other",
+        name: "The elevator is broken",
+        wall: { show: "always" },
+      });
+    });
+    expect(await pagesOf()).toMatchObject({ pages: "now,today,now,know" });
   });
 
   test("a change to what is drawn changes the ETag; a minute passing does not", async () => {

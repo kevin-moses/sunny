@@ -37,6 +37,8 @@ import type { CarouselPage, DeviceScreen } from "./lib/validators";
 import { isBareWall, numbersOnPage } from "./lib/wall";
 import { pairedDisplay } from "./lib/wallData";
 
+export const PAGES_HEADER = "Sunny-Pages";
+
 const FRAME_CONTENT_TYPES: Record<FrameFormat, string> = {
   png: "image/png",
   packed: "application/octet-stream",
@@ -141,7 +143,10 @@ export const getFrame = deviceRoute("Could not draw the frame", async (ctx, requ
       `Frames are drawn for screens of ${DRAWABLE_SCREEN.minWidth} x ${DRAWABLE_SCREEN.minHeight} to ${DRAWABLE_SCREEN.maxWidth} x ${DRAWABLE_SCREEN.maxHeight} pixels`,
     );
   }
-  const doneHeader = doneHeaders(source.state);
+  const stateHeaders = {
+    ...doneHeaders(source.state),
+    [PAGES_HEADER]: source.state.tuning.carousel.pages.join(","),
+  };
   const model = buildFrameModel(source.state, query.page);
   const etag = `"${frameEtag(model, screen, query.format)}"`;
   const fetched = {
@@ -154,7 +159,7 @@ export const getFrame = deviceRoute("Could not draw the frame", async (ctx, requ
   if (shownAfter(source.lastFetch?.shown ?? null, fetched) !== null) {
     await ctx.runMutation(internal.deviceFrame.recordFrame, { tokenHash, ...fetched });
   }
-  const cached = notModified(request, etag, doneHeader);
+  const cached = notModified(request, etag, stateHeaders);
   if (cached !== null) return cached;
   const frame = drawFrame(model, screen);
   const body = query.format === "png" ? encodePng(frame) : encodePacked(frame);
@@ -162,7 +167,7 @@ export const getFrame = deviceRoute("Could not draw the frame", async (ctx, requ
     status: 200,
     headers: {
       ...NO_STORE,
-      ...doneHeader,
+      ...stateHeaders,
       "Content-Type": FRAME_CONTENT_TYPES[query.format],
       ETag: etag,
     },

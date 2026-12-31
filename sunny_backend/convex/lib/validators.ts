@@ -21,7 +21,7 @@ export const DEVICE_KEYS = ["done", "talk"] as const;
 export const deviceKey = v.union(...DEVICE_KEYS.map((key) => v.literal(key)));
 export type DeviceKey = Infer<typeof deviceKey>;
 
-export const CAROUSEL_PAGES = ["now", "today", "know"] as const;
+export const CAROUSEL_PAGES = ["now", "today", "know", "ahead"] as const;
 export const carouselPage = v.union(...CAROUSEL_PAGES.map((page) => v.literal(page)));
 export type CarouselPage = Infer<typeof carouselPage>;
 

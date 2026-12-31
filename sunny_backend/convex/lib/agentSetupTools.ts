@@ -103,7 +103,7 @@ const KNOWLEDGE_FIELDS = {
   wall: {
     type: "object",
     description:
-      'profile only: puts the item on the senior\'s wall display. An item with a phone is shown as a phone number; one without is shown as a note, where name is the one line on the main page (e.g. "The elevator is broken") and details are the rest (e.g. "Use the stairs until Friday"). Set it only when the caregiver asks for the item to be on the display. show is "always", "until" (shown through that date) or "on" (shown on that date alone); date is needed for until and on. "Until Friday" is {"show":"until","date":that Friday}. null takes the item off the display on update.',
+      'profile only: puts the item on the senior\'s wall display. An item with a phone is shown as a phone number; one without is shown as a note, where name is the main point (e.g. "The elevator is broken") and details are the rest (e.g. "Use the stairs until Friday"). The main page draws both when they fit, about 100 characters together, and otherwise only the name. Set it only when the caregiver asks for the item to be on the display. show is "always", "until" (shown through that date) or "on" (shown on that date alone); date is needed for until and on. "Until Friday" is {"show":"until","date":that Friday}. null takes the item off the display on update.',
     properties: {
       show: { type: "string", enum: ["always", "until", "on"] },
       date: { type: "string", description: "Local YYYY-MM-DD." },

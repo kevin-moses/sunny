@@ -20,7 +20,6 @@ class Screen {
     if (pixels() == nullptr) return false;
     spi_.begin(board::PANEL_SCLK, -1, board::PANEL_MOSI, -1);
     panel_.selectSPI(spi_, SPISettings(board::PANEL_SPI_HZ, MSBFIRST, SPI_MODE0));
-    panel_.init(0, false, board::PANEL_RESET_PULSE_MS, false);
     return true;
   }
 
@@ -28,6 +27,7 @@ class Screen {
 
   void show() {
     if (partialsLeft_ == 0) {
+      panel_.init(0, false, board::PANEL_RESET_PULSE_MS, false);
       panel_.writeImageForFullRefresh(pixels(), 0, 0, WIDTH, HEIGHT);
       panel_.refresh(false);
       partialsLeft_ = PARTIALS_PER_FULL;

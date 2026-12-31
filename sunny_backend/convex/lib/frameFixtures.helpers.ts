@@ -155,6 +155,7 @@ export function dayState(time: string, day: Partial<DeviceStateInput>): DeviceSt
       tasks,
       eventsToday,
       upcoming,
+      ahead: day.ahead ?? upcoming,
       leaving: leavingEvent([...eventsToday, ...upcoming], tasks, TZ, now),
       cueInputs: day.cueInputs ?? tasks.map(cue),
       notes: day.notes ?? [],

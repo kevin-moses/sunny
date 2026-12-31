@@ -610,7 +610,7 @@ describe("wall.view and the preview", () => {
     ]);
     const state = await h.t.run(async (ctx) => await loadDeviceState(ctx, h.householdId, NOW));
     const drawn = buildFrameModel(state, "now");
-    expect(drawn).toMatchObject({ notes: nowPage.notes });
+    expect(drawn).toMatchObject({ notes: nowPage.notes.map((full) => ({ full })) });
     expect(drawn).toMatchObject({ numbers: nowPage.numbers.map(({ id: _, ...rest }) => rest) });
   });
 
@@ -623,8 +623,8 @@ describe("wall.view and the preview", () => {
     }
     const { places, notes } = await view(h);
     const byOrder = notes.map(({ id }) => places[id]);
-    expect(byOrder.slice(0, 3)).toEqual(Array(3).fill("now_page"));
-    expect(new Set(byOrder.slice(3))).toEqual(new Set(["no_room"]));
+    expect(byOrder[0]).toBe("now_page");
+    expect(new Set(byOrder)).toEqual(new Set(["now_page", "good_to_know_page", "no_room"]));
     expect(ids).toHaveLength(12);
   });
 

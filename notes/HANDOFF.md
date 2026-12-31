@@ -354,15 +354,15 @@ Not verified, to check on a phone before the pilot:
 
 ### Display frames
 
-The e-ink display only shows what the server draws. `GET /device/frame?page=now|today|know&format=png|packed` (`deviceFrame.ts`) takes a Bearer device token and has the same gate, rate limit and `Cache-Control: no-store` as the other device routes. It draws the token's own device state (`deviceFrame.frameSourceByToken`) for the screen that the same device reported with `PUT /device/info`.
+The e-ink display only shows what the server draws. `GET /device/frame?page=now|today|know|ahead&format=png|packed` (`deviceFrame.ts`) takes a Bearer device token and has the same gate, rate limit and `Cache-Control: no-store` as the other device routes. It draws the token's own device state (`deviceFrame.frameSourceByToken`) for the screen that the same device reported with `PUT /device/info`.
 
 Until the device reports a screen, frames are 960 x 680 with 4 greys. The route can draw sizes from 478 x 334 to 2048 x 2048 with 2 to 256 greys, and answers anything else with 400. Below 478 x 334, the smallest text would be under 12 pixels. `PUT /device/info` still accepts 1 to 10000 pixels a side, so a device that reports an undrawable screen learns it only from the frame route. How to handle that is an open question.
 
-The pages, and how long each one stays on screen, are the state's `tuning.carousel` (`lib/deviceState.ts` `deviceTuning`, the one place they are kept).
+The pages, and how long each one stays on screen, are the state's `tuning.carousel` (`lib/deviceState.ts` `deviceTuning`, the one place they are kept). Every 200 and 304 also lists the pages in order in `Sunny-Pages`, separated by commas. The proof of concept display reads that header and keeps its own times.
 
 The ETag hashes the page's model (only what is drawn), the screen, the format and `FRAME_RENDERER_VERSION`. A matching `If-None-Match` gets a 304 before anything is drawn. Polling an unchanged screen therefore costs the gate's admit mutation and one query, and no drawing. `lib/frameGoldens/MANIFEST.json` and its test fail when a golden or the font data changes without a `FRAME_RENDERER_VERSION` bump, so a device never keeps an old picture under a matching ETag.
 
-Done contract (firmware): every 200 and 304 response carries two headers. `Sunny-Done-Instance` is the task instance that a Done press acts on while that frame is on screen. `Sunny-Done-Step` is the 0-based step that the frame shows ("0" for a task without steps). The instance is the due Now task, snoozed or not. It is never a task inside its early hour, because the frames draw such a task as upcoming. Both headers are absent when Done acts on nothing.
+Done contract (firmware): every 200 and 304 response carries two Done headers. `Sunny-Done-Instance` is the task instance that a Done press acts on while that frame is on screen. `Sunny-Done-Step` is the 0-based step that the frame shows ("0" for a task without steps). The instance is the due Now task, snoozed or not. It is never a task inside its early hour, because the frames draw such a task as upcoming. Both headers are absent when Done acts on nothing.
 
 On a Done press, the firmware sends `POST /device/confirm` with exactly the id and the step of the frame on screen (`step` from `Sunny-Done-Step`), `pressedAgoMs` (how long ago the press happened) and `via: "button"`. When that frame had no instance, the firmware sends nothing. On a step that is not the last, the answer is `advanced`, and the next frame shows the next step. On the last step the answer is `confirmed`. A press that names a step the task has already left changes nothing and answers `advanced` with the current state. That covers a double press before the panel repaints, and a replay whose first POST landed.
 
@@ -383,7 +383,9 @@ The left card shows a due task first, then the event in the state's `leaving`, t
 
 Next up is drawn only when the card's text fits above it at full size. Without Next up, the text shrinks to as little as 60% to fit. The title is cut at two lines (one when space is short) and the address at three. At the limits of `lib/eventLimits.ts` the steps, the driver and the start time are drawn whole on both of our screens. On a much smaller screen they can be cut.
 
-The two phone numbers are drawn at the same coordinates on the Now and the Good to know pages, with or without notes. A number that is too wide is drawn smaller and never cut. On the Now page a note is one line, cut at a word. The Good to know page draws only whole notes: one with no room left is skipped, and one too long for the whole column is drawn as its one line.
+While the wall has no notes and no numbers, the right column of the Now page lists the state's `comingUp` under "Coming up". Titles wrap to two lines, the nearest first, while everything fits. When there is no room, the latest events are left out. With notes or numbers, the `ahead` page lists them at the full width, 25% larger when everything fits.
+
+The two phone numbers are drawn at the same coordinates on the Now and the Good to know pages, with or without notes. A number that is too wide is drawn smaller and never cut. The Now page draws at most three notes, above the phone numbers. A note is drawn whole, or as its title when the details do not fit in what is left. The Good to know page skips a note that does not fit in what is left, and draws one too long for the whole column as its title.
 
 Frames draw the state's current step (`now.task.step`), so a step change changes the ETag and repaints the panel.
 

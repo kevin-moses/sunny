@@ -17,6 +17,8 @@ import type { ActorKind } from "./validators";
 
 export const WEEK_DAYS = 7;
 
+export const AHEAD_DAYS = 30;
+
 const NEXT_OCCURRENCE_HORIZON_DAYS = 400;
 
 export interface EventSchedule {
@@ -184,6 +186,7 @@ interface HouseholdWeek {
   today: string;
   weekday: string;
   week: Occurrence[];
+  events: Doc<"events">[];
 }
 
 export async function householdWeek(
@@ -193,13 +196,9 @@ export async function householdWeek(
 ): Promise<HouseholdWeek> {
   const household = await loadHousehold(ctx, householdId);
   const today = localDate(now, household.timezone);
-  const week = expandOccurrences(
-    await liveEvents(ctx, householdId),
-    household.timezone,
-    today,
-    addDays(today, WEEK_DAYS),
-  );
-  return { household, today, weekday: weekdayName(today), week };
+  const events = await liveEvents(ctx, householdId);
+  const week = expandOccurrences(events, household.timezone, today, addDays(today, WEEK_DAYS));
+  return { household, today, weekday: weekdayName(today), week, events };
 }
 
 export function eventWithNext(event: Doc<"events">, timezone: string, now: number): EventWithNext {

@@ -4,10 +4,16 @@ import { loadWallState } from "./deviceState";
 import type { DeviceState } from "./deviceState";
 import { displayReport } from "./displayFetches";
 import type { DisplayReport, PageVersions, Shown } from "./displayFetches";
-import { buildFrameModel, modelVersion, notesOnKnowPage, screenToDraw } from "./frame";
+import {
+  buildFrameModel,
+  modelVersion,
+  notesOnKnowPage,
+  notesOnNowPage,
+  screenToDraw,
+} from "./frame";
 import type { Screen } from "./frame";
 import type { CarouselPage } from "./validators";
-import { MORE_NUMBERS, NOW_NOTES, isBareWall } from "./wall";
+import { MORE_NUMBERS, isBareWall } from "./wall";
 import type { Wall } from "./wall";
 import { pairedDisplay } from "./wallData";
 
@@ -31,18 +37,22 @@ function placeOn(onNow: boolean, onKnow: boolean, pages: readonly CarouselPage[]
 }
 
 export function wallPlaces(
-  { notes, numbers, moreNumbers }: Wall,
+  wall: Wall,
   undrawable: string[],
   pages: readonly CarouselPage[],
   screen: Screen,
 ): Map<string, WallPlace> {
-  const allOnNow = notes.length <= NOW_NOTES && pages.includes("now");
-  const fitting = allOnNow ? null : new Set(notesOnKnowPage(notes, screen));
+  const { notes, numbers, moreNumbers } = wall;
+  const onNow = new Map(notesOnNowPage(wall, screen).map(({ index, whole }) => [index, whole]));
+  const onKnow = new Set(notesOnKnowPage(notes, screen));
+  const placeOfNote = (i: number): WallPlace => {
+    const place = placeOn(onNow.get(i) === true, onKnow.has(i), pages);
+    const titleOnNow = onNow.has(i) && pages.includes("now");
+    return titleOnNow && place !== "good_to_know_page" ? "now_page" : place;
+  };
   return new Map<string, WallPlace>([
     ...undrawable.map((id) => [id, "cannot_draw"] as const),
-    ...notes.map(
-      ({ id }, i) => [id, placeOn(i < NOW_NOTES, fitting?.has(i) ?? true, pages)] as const,
-    ),
+    ...notes.map(({ id }, i) => [id, placeOfNote(i)] as const),
     ...numbers.map(({ id }) => [id, placeOn(true, true, pages)] as const),
     ...moreNumbers.map(({ id }, i) => [id, placeOn(false, i < MORE_NUMBERS, pages)] as const),
   ]);
