@@ -25,6 +25,7 @@ class TodayEntry(TypedDict):
     checklistItems: list[str]
     step: TaskStep | None
     scheduledTime: str
+    carriedOver: bool
     state: InstanceState
     confirmedAt: float | None
 
@@ -55,6 +56,7 @@ class Caregiver(TypedDict):
 class UpcomingEvent(TypedDict):
     title: str
     startsAt: float
+    endsAt: float | None
     place: str | None
     visitorName: str | None
 
@@ -238,7 +240,6 @@ class TickListItemResult(TypedDict):
     options: list[str]
 
 
-TODAY = TypeAdapter[list[TodayEntry]](list[TodayEntry])
 AGENT_CONTEXT = TypeAdapter[AgentContext](AgentContext)
 CONFIRM_RESULT = TypeAdapter[ConfirmResult](ConfirmResult)
 SNOOZE_RESULT = TypeAdapter[SnoozeResult](SnoozeResult)

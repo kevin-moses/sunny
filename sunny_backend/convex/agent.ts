@@ -25,8 +25,6 @@ import type { SpokenItem, TickItemResult } from "./lib/householdList";
 import { constantTimeEqual } from "./lib/secretBox";
 import { searchWords } from "./lib/text";
 import { rememberFactCore } from "./lib/seniorMemory";
-import { todayInstances } from "./lib/today";
-import type { TodayEntry } from "./lib/today";
 import { questionOutcome } from "./lib/validators";
 import { logAsNeededDoseCore, undoLastDoseCore } from "./lib/voiceDoses";
 import type { LogDoseResult, UndoDoseResult } from "./lib/voiceDoses";
@@ -78,14 +76,6 @@ export const getContext = agentQuery({
   handler: async (ctx, args): Promise<AgentContext> => {
     const household = await loadHousehold(ctx, args.householdId);
     return await buildAgentContext(ctx, household, clock(args.now));
-  },
-});
-
-export const today = agentQuery({
-  args: { householdId: v.id("households"), now: v.optional(v.number()) },
-  handler: async (ctx, args): Promise<TodayEntry[]> => {
-    const household = await loadHousehold(ctx, args.householdId);
-    return await todayInstances(ctx, household._id, clock(args.now), null);
   },
 });
 

@@ -1,11 +1,20 @@
 import asyncio
+import json
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from livekit.agents.llm import ChatContext
 
+import agent
 import memory
 from convex_client import ConvexArgs
-from memory import ConversationLogger, SessionRecord, shutdown_conversation
+from memory import (
+    ConversationLogger,
+    SessionInfo,
+    SessionRecord,
+    resolve_session,
+    shutdown_conversation,
+)
 
 
 class FakeClient:
@@ -136,3 +145,49 @@ async def test_empty_conversation_id_disables_logging_and_finalize() -> None:
 
 def test_module_exposes_shutdown_helper() -> None:
     assert memory.shutdown_conversation is shutdown_conversation
+
+
+def test_session_reads_the_household_from_the_participant() -> None:
+    participant = MagicMock(
+        metadata=json.dumps(
+            {
+                "household_id": "h1",
+                "device_id": "d1",
+                "trigger": "task",
+                "task_instance_id": "i1",
+            }
+        )
+    )
+    assert resolve_session(participant) == SessionInfo(
+        household_id="h1", trigger="task", task_instance_id="i1", device_id="d1"
+    )
+
+
+@pytest.mark.parametrize("metadata", ["", "not json", "[]"])
+def test_session_without_usable_metadata_has_no_household(
+    monkeypatch: pytest.MonkeyPatch, metadata: str
+) -> None:
+    monkeypatch.delenv("DEV_HOUSEHOLD_ID", raising=False)
+    session = resolve_session(MagicMock(metadata=metadata))
+    assert session.household_id is None
+    assert session.trigger == "talk"
+
+
+class EntrypointStoppedError(Exception):
+    pass
+
+
+@pytest.mark.asyncio
+async def test_entrypoint_resolves_the_participant_it_waited_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    phone = MagicMock()
+    ctx = MagicMock(
+        connect=AsyncMock(), wait_for_participant=AsyncMock(return_value=phone)
+    )
+    resolve = MagicMock(side_effect=EntrypointStoppedError)
+    monkeypatch.setattr(agent, "resolve_session", resolve)
+    with pytest.raises(EntrypointStoppedError):
+        await agent.entrypoint(ctx)
+    ctx.connect.assert_awaited_once()
+    resolve.assert_called_once_with(phone)

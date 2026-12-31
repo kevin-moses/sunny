@@ -227,7 +227,8 @@ Voice does three jobs: prompt, confirm and answer anything. It is a full persona
 
 - Capable, not chatty: answer as fully as the question needs, then stop; no "anything else?", no follow-ups to keep talking
 - Never start a conversation without a task behind it
-- No persona: no feelings, no "I missed you", no claims of friendship
+- Warm and patient, never curt: greets the senior back, answers in kind full sentences, and acknowledges worry or frustration before helping
+- No pretending to be a person: no "I missed you", no claims of friendship or love, no pet names
 - Household facts beat general knowledge; caregiver-verified facts beat things the senior said; if nothing is known, say so plainly
 - Never say "you already asked me that"; answer again the same way, patiently, and count the repeat for the digest
 - Same words every day for scheduled prompts; answers to open questions can vary
@@ -345,7 +346,7 @@ With no as-needed rule on file, voice still says what was taken today, then offe
 - Android
 - Pharmacy, refill or health-record integrations
 - Cognitive scoring or anything resembling diagnosis
-- Companionship behavior: starting small talk, a persona, emotional engagement (open questions are in scope)
+- Companionship behavior: starting small talk, claiming to be a friend (a warm tone and open questions are in scope)
 - Households with more than one senior
 - Billing and subscriptions
 - Schedule and event forms in the caregiver app (chat is the editing surface)
@@ -427,3 +428,5 @@ Steps 6 and 7 start when a board that can be flashed arrives (expected around 20
 - 2026-12-28: New layout chosen for the display's Now page, designed and not built: Next up moves into the left card, and the right column holds Good to know notes and two phone numbers. A Good to know page has the full list. Sunny decides which notes matter most that day. Notes, numbers and directions can come from a caregiver or from email. A caregiver approves a number or directions from an email before the display shows them. The "Taken them? Press Done" line goes, because the label on the key is enough and voice may replace the key.
 - 2026-12-29: The notes, phone numbers and "Leave at" card are built on the server and in the caregiver app. A caregiver approves each number from an email, and an email that announces the sender's own new number gets no offer. Directions from email are left out for now. The wall unit's firmware still has to add the Good to know page; until then only three notes and two numbers show, and the app says so for the rest.
 - 2026-12-29: The setup screens (welcome, caregiver sign-in, onboarding, join code) are black with light text over an animated eclipse in the app's yellows. The eclipse does not move on the join code screen, which is on the senior's phone, or when Reduce Motion is on.
+- 2026-12-30: Talk is warm. It greets the senior back, answers in kind full sentences and acknowledges worry before it helps. The earlier rule, a tool with no small talk that answered a greeting with "I'm listening.", sounded standoffish on the first call from the senior's phone. Sunny still never claims to be a friend and never starts small talk.
+- 2026-12-30: Talk answers questions about the day from one list of tasks and events in time order, with yesterday's open tasks first and marked as yesterday's. It knows the events of the next 30 days, up from 7.

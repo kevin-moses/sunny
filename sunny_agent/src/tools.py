@@ -1,9 +1,11 @@
 from datetime import UTC, date, datetime, timedelta
+from operator import itemgetter
 from zoneinfo import ZoneInfo
 
 from config import US_CRISIS_LINE, US_EMERGENCY_NUMBER
 from convex_client import ConvexMutation, ConvexQuery, mutation_as, query_as
 from convex_types import (
+    AGENT_CONTEXT,
     CANCEL_REMINDER_RESULT,
     CONFIRM_RESULT,
     FAMILY_MESSAGE_RESULT,
@@ -13,16 +15,18 @@ from convex_types import (
     MEDICATION_STATUS,
     REMEMBER_FACT_RESULT,
     SNOOZE_RESULT,
-    TODAY,
     UNDO_DOSE_RESULT,
+    AgentContext,
     AlreadyLoggedDose,
     AsNeededEntry,
     ConfirmResult,
     FlagStatus,
+    Household,
     LoggedDose,
     SnoozeResult,
     TaskStep,
     TodayEntry,
+    UpcomingEvent,
 )
 
 _DAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -33,6 +37,7 @@ EMERGENCY_LINES = (
 )
 _DONE_STATES = {"confirmed", "resolved"}
 ANYTIME = "anytime"
+MISSED_DOSE_STATUS = "not marked as taken yesterday; that time has passed, so it is not a dose to take now"
 
 
 def format_time_for_voice(t: str) -> str:
@@ -94,15 +99,21 @@ def describe_instance(item: TodayEntry, tz: str) -> str:
     label = item["displayLabel"]
     anytime = item["scheduledTime"] == ANYTIME
     state = item["state"]
+    carried_over = item["carriedOver"]
     if anytime:
-        when = f"{label}, anytime today"
+        when = f"{label}, anytime" if carried_over else f"{label}, anytime today"
         open_status = "still to do today"
     else:
         when = f"{format_time_for_voice(item['scheduledTime'])}, {label}"
         open_status = "due now"
+    if carried_over:
+        when = f"from yesterday, {when}"
+        open_status = "still open"
     confirmed_at = item["confirmedAt"]
     if state in _DONE_STATES and confirmed_at:
         status = f"done at {local_clock(confirmed_at, tz)}"
+    elif carried_over and item["type"] == "medication":
+        status = MISSED_DOSE_STATUS
     elif (anytime and state != "missed") or state in ("due", "escalated"):
         status = open_status
     elif state == "missed":
@@ -117,11 +128,69 @@ def describe_instance(item: TodayEntry, tz: str) -> str:
     return f"{when}: {status}"
 
 
-async def db_list_today(client: ConvexQuery, household_id: str, tz: str) -> str:
-    items = await query_as(client, "agent:today", {"householdId": household_id}, TODAY)
-    if not items:
+def is_today(event: UpcomingEvent, household: Household) -> bool:
+    starts = to_local(event["startsAt"], household["timezone"])
+    return starts.date().isoformat() == household["localNow"][:10]
+
+
+def event_line(event: UpcomingEvent, tz: str) -> str:
+    line = f"{local_clock(event['startsAt'], tz)}, {event['title']}"
+    if event["visitorName"]:
+        line += f", with {event['visitorName']}"
+    if event["place"]:
+        line += f", at {event['place']}"
+    return line
+
+
+def _event_status(event: UpcomingEvent, household: Household) -> str:
+    now = datetime.fromisoformat(household["localNow"]).replace(
+        tzinfo=ZoneInfo(household["timezone"])
+    )
+    now_ms = now.timestamp() * 1000
+    if event["startsAt"] > now_ms:
+        return "later today"
+    if event["endsAt"] is not None and event["endsAt"] <= now_ms:
+        return "already over"
+    return "already started"
+
+
+def _task_line(item: TodayEntry, tz: str) -> str:
+    line = describe_instance(item, tz)
+    if item["pillDescription"]:
+        line += f" (pills: {item['pillDescription']})"
+    if item["checklistItems"]:
+        line += f" (checklist: {', '.join(item['checklistItems'])})"
+    return line
+
+
+def todays_schedule(context: AgentContext) -> list[str]:
+    household = context["household"]
+    tz = household["timezone"]
+    carried = [_task_line(i, tz) for i in context["today"] if i["carriedOver"]]
+    timed = [
+        (item["scheduledTime"], _task_line(item, tz))
+        for item in context["today"]
+        if not item["carriedOver"]
+    ]
+    timed += [
+        (
+            f"{to_local(e['startsAt'], tz):%H:%M}",
+            f"{event_line(e, tz)}: {_event_status(e, household)}",
+        )
+        for e in context["events"]
+        if is_today(e, household)
+    ]
+    return carried + [line for _, line in sorted(timed, key=itemgetter(0))]
+
+
+async def db_list_today(client: ConvexQuery, household_id: str) -> str:
+    context = await query_as(
+        client, "agent:getContext", {"householdId": household_id}, AGENT_CONTEXT
+    )
+    schedule = todays_schedule(context)
+    if not schedule:
         return "There is nothing on the schedule for today."
-    return "Today: " + "; ".join(describe_instance(i, tz) for i in items) + "."
+    return "Today: " + "; ".join(schedule) + "."
 
 
 class StepsRead:
