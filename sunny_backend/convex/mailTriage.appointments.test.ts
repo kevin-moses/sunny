@@ -145,6 +145,7 @@ describe("an appointment email", () => {
       },
       summary: "The email confirms an appointment.",
       rule: "confirmed-appointment",
+      mentioned: null,
       classifier: {
         name: JEV_MODEL,
         usage: { inputTokens: 1, outputTokens: 0, cacheReadTokens: 0 },
@@ -164,7 +165,9 @@ describe("an appointment email", () => {
       h.t.mutation(internal.mailTriage.applyTriage, {
         itemId,
         attempt,
+        trusted: false,
         ics: null,
+        calendarData: null,
         triaged,
         phone: null,
       });

@@ -21,6 +21,49 @@ export async function timedFetch(
   }
 }
 
+async function readUpTo(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<string | null> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+export async function fetchSmallFile(
+  url: string,
+  accept: string,
+  timeoutMs: number,
+  maxBytes: number,
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { accept },
+      redirect: "manual",
+      signal: controller.signal,
+    });
+    if (res.status === 200 && res.body !== null) return await readUpTo(res.body, maxBytes);
+    await res.body?.cancel();
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -788,7 +788,12 @@ describe("planWithRule decision table", () => {
 
   test("the caregiver post carries Sunny's line, then the summary", () => {
     const effects = planWithRule(
-      { verdict: { kind: "needs_decision", reason: "bill_or_payment" }, summary: "A bill is due." },
+      {
+        verdict: { kind: "needs_decision", reason: "bill_or_payment" },
+        summary: "A bill is due.",
+        rule: "bill",
+        mentioned: null,
+      },
       facts(),
     ).effects;
     const body = effects[0]?.kind === "escalate" ? effects[0].body : "";

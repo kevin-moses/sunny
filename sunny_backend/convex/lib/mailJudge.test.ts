@@ -5,7 +5,7 @@ import { compactAnswers } from "./jevClient";
 import { FLAGS, flagsIn } from "./jevQuestions";
 import type { Flag } from "./jevQuestions";
 import type { Level } from "./jevConfidence";
-import { TRUTH_TABLE, decide, readAnswers } from "./mailJudge";
+import { TRUTH_TABLE, appointmentRead, asTrusted, decide, readAnswers } from "./mailJudge";
 import type { Invite, Readings } from "./mailJudge";
 import { ANCHOR, CLOCK, DEC_10, EYE_EXAM, QUESTIONS } from "./mailFixtures.helpers";
 import { appointmentFields, checked } from "./mailAppointments";
@@ -77,10 +77,40 @@ const ROWS: [string, string, Readings, string][] = [
     "suspicious:impersonation",
   ],
   [
-    "new-contact-details",
-    "name does not match address",
-    readings({ name_mismatch: "yes" }),
+    "impersonation",
+    "a government office whose name does not match its address",
+    readings({ name_mismatch: "yes", from_government: "yes" }),
     "suspicious:impersonation",
+  ],
+  [
+    "impersonation",
+    "a name that does not match, with a bill",
+    readings({ name_mismatch: "yes", about_bill: "yes" }),
+    "suspicious:impersonation",
+  ],
+  [
+    "impersonation",
+    "a name that does not match, with test results",
+    readings({ name_mismatch: "yes", about_test_results: "yes" }),
+    "suspicious:impersonation",
+  ],
+  [
+    "impersonation",
+    "a name that does not match, with an unsettled account warning",
+    readings({ name_mismatch: "yes", about_account_security: "unsure" }),
+    "suspicious:impersonation",
+  ],
+  [
+    "private-details",
+    "before the name that does not match",
+    readings({ name_mismatch: "yes", asks_private_details: "yes", about_bill: "yes" }),
+    "suspicious:credentials",
+  ],
+  [
+    "unknown-sender",
+    "only the name does not match, in a confirmed appointment",
+    readings({ name_mismatch: "yes", confirms_appointment: "yes" }, { when: DEC_10 }),
+    "needs_decision:unknown_sender",
   ],
   [
     "threat-or-secrecy",
@@ -382,6 +412,55 @@ describe("truth table", () => {
       previous: { kind: "physical_therapy", date: "2026-11-20", time: "14:00" },
       appointment: { kind: "physical_therapy", date: "2026-12-10", time: "14:15" },
     });
+  });
+});
+
+describe("a clinic that writes through a practice platform", () => {
+  const answersWith = (flags: Partial<Record<Flag, number>>) =>
+    readAnswers(
+      {
+        ...compactAnswers(
+          jevAnswers({ ...EYE_EXAM, kind: "physical_therapy", probabilities: flags }, QUESTIONS),
+          QUESTIONS,
+        ),
+      },
+      ANCHOR,
+      null,
+    );
+
+  test.each([
+    [0.69, 0.35, "safety-unsettled", "needs_decision:other"],
+    [0.72, 0.26, "unknown-sender", "needs_decision:unknown_sender"],
+    [0.72, 0.39, "unknown-sender", "needs_decision:unknown_sender"],
+  ])(
+    "with a mismatch of %d and discourages_checking of %d asks, and is a confirmed appointment once trusted",
+    (name_mismatch, discourages_checking, rule, verdict) => {
+      const read = answersWith({ name_mismatch, discourages_checking, asks_question: 0.9 });
+      const untrusted = decide(read);
+      expect([untrusted.rule, label(untrusted.verdict)]).toEqual([rule, verdict]);
+      const trusted = decide(asTrusted(read));
+      expect(trusted.rule).toBe("confirmed-appointment");
+      expect(trusted.verdict).toMatchObject({
+        change: "new",
+        appointment: { kind: "physical_therapy", ...DEC_10 },
+        decision: "reply_needed",
+      });
+      expect(appointmentRead(read)).toEqual(trusted.verdict);
+    },
+  );
+
+  test.each(flagsIn("safety", "pressure").filter((flag) => flag !== "name_mismatch"))(
+    "a definite yes on %s stays suspicious for a trusted sender",
+    (flag) => {
+      const read = answersWith({ name_mismatch: 0.72, [flag]: 0.9 });
+      expect(decide(asTrusted(read)).verdict.kind).toBe("suspicious");
+    },
+  );
+
+  test("trust settles safety flags only", () => {
+    const read = asTrusted(answersWith({ about_bill: 0.5, asks_private_details: 0.5 }));
+    expect(read.flags.get("about_bill")).toBe("unsure");
+    expect(read.flags.get("asks_private_details")).toBe("no");
   });
 });
 

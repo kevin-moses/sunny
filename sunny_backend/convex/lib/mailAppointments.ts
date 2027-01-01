@@ -36,6 +36,12 @@ export function factsCover(date: string, clock: Clock): boolean {
   return date >= today && daysBetween(today, date) <= MAX_DAYS_AHEAD;
 }
 
+export function isPlausibleLength(minutes: number): boolean {
+  return (
+    Number.isInteger(minutes) && minutes >= MIN_DURATION_MINUTES && minutes <= MAX_DURATION_MINUTES
+  );
+}
+
 export function appointmentFields<A extends CheckedAppointment>(
   appointment: A,
   clock: Clock,
@@ -43,14 +49,7 @@ export function appointmentFields<A extends CheckedAppointment>(
   const { date, time, durationMinutes } = appointment;
   if (zonedInstant(date, time, clock.timezone) < clock.now) return null;
   if (!factsCover(date, clock)) return null;
-  if (
-    durationMinutes !== null &&
-    (!Number.isInteger(durationMinutes) ||
-      durationMinutes < MIN_DURATION_MINUTES ||
-      durationMinutes > MAX_DURATION_MINUTES)
-  ) {
-    return null;
-  }
+  if (durationMinutes !== null && !isPlausibleLength(durationMinutes)) return null;
   return appointment;
 }
 

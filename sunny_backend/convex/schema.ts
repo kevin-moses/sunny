@@ -436,6 +436,7 @@ export default defineSchema({
     classifier: v.optional(classifierRecord),
     phoneRule: v.optional(v.string()),
     caregiverPost: v.optional(v.object({ postId: v.id("chatPosts"), line: v.string() })),
+    rereadFor: v.optional(v.id("trustedSenders")),
   })
     .index("by_household_account_gmail", ["householdId", "account", "gmailId"])
     .index("by_state_lease", ["state", "leaseUntil"])
@@ -479,7 +480,19 @@ export default defineSchema({
     senderAddress: v.string(),
     mailItemId: v.id("mailItems"),
     sequence: v.optional(v.number()),
-  }).index("by_household_domain_key", ["householdId", "senderDomain", "appointmentKey"]),
+  })
+    .index("by_household_domain_key", ["householdId", "senderDomain", "appointmentKey"])
+    .index("by_event", ["eventId"]),
+
+  trustedSenders: defineTable({
+    householdId: v.id("households"),
+    address: v.string(),
+    name: v.string(),
+    nameKey: v.string(),
+    approvedBy: v.optional(v.string()),
+    approvedAt: v.number(),
+    rereadQueue: v.array(v.id("mailItems")),
+  }).index("by_household_sender", ["householdId", "address", "nameKey"]),
 
   oauthFlows: defineTable({
     ticketHash: v.string(),

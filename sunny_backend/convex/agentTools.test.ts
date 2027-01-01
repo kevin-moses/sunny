@@ -112,6 +112,9 @@ describe("definitions", () => {
       "remove_knowledge",
       "get_settings",
       "update_settings",
+      "get_emails",
+      "trust_sender",
+      "untrust_sender",
     ]);
   });
 

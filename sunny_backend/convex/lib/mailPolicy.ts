@@ -1,8 +1,15 @@
-import { APPOINTMENT_KINDS, APPOINTMENT_TITLES, SENIOR_SENTENCES } from "./mailTypes";
+import {
+  APPOINTMENT_KINDS,
+  APPOINTMENT_TITLES,
+  SENIOR_SENTENCES,
+  appointmentTitle,
+} from "./mailTypes";
 import { APPOINTMENT_KIND_NAMES } from "./mailConstants";
 import type {
   Appointment,
+  AppointmentDecision,
   AppointmentKind,
+  AppointmentRef,
   CalendarEventFact,
   CaregiverConfirms,
   DecisionReason,
@@ -17,8 +24,10 @@ import type {
 import { firstMatch } from "./firstMatch";
 import { titleWords } from "./eventTitles";
 import type { CheckedAppointment } from "./mailAppointments";
+import { placeFor, withLength } from "./mailEventDetails";
+import { SAFETY_UNSETTLED } from "./mailJudge";
 import { appointmentKey } from "./mailLinks";
-import { situationOf } from "./mailSituation";
+import { sameSlot, situationOf } from "./mailSituation";
 import type { Case, SituationOf } from "./mailSituation";
 import { caregiverMessage, described, when } from "./mailProse";
 import { noteExpiry } from "./seniorNotes";
@@ -60,12 +69,14 @@ export function isStale(facts: { receivedAt: number; now: number }): boolean {
 
 interface Context {
   facts: PolicyFacts;
+  judgeRule: string;
+  mentioned: Proposed | null;
   stale: boolean;
   atDailyLimit: boolean;
   atNoteLimit: boolean;
 }
 
-const ALSO_NEEDS: Record<DecisionReason, string> = {
+const ALSO_NEEDS: Record<AppointmentDecision, string> = {
   cancellation: "The email also mentions a cancellation.",
   bill_or_payment: "The email is also about a bill or a payment.",
   account_or_credentials: "The email is also about the security of an account.",
@@ -86,7 +97,7 @@ export interface Plan {
   effects: MailEffect[];
 }
 
-function proposal(appointment: CheckedAppointment | null): Proposed | null {
+function proposal(appointment: Proposed | null): Proposed | null {
   if (appointment === null) return null;
   const { kind, date, time } = appointment;
   return { kind, date, time };
@@ -96,7 +107,7 @@ function escalate(
   reason: EscalationReason,
   line: string,
   eventId: string | null,
-  appointment: CheckedAppointment | null,
+  appointment: Proposed | null,
 ): MailDraft {
   return { kind: "escalate", reason, line, push: true, eventId, proposed: proposal(appointment) };
 }
@@ -114,8 +125,53 @@ function notMoved(
   return `Sunny did not move ${match.title}, ${when(match.date, match.time)}, to ${when(appointment.date, appointment.time)}, because ${because}. Tell Sunny in chat to move it${ask}.`;
 }
 
+function placed(appointment: Appointment, facts: PolicyFacts): { place?: string } {
+  const place = placeFor(appointment, facts);
+  return place === null ? {} : { place };
+}
+
+function unsureLine(doubt: string, { facts, mentioned }: Context): string {
+  const mentions =
+    mentioned === null ? "" : ` It mentions ${described({ ...mentioned, durationMinutes: null })}.`;
+  const next = facts.sender.authenticated
+    ? "If you know the sender, tell Sunny in chat to trust them."
+    : "Gmail could not verify the sender, so please look at it in Gmail.";
+  return `${doubt}${mentions} ${next}`;
+}
+
+function needsDecisionLine(reason: DecisionReason, c: Context): string {
+  if (reason === "unknown_sender") {
+    return unsureLine("Sunny is not sure who sent this email, so it changed nothing.", c);
+  }
+  if (c.judgeRule === SAFETY_UNSETTLED) {
+    return unsureLine("Sunny is not sure about this email, so it changed nothing.", c);
+  }
+  return "This email needs a decision.";
+}
+
 function asked(appointment: Appointment): string {
   return when(appointment.date, appointment.time);
+}
+
+function cancelledSlot({ kind, date, time }: AppointmentRef): string {
+  return time === null
+    ? `${appointmentTitle(kind, time)} on ${dateLabel(date)}`
+    : `${appointmentTitle(kind, time)}, ${when(date, time)}`;
+}
+
+function isNowhere({ previous, matches }: SituationOf<"cancel">, facts: PolicyFacts): boolean {
+  const { time } = previous;
+  const slotTaken =
+    time !== null && facts.events.some((e) => sameSlot(e, { date: previous.date, time }));
+  return matches.length === 0 && !slotTaken && facts.linked?.occurs !== true;
+}
+
+function onlyCancelled({ previous, matches }: SituationOf<"cancel">): CalendarEventFact | null {
+  const [match, ...others] = matches;
+  const { kind, date, time } = previous;
+  if (match === undefined || others.length > 0 || match.repeating) return null;
+  if (time === null || !sameSlot(match, { date, time })) return null;
+  return confirmsMove(kind, match.title) === null ? match : null;
 }
 
 const NEW_UNVERIFIED: Row<{ appointment: CheckedAppointment }> = {
@@ -263,6 +319,7 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
           kind: "add_event",
           appointment: s.appointment,
           appointmentKey: appointmentKey(s.appointment, c.facts.ics),
+          ...placed(s.appointment, c.facts),
         },
         tell(`Sunny added ${described(s.appointment)}, to the calendar.`),
       ],
@@ -365,6 +422,7 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
           eventId: match.eventId,
           appointment,
           appointmentKey: appointmentKey(appointment, c.facts.ics),
+          ...placed(appointment, c.facts),
         },
         {
           kind: "tell_caregivers",
@@ -376,6 +434,33 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
     },
   ],
   cancel: [
+    {
+      id: "cancel-not-on-calendar",
+      plan: (s, c) =>
+        c.facts.trusted && isNowhere(s, c.facts)
+          ? [
+              tell(
+                `The sender cancelled ${cancelledSlot(s.previous)}. Sunny found no matching event on the calendar and changed nothing.`,
+              ),
+            ]
+          : null,
+    },
+    {
+      id: "cancel-remove",
+      plan: (s, c) => {
+        const match = c.facts.trusted ? onlyCancelled(s) : null;
+        if (match === null) return null;
+        return [
+          { kind: "cancel_event", eventId: match.eventId },
+          {
+            kind: "tell_caregivers",
+            line: `Sunny took ${match.title}, ${when(match.date, match.time)}, off the calendar, because the sender cancelled it. Tell Sunny in chat to add it back if that is wrong.`,
+            push: true,
+            title: "Sunny took an appointment off the calendar",
+          },
+        ];
+      },
+    },
     {
       id: "cancel",
       plan: (s) => {
@@ -426,18 +511,18 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
   needs_decision: [
     {
       id: "needs-decision",
-      plan: (s) => [escalate(s.reason, "This email needs a decision.", null, null)],
+      plan: (s, c) => [escalate(s.reason, needsDecisionLine(s.reason, c), null, c.mentioned)],
     },
   ],
   suspicious: [
     {
       id: "suspicious",
-      plan: (s) => [
+      plan: (s, c) => [
         escalate(
           s.suspicion,
           "Sunny thinks this email may be a scam and did not tell the senior about it.",
           null,
-          null,
+          c.mentioned,
         ),
       ],
     },
@@ -458,25 +543,26 @@ function planFor<K extends Case>(situation: SituationOf<K>, context: Context): D
   return { rule: matched.rule, drafts: matched.result };
 }
 
-function withDecision(drafts: MailDraft[], decision: DecisionReason | null): MailDraft[] {
+function withDecision(
+  drafts: MailDraft[],
+  decision: AppointmentDecision | null,
+  trusted: boolean,
+): MailDraft[] {
   if (decision === null) return drafts;
   const also = ALSO_NEEDS[decision];
+  const onlyTells = trusted && decision === "reply_needed";
   return drafts.flatMap((draft): MailDraft[] => {
     switch (draft.kind) {
       case "escalate":
         return [{ ...draft, line: `${draft.line} ${also}` }];
-      case "tell_caregivers":
-        return [escalate(decision, `${draft.line} ${also}`, null, null)];
-      case "already_on_calendar":
-        return [
-          draft,
-          escalate(
-            decision,
-            `The appointment is already on the calendar. ${also}`,
-            draft.eventId,
-            null,
-          ),
-        ];
+      case "tell_caregivers": {
+        const line = `${draft.line} ${also}`;
+        return [onlyTells ? { ...draft, line } : escalate(decision, line, null, null)];
+      }
+      case "already_on_calendar": {
+        const line = `The appointment is already on the calendar. ${also}`;
+        return [draft, onlyTells ? tell(line) : escalate(decision, line, draft.eventId, null)];
+      }
       default:
         return [draft];
     }
@@ -505,18 +591,25 @@ function rendered(draft: MailDraft, ics: IcsEvent | null, summary: string): Mail
 }
 
 export function planWithRule(
-  triaged: Pick<Triaged, "verdict" | "summary">,
+  triaged: Pick<Triaged, "verdict" | "summary" | "rule" | "mentioned">,
   facts: PolicyFacts,
 ): Plan {
-  const { verdict, summary } = triaged;
+  const { summary } = triaged;
+  const verdict = withLength(triaged.verdict, facts);
   const context: Context = {
     facts,
+    judgeRule: triaged.rule,
+    mentioned: triaged.mentioned,
     stale: isStale(facts),
-    atDailyLimit: facts.calendarChangesToday >= MAX_CALENDAR_CHANGES_PER_DAY,
+    atDailyLimit: !facts.trusted && facts.calendarChangesToday >= MAX_CALENDAR_CHANGES_PER_DAY,
     atNoteLimit: facts.seniorNotesToday >= MAX_NOTES_PER_DAY,
   };
   const { rule, drafts } = planFor(situationOf(verdict, facts), context);
-  const decided = withDecision(drafts, verdict.kind === "appointment" ? verdict.decision : null);
+  const decided = withDecision(
+    drafts,
+    verdict.kind === "appointment" ? verdict.decision : null,
+    facts.trusted,
+  );
   const pushed = context.stale ? decided.map(withoutPush) : decided;
   return { rule, effects: pushed.map((draft) => rendered(draft, facts.ics, summary)) };
 }

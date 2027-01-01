@@ -7,6 +7,7 @@ import type {
   MailEffect,
   MailVerdict,
   PolicyFacts,
+  Triaged,
 } from "./mailTypes";
 import { CLINIC, NOW, NY } from "./mailFixtures.helpers";
 import { HOUR_MS } from "./time";
@@ -43,9 +44,11 @@ export function facts(overrides: Partial<PolicyFacts> = {}): PolicyFacts {
     now: NOW,
     timezone: NY,
     sender: CLINIC,
+    trusted: false,
     subject: "Your appointment",
     receivedAt: NOW - HOUR_MS,
     ics: null,
+    calendarData: null,
     events: EVENTS,
     linked: null,
     calendarChangesToday: 0,
@@ -81,8 +84,13 @@ export function newAppointment(overrides: Partial<Appointment> = {}): MailVerdic
   };
 }
 
-export function planOf(verdict: MailVerdict, policyFacts: PolicyFacts): Plan {
-  return planWithRule({ verdict, summary: "Sunny's sentence." }, policyFacts);
+export function planOf(
+  verdict: MailVerdict,
+  policyFacts: PolicyFacts,
+  read: Partial<Pick<Triaged, "rule" | "mentioned">> = {},
+): Plan {
+  const judged = { verdict, summary: "Sunny's sentence.", rule: "a-rule", mentioned: null };
+  return planWithRule({ ...judged, ...read }, policyFacts);
 }
 
 export function kinds(effects: MailEffect[]): string[] {

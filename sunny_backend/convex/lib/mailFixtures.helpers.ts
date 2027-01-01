@@ -24,6 +24,7 @@ export function email(overrides: Partial<ParsedEmail> = {}): ParsedEmail {
     receivedAt: zonedInstant("2026-11-18", "08:15", NY),
     text: "Your eye exam is on Thursday, December 10, 2026 at 2:15 PM.",
     ics: null,
+    calendarLinks: [],
     ...overrides,
   };
 }

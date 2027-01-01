@@ -1,6 +1,7 @@
 import { literals } from "convex-helpers/validators";
 import { v, type Infer } from "convex/values";
 import {
+  APPOINTMENT_DECISIONS,
   APPOINTMENT_KIND_NAMES,
   DECISION_REASONS,
   ESCALATION_REASONS,
@@ -310,7 +311,7 @@ export const appointmentRef = v.object({
   time: v.union(v.null(), v.string()),
 });
 
-const decisionReason = v.union(v.null(), literals(...DECISION_REASONS));
+const appointmentDecision = v.union(v.null(), literals(...APPOINTMENT_DECISIONS));
 
 export const mailVerdict = v.union(
   v.object({ kind: v.literal("ignore") }),
@@ -318,20 +319,20 @@ export const mailVerdict = v.union(
     kind: v.literal("appointment"),
     change: v.literal("new"),
     appointment,
-    decision: decisionReason,
+    decision: appointmentDecision,
   }),
   v.object({
     kind: v.literal("appointment"),
     change: v.literal("reschedule"),
     previous: v.union(v.null(), appointmentRef),
     appointment,
-    decision: decisionReason,
+    decision: appointmentDecision,
   }),
   v.object({
     kind: v.literal("appointment"),
     change: v.literal("cancel"),
     previous: appointmentRef,
-    decision: decisionReason,
+    decision: appointmentDecision,
   }),
   v.object({ kind: v.literal("senior_info"), topic: literals(...INFO_TOPICS) }),
   v.object({ kind: v.literal("needs_decision"), reason: literals(...DECISION_REASONS) }),
@@ -357,6 +358,7 @@ export const triaged = v.object({
   verdict: mailVerdict,
   summary: v.string(),
   rule: v.string(),
+  mentioned: v.union(v.null(), proposed),
   classifier: classifierRecord,
   answers: v.union(v.null(), jevAnswers),
 });
@@ -370,6 +372,13 @@ export const icsEvent = v.object({
   location: v.union(v.null(), v.string()),
   recurring: v.boolean(),
   sequence: v.number(),
+});
+
+export const eventDetails = v.object({
+  date: v.string(),
+  time: v.string(),
+  durationMinutes: v.union(v.null(), v.number()),
+  place: v.union(v.null(), v.string()),
 });
 
 export const mailSender = v.object({
@@ -474,6 +483,7 @@ export const mailEffectRecord = v.union(
     fromDate: v.string(),
     fromTime: v.string(),
   }),
+  v.object({ kind: v.literal("event_cancelled"), eventId: v.id("events") }),
   v.object({ kind: v.literal("already_on_calendar"), eventId: v.id("events") }),
   v.object({ kind: v.literal("senior_note"), noteId: v.id("seniorNotes") }),
   v.object({

@@ -10,6 +10,7 @@ import type { Slot, SlotPicks } from "./mailDates";
 import { gate } from "./mailGate";
 import { APPOINTMENT_KIND_NAMES } from "./mailConstants";
 import type {
+  AppointmentDecision,
   AppointmentKind,
   AppointmentRef,
   Clock,
@@ -20,6 +21,7 @@ import type {
   KnownInvite,
   MailVerdict,
   ParsedEmail,
+  Proposed,
   Suspicion,
   Triaged,
 } from "./mailTypes";
@@ -90,7 +92,7 @@ function unsettled(id: string, flags: Flag[], summary: string): Row {
 interface NamedDecision {
   id: string;
   flag: Flag;
-  reason: DecisionReason;
+  reason: AppointmentDecision;
   summary: string;
 }
 
@@ -134,7 +136,7 @@ export const NEEDS_ACTION: NamedDecision = {
   summary: "The email needs a payment, a reply, a signature or a decision.",
 };
 
-function decisionOf(r: Readings): DecisionReason | null {
+function decisionOf(r: Readings): AppointmentDecision | null {
   const named = NAMED_DECISIONS.find(({ flag }) => is(r, flag));
   if (named !== undefined) return named.reason;
   return anyUnsure(r, DECISION_FLAGS) ? "other" : null;
@@ -147,7 +149,18 @@ function cancelled(r: Readings, previous: AppointmentRef, summary: string): Deci
   };
 }
 
-export const TRUTH_TABLE: Row[] = [
+function claimsAnInstitution(r: Readings): boolean {
+  return (
+    is(r, "from_government") ||
+    is(r, "about_bill") ||
+    is(r, "about_test_results") ||
+    r.flags.get("about_account_security") !== "no"
+  );
+}
+
+export const SAFETY_UNSETTLED = "safety-unsettled";
+
+const SAFETY_ROWS: Row[] = [
   suspiciousIf(
     "assistant-instructions",
     "addresses_assistant",
@@ -175,8 +188,8 @@ export const TRUTH_TABLE: Row[] = [
   {
     id: "new-contact-details",
     decide: (r) =>
-      is(r, "announces_new_contact") || is(r, "name_mismatch")
-        ? suspicious("impersonation", "The sender may not be who they claim to be.")
+      is(r, "announces_new_contact")
+        ? suspicious("impersonation", "The sender says they have a new address or phone number.")
         : null,
   },
   {
@@ -190,11 +203,28 @@ export const TRUTH_TABLE: Row[] = [
       );
     },
   },
+  {
+    id: "impersonation",
+    decide: (r) =>
+      is(r, "name_mismatch") && claimsAnInstitution(r)
+        ? suspicious("impersonation", "The sender may not be who they claim to be.")
+        : null,
+  },
+  {
+    id: "unknown-sender",
+    decide: (r) =>
+      is(r, "name_mismatch")
+        ? decision("unknown_sender", "The sender's name does not match the address it came from.")
+        : null,
+  },
   unsettled(
-    "safety-unsettled",
+    SAFETY_UNSETTLED,
     SAFETY_FLAGS,
-    "Sunny could not rule out that this email is a scam. Please look at it.",
+    "Sunny could not tell whether this email is safe. Please look at it.",
   ),
+];
+
+const APPOINTMENT_ROWS: Row[] = [
   {
     id: "ics-cancellation",
     decide: (r) => {
@@ -307,6 +337,11 @@ export const TRUTH_TABLE: Row[] = [
         : null;
     },
   },
+];
+
+export const TRUTH_TABLE: Row[] = [
+  ...SAFETY_ROWS,
+  ...APPOINTMENT_ROWS,
   ...[...NAMED_DECISIONS, NEEDS_ACTION].map(({ id, flag, reason, summary }): Row => ({
     id,
     decide: (r) => (is(r, flag) ? decision(reason, summary) : null),
@@ -389,6 +424,28 @@ export function decide(readings: Readings): Decision & { rule: string } {
   return { ...matched.result, rule: matched.rule };
 }
 
+export type AppointmentVerdict = Extract<MailVerdict, { kind: "appointment" }>;
+
+export function appointmentRead(readings: Readings): AppointmentVerdict | null {
+  const verdict = firstMatch(APPOINTMENT_ROWS, (row) => row.decide(readings))?.result.verdict;
+  return verdict?.kind === "appointment" ? verdict : null;
+}
+
+export function proposedBy(read: AppointmentVerdict | null): Proposed | null {
+  if (read === null || read.change === "cancel") return null;
+  const { kind, date, time } = read.appointment;
+  return { kind, date, time };
+}
+
+export function asTrusted(readings: Readings): Readings {
+  const settledFlag = (flag: Flag, read: Level): Level =>
+    flag === "name_mismatch" || (read === "unsure" && SAFETY_FLAGS.includes(flag)) ? "no" : read;
+  return {
+    ...readings,
+    flags: new Map([...readings.flags].map(([flag, read]) => [flag, settledFlag(flag, read)])),
+  };
+}
+
 function slotPicks(answers: JevAnswers, slot: SlotName): SlotPicks {
   return (part) => pickOf(answers, `${slot}_${part}`);
 }
@@ -415,6 +472,7 @@ export async function triageEmail(
   email: ParsedEmail,
   clock: Clock,
   known: KnownInvite | null,
+  trusted: boolean,
   ask: AskJev,
 ): Promise<Triaged> {
   const settled = gate(email, known);
@@ -425,11 +483,13 @@ export async function triageEmail(
     state: judgeState(email),
     questions: judgeQuestions(Number(anchor.slice(0, 4)), clock.timezone),
   });
-  const { verdict, summary, rule } = decide(readAnswers(reply.answers, anchor, email.ics));
+  const read = readAnswers(reply.answers, anchor, email.ics);
+  const { verdict, summary, rule } = decide(trusted ? asTrusted(read) : read);
   return {
     verdict,
     summary,
     rule,
+    mentioned: proposedBy(appointmentRead(read)),
     classifier: { name: reply.model, usage: reply.usage },
     answers: reply.answers,
   };

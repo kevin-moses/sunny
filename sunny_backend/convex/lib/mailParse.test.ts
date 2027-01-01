@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { toBase64Url } from "./base64";
 import { judgeState } from "./jevQuestions";
-import { MAX_BODY_SOURCE, htmlToText, parseGmailMessage, parseIcs, parseSender } from "./mailParse";
+import { parseIcs } from "./icsFile";
+import { MAX_BODY_SOURCE, htmlToText, parseGmailMessage, parseSender } from "./mailParse";
 
 const NY = "America/New_York";
 
@@ -87,6 +88,7 @@ describe("parseGmailMessage", () => {
       subject: "Appointment confirmed",
       receivedAt: 1795003200000,
       text: "Hello Margaret,\n\nYour appointment is confirmed for December 10 at 2:15 PM.",
+      calendarLinks: [],
       ics: null,
     });
   });

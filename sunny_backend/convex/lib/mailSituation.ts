@@ -48,7 +48,10 @@ type LinkPlace =
 
 type AppointmentChange = Extract<MailVerdict, { change: "new" | "reschedule" }>;
 
-function sameSlot(a: { date: string; time: string }, b: { date: string; time: string }): boolean {
+export function sameSlot(
+  a: { date: string; time: string },
+  b: { date: string; time: string },
+): boolean {
   return a.date === b.date && a.time === b.time;
 }
 

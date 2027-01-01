@@ -6,6 +6,7 @@ import { MAX_CALENDAR_CHANGES_PER_DAY, MAX_NOTES_PER_DAY } from "./mailPolicy";
 import type {
   CalendarEventFact,
   Clock,
+  EventDetails,
   IcsEvent,
   KnownInvite,
   LinkedEvent,
@@ -16,6 +17,7 @@ import type {
 } from "./mailTypes";
 import { canStillOccur, expandOccurrences, liveEvents } from "./occurrences";
 import { addDays, localDate, localMidnight } from "./time";
+import { trustIn } from "./trustedSenders";
 import type { MailEffectRecord } from "./validators";
 
 export interface FactSources {
@@ -24,6 +26,7 @@ export interface FactSources {
   now: number;
   verdict: MailVerdict;
   ics: IcsEvent | null;
+  calendarData: EventDetails | null;
 }
 
 export interface LoadedFacts {
@@ -169,7 +172,7 @@ async function linkedFact(
 
 export async function loadFacts(
   ctx: QueryCtx,
-  { household, header, now, verdict, ics }: FactSources,
+  { household, header, now, verdict, ics, calendarData }: FactSources,
 ): Promise<LoadedFacts> {
   const clock = { now, timezone: household.timezone };
   const calendar = await calendarFacts(ctx, household, clock, verdict);
@@ -182,13 +185,25 @@ export async function loadFacts(
       now,
       timezone: household.timezone,
       ...header,
+      trusted: (await trustIn(ctx, household._id, header.sender)) !== null,
       ics,
+      calendarData,
       events: calendar.facts,
       linked: link?.linked ?? null,
       ...(await countsToday(ctx, household._id, clock)),
     },
     events,
   };
+}
+
+const CALENDAR_CHANGES: readonly MailEffectRecord["kind"][] = [
+  "event_added",
+  "event_rescheduled",
+  "event_cancelled",
+];
+
+export function changedCalendar(effects: readonly MailEffectRecord[]): boolean {
+  return effects.some(({ kind }) => CALENDAR_CHANGES.includes(kind));
 }
 
 export type Escalated = Extract<MailEffectRecord, { kind: "escalated" }>;

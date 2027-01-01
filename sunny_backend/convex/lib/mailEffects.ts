@@ -2,12 +2,12 @@ import { HOUR, RateLimiter } from "@convex-dev/rate-limiter";
 import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { addEventCore } from "../calendar";
+import { addEventCore, cancelEventCore } from "../calendar";
 import type { Actor } from "./access";
 import { postMail } from "./chatPosts";
 import { insertNotification, pushToCaregivers } from "./delivery";
 import { linkOf } from "./mailFacts";
-import { linkDomain } from "./mailLinks";
+import { isSlotKey, linkDomain } from "./mailLinks";
 import { appointmentTitle } from "./mailTypes";
 import type { MailEffect, PolicyFacts } from "./mailTypes";
 import { followOutsideChange } from "./movedEvent";
@@ -58,6 +58,16 @@ async function linkEvent(scope: EffectScope, eventId: Id<"events">, key: string)
   }
 }
 
+async function forgetSlots(ctx: MutationCtx, eventId: Id<"events">): Promise<void> {
+  const links = await ctx.db
+    .query("mailEventLinks")
+    .withIndex("by_event", (q) => q.eq("eventId", eventId))
+    .collect();
+  for (const link of links.filter(({ appointmentKey }) => isSlotKey(appointmentKey))) {
+    await ctx.db.delete(link._id);
+  }
+}
+
 function eventOf(scope: EffectScope, eventId: string): Doc<"events"> {
   const event = scope.events.get(eventId);
   if (event === undefined)
@@ -105,6 +115,7 @@ const HANDLERS: Handlers = {
         onDate: date,
         startTime: time,
         durationMinutes: durationMinutes ?? undefined,
+        place: effect.place,
       },
       scope.facts.now,
     );
@@ -124,6 +135,7 @@ const HANDLERS: Handlers = {
         onDate: date,
         startTime: time,
         ...(durationMinutes === null ? {} : { durationMinutes }),
+        ...(effect.place === undefined ? {} : { place: effect.place }),
       },
       scope.facts.now,
     );
@@ -134,6 +146,12 @@ const HANDLERS: Handlers = {
       fromDate: event.startsOn,
       fromTime: event.startTime,
     };
+  },
+  cancel_event: async (scope, effect) => {
+    const { _id: eventId } = eventOf(scope, effect.eventId);
+    await cancelEventCore(scope.ctx, MAIL_AGENT, scope.household._id, eventId, scope.facts.now);
+    await forgetSlots(scope.ctx, eventId);
+    return { kind: "event_cancelled", eventId };
   },
   already_on_calendar: async (scope, effect) => {
     const event = eventOf(scope, effect.eventId);

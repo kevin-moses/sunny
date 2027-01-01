@@ -7,9 +7,15 @@ export function icsKey(ics: IcsEvent): string {
   return `ics:${ics.uid}`;
 }
 
+const SLOT_KEY = "appt:";
+
+export function isSlotKey(key: string): boolean {
+  return key.startsWith(SLOT_KEY);
+}
+
 export function appointmentKey(appointment: Appointment, ics: IcsEvent | null): string {
   if (ics !== null) return icsKey(ics);
-  return `appt:${appointment.date}:${appointment.time}:${textKey(appointmentTitle(appointment.kind, appointment.time))}`;
+  return `${SLOT_KEY}${appointment.date}:${appointment.time}:${textKey(appointmentTitle(appointment.kind, appointment.time))}`;
 }
 
 export function linkDomain(sender: MailSender): string | null {
