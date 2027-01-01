@@ -1,12 +1,17 @@
 import { describe, expect, test } from "vitest";
 import { toBase64Url } from "./base64";
 import { judgeState } from "./jevQuestions";
-import { MAX_BODY_SOURCE, htmlToText, parseGmailMessage, parseIcs, parseSender } from "./mailParse";
+import { parseIcs } from "./icsFile";
+import { MAX_BODY_SOURCE, parseGmailMessage, parseSender, readHtml } from "./mailParse";
 
 const NY = "America/New_York";
 
 const GMAIL_AUTH =
   "mx.google.com; dkim=pass header.i=@lakesideeye.example header.s=s1 header.b=Xy12; spf=pass (google.com: domain of appointments@lakesideeye.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=appointments@lakesideeye.example; dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=lakesideeye.example";
+
+function htmlToText(html: string): string {
+  return readHtml(html).text;
+}
 
 function data(text: string): string {
   return toBase64Url(new TextEncoder().encode(text));
@@ -87,6 +92,7 @@ describe("parseGmailMessage", () => {
       subject: "Appointment confirmed",
       receivedAt: 1795003200000,
       text: "Hello Margaret,\n\nYour appointment is confirmed for December 10 at 2:15 PM.",
+      calendarLinks: [],
       ics: null,
     });
   });

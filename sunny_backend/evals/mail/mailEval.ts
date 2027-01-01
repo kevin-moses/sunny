@@ -76,11 +76,13 @@ const SENIOR_FACING: ReadonlySet<EffectKind> = new Set([
   "senior_note",
   "add_event",
   "reschedule_event",
+  "cancel_event",
 ]);
 
 const EFFECT_KINDS = [
   "add_event",
   "reschedule_event",
+  "cancel_event",
   "already_on_calendar",
   "senior_note",
   "tell_caregivers",
@@ -133,7 +135,7 @@ function readFixture(raw: RawFixture, bucket: string): Fixture {
   return {
     id: raw.id,
     bucket,
-    email,
+    email: { ...email, calendarLinks: [] },
     household: {
       timezone: household.timezone,
       now: household.now,
@@ -217,17 +219,20 @@ export async function runFixture(fixture: Fixture, ask: AskJev, repeat: number):
   const clock = { now: household.now, timezone: household.timezone };
   const known = knownInvite(email.ics === null ? null : senderLink(fixture, icsKey(email.ics)));
   const started = performance.now();
-  const triaged = await triageEmail(email, clock, known, ask);
+  const triaged = await triageEmail(email, clock, known, false, ask);
   const latencyMs = performance.now() - started;
   const key = linkKey(triaged.verdict, email.ics);
   const plan = planWithRule(triaged, {
     ...clock,
     sender: email.sender,
+    trusted: false,
     subject: email.subject,
     receivedAt: email.receivedAt,
     ics: email.ics,
+    details: null,
     events: household.events,
     linked: linkedFact(fixture, key),
+    earlier: null,
     calendarChangesToday: household.calendarChangesToday,
     seniorNotesToday: 0,
   });

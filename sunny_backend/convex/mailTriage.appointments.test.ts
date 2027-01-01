@@ -110,7 +110,6 @@ describe("an appointment email", () => {
         kind: "escalated",
         reason: "daily_limit",
         pushed: true,
-        proposed: { kind: "eye_doctor", date: "2026-12-16", time: "14:15" },
       },
     ]);
     expect(sixth.calendarChangedAt).toBeUndefined();
@@ -145,6 +144,7 @@ describe("an appointment email", () => {
       },
       summary: "The email confirms an appointment.",
       rule: "confirmed-appointment",
+      reading: null,
       classifier: {
         name: JEV_MODEL,
         usage: { inputTokens: 1, outputTokens: 0, cacheReadTokens: 0 },
@@ -164,7 +164,9 @@ describe("an appointment email", () => {
       h.t.mutation(internal.mailTriage.applyTriage, {
         itemId,
         attempt,
+        trusted: false,
         ics: null,
+        details: null,
         triaged,
         phone: null,
       });
@@ -284,7 +286,6 @@ describe("an appointment email", () => {
         reason: "unclear_reschedule",
         pushed: true,
         eventId,
-        proposed: { kind: "eye_doctor", date: "2026-12-12", time: "10:00" },
       },
     ]);
     expect((await rows(h, "events"))[0]).toMatchObject({
@@ -334,7 +335,6 @@ describe("an appointment email", () => {
           reason: "unclear_reschedule",
           pushed: true,
           eventId: seriesId,
-          proposed: { kind: "eye_doctor", date: "2026-12-12", time: "10:00" },
         },
       ]);
       expect((await rows(h, "events"))[0]).toMatchObject({

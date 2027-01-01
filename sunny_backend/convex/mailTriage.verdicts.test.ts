@@ -150,7 +150,13 @@ describe("other verdicts", () => {
       ...EYE_EXAM,
       yes: ["confirms_appointment", "asks_hard_to_trace_payment"],
     });
-    expect(done.effects).toEqual([{ kind: "escalated", reason: "money_request", pushed: true }]);
+    expect(done.effects).toEqual([
+      {
+        kind: "escalated",
+        reason: "money_request",
+        pushed: true,
+      },
+    ]);
     expect(await rows(h, "events")).toHaveLength(0);
     expect(await rows(h, "seniorNotes")).toHaveLength(0);
   });

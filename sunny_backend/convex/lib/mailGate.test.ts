@@ -11,6 +11,7 @@ function email(overrides: Partial<ParsedEmail> = {}): ParsedEmail {
     receivedAt: Date.parse("2026-11-18T14:00:00Z"),
     text: "Dinner at our place.",
     ics: null,
+    calendarLinks: [],
     ...overrides,
   };
 }

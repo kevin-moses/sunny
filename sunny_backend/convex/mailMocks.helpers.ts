@@ -23,6 +23,7 @@ export interface RawEmail {
   verified?: boolean;
   labels?: string[];
   ics?: string;
+  html?: string;
 }
 
 function encode(text: string): string {
@@ -54,20 +55,18 @@ export function rawEmail(email: RawEmail): Record<string, unknown> {
     { name: "To", value: `Mom <${MAILBOX}>` },
     { name: "Subject", value: email.subject },
   ];
+  const shown =
+    email.html === undefined ? part("text/plain", email.text) : part("text/html", email.html);
   const payload =
     email.ics === undefined
-      ? {
-          ...part("text/plain", email.text),
-          partId: "",
-          headers: [...headers, ...part("text/plain", "").headers],
-        }
+      ? { ...shown, partId: "", headers: [...headers, ...shown.headers] }
       : {
           partId: "",
           mimeType: "multipart/mixed",
           filename: "",
           headers,
           body: { size: 0 },
-          parts: [part("text/plain", email.text), part("text/calendar", email.ics)],
+          parts: [shown, part("text/calendar", email.ics)],
         };
   return {
     id: email.id,
@@ -81,6 +80,7 @@ export function rawEmail(email: RawEmail): Record<string, unknown> {
 export interface JevSays {
   yes?: Flag[];
   unsure?: Flag[];
+  probabilities?: Partial<Record<Flag, number>>;
   kind?: AppointmentKind;
   when?: { date: string; time: string | null };
   before?: { date: string; time: string | null };
@@ -152,6 +152,8 @@ export function jevAnswers(
     Object.entries(questions).map(([name, q]) => {
       if (PHONE_QUESTION.test(name)) return [name, phoneAnswer(says, name, q)];
       if (q.type === "noul") {
+        const given = Object.entries(says.probabilities ?? {}).find(([flag]) => flag === name)?.[1];
+        if (given !== undefined) return [name, { type: "noul", noul: given }];
         const p = says.yes?.some((f) => f === name)
           ? 0.95
           : says.unsure?.some((f) => f === name)
@@ -365,6 +367,8 @@ export async function rows<
     | "auditLog"
     | "events"
     | "mailEventLinks"
+    | "mailItems"
+    | "trustedSenders"
     | "chatPosts"
     | "notificationOutbox"
     | "seniorNotes",

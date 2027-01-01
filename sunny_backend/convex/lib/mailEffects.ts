@@ -2,19 +2,19 @@ import { HOUR, RateLimiter } from "@convex-dev/rate-limiter";
 import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { addEventCore } from "../calendar";
-import type { Actor } from "./access";
+import { addEventCore, cancelEventCore } from "../calendar";
+import type { AgentActor } from "./access";
 import { postMail } from "./chatPosts";
 import { insertNotification, pushToCaregivers } from "./delivery";
 import { linkOf } from "./mailFacts";
-import { linkDomain } from "./mailLinks";
+import { icsKey, linkDomain } from "./mailLinks";
 import { appointmentTitle } from "./mailTypes";
 import type { MailEffect, PolicyFacts } from "./mailTypes";
 import { followOutsideChange } from "./movedEvent";
 import type { MailEffectRecord } from "./validators";
 import { refreshWall } from "./wallRefresh";
 
-export const MAIL_AGENT: Actor = { kind: "agent" };
+export const MAIL_AGENT: AgentActor = { kind: "agent" };
 const SENIOR_NOTE_TITLE = "Sunny";
 
 const rateLimiter = new RateLimiter(components.rateLimiter, {
@@ -43,18 +43,23 @@ async function linkEvent(scope: EffectScope, eventId: Id<"events">, key: string)
   }
   const sequence = ics?.sequence;
   const existing = await linkOf(scope.ctx, scope.household._id, senderDomain, key);
+  const written = {
+    eventId,
+    senderAddress: sender.address,
+    mailItemId: scope.item._id,
+    sequence,
+  };
   if (existing === null) {
     await scope.ctx.db.insert("mailEventLinks", {
       householdId: scope.household._id,
-      eventId,
       appointmentKey: key,
       senderDomain,
-      senderAddress: sender.address,
-      mailItemId: scope.item._id,
-      sequence,
+      ...written,
     });
-  } else if (existing.eventId !== eventId || existing.sequence !== sequence) {
-    await scope.ctx.db.patch(existing._id, { eventId, sequence });
+  } else if (existing.eventId !== eventId) {
+    await scope.ctx.db.patch(existing._id, written);
+  } else if (existing.sequence !== sequence) {
+    await scope.ctx.db.patch(existing._id, { sequence });
   }
 }
 
@@ -71,7 +76,9 @@ async function postToCaregivers(
 ): Promise<void> {
   const { ctx, household, item } = scope;
   const postId = await postMail(ctx, household, item, effect.body, scope.facts.now);
-  await ctx.db.patch(item._id, { caregiverPost: { postId, line: effect.line } });
+  await ctx.db.patch(item._id, {
+    caregiverPost: { postId, line: effect.line, summary: effect.summary },
+  });
 }
 
 export async function pushEscalation(
@@ -105,6 +112,7 @@ const HANDLERS: Handlers = {
         onDate: date,
         startTime: time,
         durationMinutes: durationMinutes ?? undefined,
+        place: effect.place,
       },
       scope.facts.now,
     );
@@ -124,6 +132,7 @@ const HANDLERS: Handlers = {
         onDate: date,
         startTime: time,
         ...(durationMinutes === null ? {} : { durationMinutes }),
+        ...(effect.place === undefined ? {} : { place: effect.place }),
       },
       scope.facts.now,
     );
@@ -134,6 +143,13 @@ const HANDLERS: Handlers = {
       fromDate: event.startsOn,
       fromTime: event.startTime,
     };
+  },
+  cancel_event: async (scope, effect) => {
+    const { _id: eventId } = eventOf(scope, effect.eventId);
+    const { ctx, household, item, facts } = scope;
+    await cancelEventCore(ctx, MAIL_AGENT, household._id, eventId, facts.now, item._id);
+    if (facts.ics !== null) await linkEvent(scope, eventId, icsKey(facts.ics));
+    return { kind: "event_cancelled", eventId };
   },
   already_on_calendar: async (scope, effect) => {
     const event = eventOf(scope, effect.eventId);
@@ -188,7 +204,6 @@ const HANDLERS: Handlers = {
       reason: effect.reason,
       pushed,
       ...(effect.eventId === null ? {} : { eventId: eventOf(scope, effect.eventId)._id }),
-      ...(effect.proposed === null ? {} : { proposed: effect.proposed }),
     };
   },
 };

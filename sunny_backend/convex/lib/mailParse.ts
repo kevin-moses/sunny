@@ -1,8 +1,9 @@
 import { fromBase64Url } from "./base64";
 import { isJsonObject } from "./http";
-import type { IcsEvent, MailSender, ParsedEmail } from "./mailTypes";
+import { calendarLinks } from "./calendarLinks";
+import { parseIcs } from "./icsFile";
+import type { MailSender, ParsedEmail } from "./mailTypes";
 import { oneLine } from "./text";
-import { MINUTE_MS, canonicalTimezone, localDate, localTime, zonedInstant } from "./time";
 
 export const MAX_BODY_SOURCE = 256 * 1024;
 const MAX_ADDRESS = 254;
@@ -235,6 +236,7 @@ const BLOCK_TAGS = new Set([
 
 const ZERO_LENGTH = /^(?:0+(?:\.0*)?|\.0+)(?:px|pt|em|rem|ex|ch|%|vw|vh|in|cm|mm)?$/;
 const STYLE_ATTRIBUTE = /(?:^|\s)style\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
+const HREF_ATTRIBUTE = /(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]\S*))/i;
 const ARIA_HIDDEN = /(?:^|\s)aria-hidden\s*=\s*(?:"\s*true\s*"|'\s*true\s*'|true(?:\s|\/|$))/i;
 
 function declarations(style: string): Map<string, string> {
@@ -342,10 +344,24 @@ function normalizeText(text: string): string {
 const HTML_TOKEN =
   /<!--[\s\S]*?(?:-->|$)|<![^>]*(?:>|$)|<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?![a-zA-Z0-9])((?:[^<>"']|"[^"<]*"|'[^'<]*')*)>|[^<]+|</g;
 
-export function htmlToText(html: string): string {
+interface ShownBody {
+  text: string;
+  hrefs: string[];
+}
+
+const NOTHING_SHOWN: ShownBody = { text: "", hrefs: [] };
+
+function hrefOf(attributes: string): string | null {
+  const found = HREF_ATTRIBUTE.exec(attributes);
+  const href = found?.[1] ?? found?.[2] ?? found?.[3];
+  return href === undefined ? null : decodeEntities(href).trim();
+}
+
+export function readHtml(html: string): ShownBody {
   const stack: { name: string; shown: Shown }[] = [];
   const openCount = new Map<string, number>();
   const current = () => stack.at(-1)?.shown ?? SHOWN;
+  const hrefs: string[] = [];
   let out = "";
   for (const match of html.slice(0, MAX_BODY_SOURCE).matchAll(HTML_TOKEN)) {
     const [token, closing, rawName, attributes = ""] = match;
@@ -362,15 +378,20 @@ export function htmlToText(html: string): string {
         openCount.set(closed, openCount.get(closed)! - 1);
         if (closed === name) break;
       }
-    } else if (!VOID_TAGS.has(name) && !attributes.trimEnd().endsWith("/")) {
-      stack.push({ name, shown: shownInside(current(), name, attributes) });
-      openCount.set(name, (openCount.get(name) ?? 0) + 1);
+    } else if (!VOID_TAGS.has(name)) {
+      const shown = shownInside(current(), name, attributes);
+      const href = name === "a" && shown.displayed && shown.sized ? hrefOf(attributes) : null;
+      if (href !== null) hrefs.push(href);
+      if (!attributes.trimEnd().endsWith("/")) {
+        stack.push({ name, shown });
+        openCount.set(name, (openCount.get(name) ?? 0) + 1);
+      }
     }
     if (!current().displayed) continue;
     if (BLOCK_TAGS.has(name)) out += "\n";
     else if (name === "td" || name === "th") out += " ";
   }
-  return normalizeText(out);
+  return { text: normalizeText(out), hrefs };
 }
 
 function leaves(part: MimePart): MimePart[] {
@@ -399,24 +420,30 @@ function isShownAlternative(part: MimePart): boolean {
   return part.mimeType === "text/plain" || part.mimeType === "text/html" || part.parts.length > 0;
 }
 
-function shownText(part: MimePart): string {
-  if (isAttachment(part)) return "";
+function shownBody(part: MimePart): ShownBody {
+  if (isAttachment(part)) return NOTHING_SHOWN;
   if (part.mimeType === "text/html") {
     const html = partText(part);
-    return html === null ? "" : htmlToText(html);
+    return html === null ? NOTHING_SHOWN : readHtml(html);
   }
   if (part.mimeType === "text/plain") {
     const plain = partText(part);
-    return plain === null ? "" : normalizeText(plain.slice(0, MAX_BODY_SOURCE));
+    return plain === null
+      ? NOTHING_SHOWN
+      : { text: normalizeText(plain.slice(0, MAX_BODY_SOURCE)), hrefs: [] };
   }
   if (part.mimeType === "multipart/alternative") {
     const shown = part.parts.findLast(isShownAlternative);
-    return shown === undefined ? "" : shownText(shown);
+    return shown === undefined ? NOTHING_SHOWN : shownBody(shown);
   }
-  return part.parts
-    .map(shownText)
-    .filter((text) => text !== "")
-    .join("\n\n");
+  const bodies = part.parts.map(shownBody);
+  return {
+    text: bodies
+      .map(({ text }) => text)
+      .filter((text) => text !== "")
+      .join("\n\n"),
+    hrefs: bodies.flatMap(({ hrefs }) => hrefs),
+  };
 }
 
 function isCalendarPart(part: MimePart): boolean {
@@ -439,6 +466,7 @@ export function parseGmailMessage(raw: unknown, timezone: string): ParsedEmail |
     .filter(isCalendarPart)
     .map(partText)
     .find((t): t is string => t !== null);
+  const { text, hrefs } = shownBody(payload);
   return {
     gmailId: raw.id,
     labels: Array.isArray(raw.labelIds)
@@ -447,123 +475,8 @@ export function parseGmailMessage(raw: unknown, timezone: string): ParsedEmail |
     sender,
     subject: oneLine(decodeHeaderValue(header(payload.headers, "Subject") ?? "")),
     receivedAt,
-    text: shownText(payload),
+    text,
     ics: icsText === undefined ? null : parseIcs(icsText, timezone),
-  };
-}
-
-interface IcsLine {
-  name: string;
-  params: Record<string, string>;
-  value: string;
-}
-
-function parseIcsLine(line: string): IcsLine | null {
-  let quoted = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (ch === '"') quoted = !quoted;
-    else if (ch === ":" && !quoted) {
-      const [name = "", ...rawParams] = line.slice(0, i).split(";");
-      const params: Record<string, string> = {};
-      for (const p of rawParams) {
-        const eq = p.indexOf("=");
-        if (eq > 0) params[p.slice(0, eq).toUpperCase()] = p.slice(eq + 1).replace(/^"|"$/g, "");
-      }
-      return { name: name.toUpperCase(), params, value: line.slice(i + 1) };
-    }
-  }
-  return null;
-}
-
-function unescapeIcs(value: string): string {
-  return oneLine(
-    value.replace(/\\([nN,;\\])/g, (_, ch: string) => (ch === "n" || ch === "N" ? " " : ch)),
-  );
-}
-
-const ICS_DATE_TIME = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(?:\d{2})?(Z?)$/;
-
-function icsInstant(line: IcsLine | undefined, timezone: string): number | null {
-  if (line === undefined) return null;
-  const m = ICS_DATE_TIME.exec(line.value.trim());
-  if (!m) return null;
-  const date = `${m[1]}-${m[2]}-${m[3]}`;
-  const time = `${m[4]}:${m[5]}`;
-  try {
-    if (m[6] === "Z") return Date.parse(`${date}T${time}:00Z`);
-    const tzid = line.params.TZID;
-    const zone = tzid === undefined ? timezone : canonicalTimezone(tzid.replace(/^\//, ""));
-    return zone === null ? null : zonedInstant(date, time, zone);
-  } catch {
-    return null;
-  }
-}
-
-function durationMinutes(value: string | undefined): number | null {
-  const m = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:\d+S)?)?$/.exec(
-    value?.trim() ?? "",
-  );
-  if (!m) return null;
-  const [, w = "0", d = "0", h = "0", mi = "0"] = m;
-  const total = ((Number(w) * 7 + Number(d)) * 24 + Number(h)) * 60 + Number(mi);
-  return total > 0 ? total : null;
-}
-
-const RECURRENCE_PROPS = ["RRULE", "RDATE", "RECURRENCE-ID"];
-
-const ICS_METHODS: Record<string, IcsEvent["method"]> = {
-  REQUEST: "REQUEST",
-  CANCEL: "CANCEL",
-  REPLY: "REPLY",
-};
-
-export function parseIcs(text: string, timezone: string): IcsEvent | null {
-  const lines = text
-    .replace(/\r\n?/g, "\n")
-    .replace(/\n[ \t]/g, "")
-    .split("\n")
-    .map(parseIcsLine)
-    .filter((l): l is IcsLine => l !== null);
-  let method = "";
-  let depth = 0;
-  let state: "before" | "inside" | "done" = "before";
-  const props = new Map<string, IcsLine>();
-  for (const line of lines) {
-    const value = line.value.trim().toUpperCase();
-    if (line.name === "BEGIN") {
-      if (state === "before" && value === "VEVENT") state = "inside";
-      else if (state === "inside") depth += 1;
-    } else if (line.name === "END") {
-      if (state === "inside" && depth === 0 && value === "VEVENT") state = "done";
-      else if (state === "inside") depth -= 1;
-    } else if (state === "inside" && depth === 0) {
-      if (!props.has(line.name)) props.set(line.name, line);
-    } else if (state !== "inside" && line.name === "METHOD") {
-      method = value;
-    }
-  }
-  const uid = props.get("UID")?.value.trim() ?? "";
-  if (uid === "") return null;
-  const start = icsInstant(props.get("DTSTART"), timezone);
-  const end = icsInstant(props.get("DTEND"), timezone);
-  const cancelled = props.get("STATUS")?.value.trim().toUpperCase() === "CANCELLED";
-  const location = unescapeIcs(props.get("LOCATION")?.value ?? "");
-  const sequence = props.get("SEQUENCE")?.value.trim() ?? "";
-  return {
-    method: cancelled ? "CANCEL" : (ICS_METHODS[method] ?? "OTHER"),
-    uid,
-    start:
-      start === null
-        ? null
-        : { date: localDate(start, timezone), time: localTime(start, timezone) },
-    durationMinutes:
-      start !== null && end !== null && end > start
-        ? Math.round((end - start) / MINUTE_MS)
-        : durationMinutes(props.get("DURATION")?.value),
-    summary: unescapeIcs(props.get("SUMMARY")?.value ?? ""),
-    location: location === "" ? null : location,
-    recurring: RECURRENCE_PROPS.some((name) => props.has(name)),
-    sequence: /^\d{1,9}$/.test(sequence) ? Number(sequence) : 0,
+    calendarLinks: calendarLinks(hrefs, domainOf(sender.address), timezone),
   };
 }

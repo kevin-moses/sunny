@@ -1,10 +1,21 @@
-import { appointmentFields, checked, factsCover, matchEvent, overlaps } from "./mailAppointments";
+import {
+  appointmentFields,
+  checked,
+  factsCover,
+  isBeyondFacts,
+  matchEvent,
+  overlaps,
+  sameSlot,
+} from "./mailAppointments";
 import type { CheckedAppointment } from "./mailAppointments";
 import type {
   Appointment,
+  AppointmentKind,
   AppointmentRef,
   CalendarEventFact,
   DecisionReason,
+  Doubt,
+  EarlierEvent,
   InfoTopic,
   LinkedEvent,
   LinkMaker,
@@ -16,6 +27,7 @@ import type {
 interface Situations {
   ignore: object;
   new: { appointment: CheckedAppointment; conflict: CalendarEventFact | null };
+  new_changed_before: { appointment: CheckedAppointment; earlier: EarlierEvent };
   new_rejected: { appointment: CheckedAppointment };
   new_on_calendar: { appointment: CheckedAppointment; eventId: string };
   new_linked_elsewhere: {
@@ -28,9 +40,15 @@ interface Situations {
   reschedule_rejected: { appointment: CheckedAppointment; match: CalendarEventFact };
   reschedule_repeating: { appointment: CheckedAppointment; match: CalendarEventFact };
   reschedule_no_match: { appointment: CheckedAppointment };
-  cancel: { previous: AppointmentRef; matches: CalendarEventFact[] };
+  cancel_nowhere: { previous: AppointmentRef };
+  cancel_match: { match: CalendarEventFact; kind: AppointmentKind };
+  cancel_unclear: {
+    previous: AppointmentRef;
+    match: CalendarEventFact | null;
+    sameDay: CalendarEventFact[];
+  };
   senior_info: { topic: InfoTopic };
-  needs_decision: { reason: DecisionReason };
+  needs_decision: { reason: DecisionReason; doubt: Doubt | null };
   suspicious: { suspicion: Suspicion };
 }
 
@@ -47,10 +65,6 @@ type LinkPlace =
   | { at: "over"; date: string; time: string; madeBy: LinkMaker };
 
 type AppointmentChange = Extract<MailVerdict, { change: "new" | "reschedule" }>;
-
-function sameSlot(a: { date: string; time: string }, b: { date: string; time: string }): boolean {
-  return a.date === b.date && a.time === b.time;
-}
 
 function linkedFacts(linked: LinkedEvent, facts: PolicyFacts): CalendarEventFact[] {
   return facts.events.filter((e) => e.eventId === linked.eventId);
@@ -92,6 +106,8 @@ function sameSlotEvent(fields: Appointment, facts: PolicyFacts): string | null {
 function unlinked(fields: CheckedAppointment, facts: PolicyFacts): Situation {
   const eventId = sameSlotEvent(fields, facts);
   if (eventId !== null) return { case: "new_on_calendar", appointment: fields, eventId };
+  const { earlier } = facts;
+  if (earlier !== null) return { case: "new_changed_before", appointment: fields, earlier };
   const conflict = facts.events.find((e) => overlaps(fields, e, facts.timezone)) ?? null;
   return { case: "new", appointment: fields, conflict };
 }
@@ -137,6 +153,7 @@ function resolveLink(verdict: AppointmentChange, facts: PolicyFacts): Situation 
         return moving(appointment, linkedFacts(linked, facts), facts);
       }
       if (invite && !sameSlot(place, appointment)) return moving(appointment, [], facts);
+      if (fields !== null && facts.earlier !== null) return unlinked(fields, facts);
       if (place.madeBy === "this_address") return linkedHere;
       if (fields === null) return rejected;
       const eventId = sameSlotEvent(fields, facts);
@@ -147,6 +164,27 @@ function resolveLink(verdict: AppointmentChange, facts: PolicyFacts): Situation 
   }
 }
 
+function cancelling(previous: AppointmentRef, facts: PolicyFacts): Situation {
+  const { linked, events } = facts;
+  const matches = linked === null ? matchEvent(previous, events) : linkedFacts(linked, facts);
+  const sameDay = events.filter((e) => e.date === previous.date);
+  const match = matches.length === 1 ? matches[0]! : null;
+  if (match === null) {
+    const nowhere =
+      matches.length + sameDay.length === 0 &&
+      linked?.occurs !== true &&
+      !isBeyondFacts(previous.date, facts);
+    return nowhere
+      ? { case: "cancel_nowhere", previous }
+      : { case: "cancel_unclear", previous, match, sameDay };
+  }
+  const { kind, date, time } = previous;
+  const isExact = !match.repeating && time !== null && sameSlot(match, { date, time });
+  return isExact
+    ? { case: "cancel_match", match, kind }
+    : { case: "cancel_unclear", previous, match, sameDay };
+}
+
 export function situationOf(verdict: MailVerdict, facts: PolicyFacts): Situation {
   switch (verdict.kind) {
     case "ignore":
@@ -154,16 +192,11 @@ export function situationOf(verdict: MailVerdict, facts: PolicyFacts): Situation
     case "senior_info":
       return { case: "senior_info", topic: verdict.topic };
     case "needs_decision":
-      return { case: "needs_decision", reason: verdict.reason };
+      return { case: "needs_decision", reason: verdict.reason, doubt: verdict.doubt ?? null };
     case "suspicious":
       return { case: "suspicious", suspicion: verdict.suspicion };
   }
-  if (verdict.change !== "cancel") return resolveLink(verdict, facts);
-  const { linked } = facts;
-  return {
-    case: "cancel",
-    previous: verdict.previous,
-    matches:
-      linked === null ? matchEvent(verdict.previous, facts.events) : linkedFacts(linked, facts),
-  };
+  return verdict.change === "cancel"
+    ? cancelling(verdict.previous, facts)
+    : resolveLink(verdict, facts);
 }

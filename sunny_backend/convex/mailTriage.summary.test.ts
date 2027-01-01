@@ -99,7 +99,11 @@ describe("the caregiver summary", () => {
     expect(summaryCalls).toHaveLength(1);
     const [post] = await rows(h, "chatPosts");
     expect(post!.body.split("\n")).toEqual([seen.post![0], DEFAULT_SUMMARY]);
-    expect(done.caregiverPost).toEqual({ postId: post!._id, line: seen.post![0] });
+    expect(done.caregiverPost).toEqual({
+      postId: post!._id,
+      line: seen.post![0],
+      summary: DEFAULT_SUMMARY,
+    });
   });
 
   test("a post deleted while Haiku writes stays deleted", async () => {

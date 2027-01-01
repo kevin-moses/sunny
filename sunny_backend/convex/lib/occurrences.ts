@@ -153,6 +153,10 @@ export function expandOccurrences(
   return out;
 }
 
+export function isCancelledByMail({ deletedAt, cancelledByMail }: Doc<"events">): boolean {
+  return deletedAt !== undefined && cancelledByMail !== undefined;
+}
+
 export function canStillOccur(event: Doc<"events">, today: string): boolean {
   if (event.deletedAt !== undefined) return false;
   if (event.repeatDays === undefined) return event.startsOn >= today;

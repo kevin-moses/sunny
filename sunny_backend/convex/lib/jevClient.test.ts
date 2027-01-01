@@ -45,7 +45,7 @@ describe("askJev through triage", () => {
 
   test("returns a verdict built by Sunny with the rule and the answers that decided it", async () => {
     jevSays(EYE_EXAM);
-    const triaged = await triageEmail(email(), CLOCK, null, askJev);
+    const triaged = await triageEmail(email(), CLOCK, null, false, askJev);
     expect(triaged).toMatchObject({
       rule: "confirmed-appointment",
       summary: "The email confirms an appointment.",
@@ -73,14 +73,14 @@ describe("askJev through triage", () => {
 
   test("mail the gate settles never reaches Jev", async () => {
     jevSays(EYE_EXAM);
-    const triaged = await triageEmail(email({ labels: ["SPAM"] }), CLOCK, null, askJev);
+    const triaged = await triageEmail(email({ labels: ["SPAM"] }), CLOCK, null, false, askJev);
     expect(triaged).toMatchObject({ rule: "gate:label:SPAM", answers: null });
     expect(jevCalls).toHaveLength(0);
   });
 
   test("a refused API call rejects with the API's status instead of answering", async () => {
     jevSays({ status: 401 });
-    await expect(triageEmail(email(), CLOCK, null, askJev)).rejects.toBeInstanceOf(APIError);
+    await expect(triageEmail(email(), CLOCK, null, false, askJev)).rejects.toBeInstanceOf(APIError);
   });
 
   test("a response missing an answer rejects", async () => {
@@ -95,6 +95,8 @@ describe("askJev through triage", () => {
         );
       }),
     );
-    await expect(triageEmail(email(), CLOCK, null, askJev)).rejects.toThrow(/confirms_appointment/);
+    await expect(triageEmail(email(), CLOCK, null, false, askJev)).rejects.toThrow(
+      /confirms_appointment/,
+    );
   });
 });

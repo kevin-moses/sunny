@@ -1,6 +1,5 @@
 import { NonRetryableError, vOnCompleteArgs } from "@convex-dev/workpool";
 import { v } from "convex/values";
-import type { Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation } from "./_generated/server";
@@ -15,15 +14,25 @@ import { storedGrant } from "./lib/googleTokens";
 import type { StoredGrant } from "./lib/googleTokens";
 import { carryOut } from "./lib/mailEffects";
 import { knownInvite, loadFacts, recordedHeader, senderLink } from "./lib/mailFacts";
-import type { LoadedFacts } from "./lib/mailFacts";
 import { askJev } from "./lib/jevClient";
 import { triageEmail } from "./lib/mailJudge";
 import { parseGmailMessage } from "./lib/mailParse";
 import { icsKey } from "./lib/mailLinks";
 import { planWithRule } from "./lib/mailPolicy";
 import { caregiverMessage } from "./lib/mailProse";
-import type { KnownInvite, MailHeader, ParsedEmail, Triaged } from "./lib/mailTypes";
-import { TRIAGE_PICKUP_MS, enqueueTriage, jobInPool } from "./lib/mailPool";
+import type { Clock, KnownInvite, MailHeader, ParsedEmail, Triaged } from "./lib/mailTypes";
+import { settleItem, settleUnread, waitsItsTurn, wasJudged } from "./lib/mailQueue";
+import { isPast } from "./lib/mailReading";
+import { appointmentDetails } from "./lib/mailEventDetails";
+import { trustIn } from "./lib/trustedSenders";
+import {
+  TRIAGE_PICKUP_MS,
+  attemptsUsedUp,
+  enqueueTriage,
+  jobInPool,
+  requeue,
+} from "./lib/mailPool";
+import { householdMailbox, isFromMailbox } from "./lib/mailbox";
 import { appointmentOffice, judgePhones, phonesToJudge } from "./lib/phoneJudge";
 import { offerPhone } from "./lib/phoneOfferEffects";
 import { summarizeForCaregivers } from "./lib/mailSummary";
@@ -38,10 +47,15 @@ import {
 } from "./lib/serviceHolds";
 import type { HoldGate, HoldService } from "./lib/serviceHolds";
 import { MINUTE_MS } from "./lib/time";
-import { icsEvent, mailHeader, phoneFinding, triaged as triagedValidator } from "./lib/validators";
+import {
+  appointmentDetails as appointmentDetailsValidator,
+  icsEvent,
+  mailHeader,
+  phoneFinding,
+  triaged as triagedValidator,
+} from "./lib/validators";
 import type { PhoneFinding } from "./lib/validators";
 
-export const MAX_TRIAGE_ATTEMPTS = 10;
 const LEASE_MS = 10 * MINUTE_MS;
 const SWEEP_BATCH = 100;
 const MAX_NAME = 120;
@@ -99,11 +113,8 @@ function storedHeader(header: MailHeader): MailHeader {
 }
 
 async function mailboxOf(ctx: QueryCtx, item: Doc<"mailItems">): Promise<Doc<"mailboxes"> | null> {
-  const mailbox = await ctx.db
-    .query("mailboxes")
-    .withIndex("by_household", (q) => q.eq("householdId", item.householdId))
-    .unique();
-  return mailbox?.accountEmail === item.account ? mailbox : null;
+  const mailbox = await householdMailbox(ctx, item.householdId);
+  return mailbox !== null && isFromMailbox(item, mailbox) ? mailbox : null;
 }
 
 async function readiness(ctx: QueryCtx, item: Doc<"mailItems">): Promise<Readiness> {
@@ -115,12 +126,8 @@ async function readiness(ctx: QueryCtx, item: Doc<"mailItems">): Promise<Readine
   return { kind: "ready", household, mailbox };
 }
 
-function attemptsUsedUp(item: Doc<"mailItems">): boolean {
-  return item.attempt - (item.heldClaims ?? 0) >= MAX_TRIAGE_ATTEMPTS;
-}
-
-async function failOrphan(ctx: MutationCtx, itemId: Id<"mailItems">): Promise<void> {
-  await ctx.db.patch(itemId, { state: "failed", leaseUntil: undefined });
+async function failOrphan(ctx: MutationCtx, item: Doc<"mailItems">): Promise<void> {
+  await settleUnread(ctx, item, Date.now(), { state: "failed" });
 }
 
 export const claimItem = internalMutation({
@@ -130,7 +137,7 @@ export const claimItem = internalMutation({
     if (!item || item.state !== "queued") return { kind: "skip", reason: "not queued" };
     const ready = await readiness(ctx, item);
     if (ready.kind === "orphan") {
-      await failOrphan(ctx, itemId);
+      await failOrphan(ctx, item);
       return { kind: "skip", reason: "mailbox gone" };
     }
     if (ready.kind === "waits") return { kind: "skip", reason: ready.reason };
@@ -179,11 +186,8 @@ export const releaseClaim = internalMutation({
     const item = await ctx.db.get(itemId);
     if (!holdsClaim(item, attempt)) return null;
     const now = Date.now();
-    await ctx.db.patch(itemId, {
-      state: "queued",
-      leaseUntil: now + TRIAGE_PICKUP_MS,
-      ...((await claimWasHeld(ctx, release)) ? { heldClaims: (item.heldClaims ?? 0) + 1 } : {}),
-    });
+    const allowance = (await claimWasHeld(ctx, release)) ? "refund" : "spend";
+    await requeue(ctx, item, now, { allowance, withJob: false });
     return null;
   },
 });
@@ -191,14 +195,10 @@ export const releaseClaim = internalMutation({
 export const closeUnread = internalMutation({
   args: { itemId: v.id("mailItems"), attempt: v.number(), rule: unreadRule },
   handler: async (ctx, { itemId, attempt, rule }): Promise<boolean> => {
-    if (!holdsClaim(await ctx.db.get(itemId), attempt)) return false;
-    await ctx.db.patch(itemId, {
-      state: "done",
-      leaseUntil: undefined,
-      settledAt: Date.now(),
-      rule,
-      effects: [],
-    });
+    const item = await ctx.db.get(itemId);
+    if (!holdsClaim(item, attempt)) return false;
+    const now = Date.now();
+    await settleUnread(ctx, item, now, { state: "done", settledAt: now, rule, effects: [] });
     return true;
   },
 });
@@ -213,86 +213,104 @@ export const recordParsed = internalMutation({
   handler: async (
     ctx,
     { itemId, attempt, icsKey: inviteKey, ...header },
-  ): Promise<{ known: KnownInvite | null } | null> => {
+  ): Promise<{ known: KnownInvite | null; trusted: boolean } | null> => {
     const item = await ctx.db.get(itemId);
     if (!holdsClaim(item, attempt)) return null;
     const stored = storedHeader(header);
     await ctx.db.patch(itemId, stored);
     const link =
       inviteKey === null ? null : await senderLink(ctx, item.householdId, stored.sender, inviteKey);
-    return { known: knownInvite(link) };
+    const trust = await trustIn(ctx, item.householdId, stored.sender);
+    if (await waitsItsTurn(ctx, item, stored.receivedAt, trust)) return null;
+    return { known: knownInvite(link), trusted: trust !== null };
   },
 });
 
 const triageInput = v.object({
   itemId: v.id("mailItems"),
   attempt: v.number(),
+  trusted: v.boolean(),
   ics: v.union(v.null(), icsEvent),
+  details: v.union(v.null(), appointmentDetailsValidator),
   triaged: triagedValidator,
   phone: v.union(v.null(), phoneFinding),
 });
 
-type TriageInput = Infer<typeof triageInput>;
-
-interface Planned extends LoadedFacts {
+interface Applicable {
+  kind: "applicable";
   item: Doc<"mailItems">;
+  header: MailHeader;
   household: Doc<"households">;
+  trust: Doc<"trustedSenders"> | null;
 }
 
-async function planned(
+async function applicable(
   ctx: QueryCtx,
-  { itemId, attempt, ics, triaged }: TriageInput,
-  now: number,
-): Promise<Planned | "lost" | "mailbox_gone"> {
+  itemId: Id<"mailItems">,
+  attempt: number,
+): Promise<Applicable | { kind: "lost" } | { kind: "mailbox_gone"; item: Doc<"mailItems"> }> {
   const item = await ctx.db.get(itemId);
-  if (!holdsClaim(item, attempt)) return "lost";
+  if (!holdsClaim(item, attempt)) return { kind: "lost" };
   const header = recordedHeader(item);
   if (header === null) {
     throw new Error("Mail triage was applied before recordParsed stored the email's header");
   }
   const household = await ctx.db.get(item.householdId);
-  if (!household || !(await mailboxOf(ctx, item))) return "mailbox_gone";
-  const loaded = await loadFacts(ctx, { household, header, now, verdict: triaged.verdict, ics });
-  return { item, household, ...loaded };
+  if (!household || !(await mailboxOf(ctx, item))) return { kind: "mailbox_gone", item };
+  const trust = await trustIn(ctx, household._id, header.sender);
+  return { kind: "applicable", item, header, household, trust };
+}
+
+function keepsFirstReading(item: Doc<"mailItems">, { reading }: Triaged, clock: Clock): boolean {
+  return wasJudged(item) && (reading === null || isPast(reading, clock));
 }
 
 export const applyTriage = internalMutation({
   args: triageInput.fields,
   handler: async (ctx, input): Promise<Applied> => {
     const now = Date.now();
-    const ready = await planned(ctx, input, now);
-    if (ready === "lost") return "lost";
-    if (ready === "mailbox_gone") {
-      await failOrphan(ctx, input.itemId);
+    const { triaged, phone, ics, details } = input;
+    const ready = await applicable(ctx, input.itemId, input.attempt);
+    if (ready.kind === "lost") return "lost";
+    if (ready.kind === "mailbox_gone") {
+      await failOrphan(ctx, ready.item);
       return "lost";
     }
-    const { item, household, facts, events } = ready;
-    const { triaged, phone } = input;
+    const { item, header, household, trust } = ready;
+    const trusted = trust !== null;
+    if (await waitsItsTurn(ctx, item, header.receivedAt, trust)) return "lost";
+    if (trusted !== input.trusted) {
+      await requeue(ctx, item, now, { allowance: "refund", withJob: true });
+      return "lost";
+    }
+    const { verdict, reading } = triaged;
+    if (keepsFirstReading(item, triaged, { now, timezone: household.timezone })) {
+      await settleItem(ctx, item, now, { state: "done", reading });
+      return "applied";
+    }
+    const isReread = wasJudged(item);
+    const sources = { household, header, now, verdict, ics, details, trusted, isReread };
+    const { facts, events } = await loadFacts(ctx, sources);
     const plan = planWithRule(triaged, facts);
+    await ctx.db.patch(item._id, { caregiverPost: undefined });
     const effects = await carryOut({ ctx, household, item, facts, events }, plan.effects);
     if (phone !== null && phone.offer !== null) {
-      const { sender, subject, receivedAt } = facts;
       const alreadyPushed = effects.some((e) => "pushed" in e && e.pushed);
-      const header = { sender, subject, receivedAt };
       const scope = { ctx, household, item, header, alreadyPushed, now };
       effects.push(...(await offerPhone(scope, phone.offer)));
     }
-    await ctx.db.patch(item._id, {
+    await settleItem(ctx, item, now, {
       state: "done",
-      leaseUntil: undefined,
-      verdict: triaged.verdict.kind,
+      verdict: verdict.kind,
       rule: plan.rule,
       judgeRule: triaged.rule,
       judgeAnswers: triaged.answers ?? undefined,
+      reading,
       phoneRule: phone?.rule,
       effects,
       settledAt: now,
       escalatedAt: effects.some((e) => e.kind === "escalated") ? now : undefined,
-      calendarChangedAt: effects.some(
-        (e) => e.kind === "event_added" || e.kind === "event_rescheduled",
-      )
-        ? now
-        : undefined,
+      calendarChangedAt: plan.countsTowardDailyLimit ? now : undefined,
       classifier: triaged.classifier,
     });
     return effects.some((e) => e.kind === "told_caregivers" || e.kind === "escalated")
@@ -315,9 +333,9 @@ export const replaceSummary = internalMutation({
     if (caregiverPost === undefined) return false;
     const post = await ctx.db.get(caregiverPost.postId);
     if (post?.kind !== "mail" || post.mailItemId !== itemId) return false;
-    await ctx.db.patch(post._id, {
-      body: caregiverMessage(ics, caregiverPost.line, summary).body,
-    });
+    const message = caregiverMessage(ics, caregiverPost.line, summary);
+    await ctx.db.patch(post._id, { body: message.body });
+    await ctx.db.patch(itemId, { caregiverPost: { ...caregiverPost, summary: message.summary } });
     return true;
   },
 });
@@ -420,13 +438,20 @@ async function triageClaimed(
     icsKey: email.ics === null ? null : icsKey(email.ics),
   });
   if (parsed === null) return { outcome: "lost", used: ["gmail"] };
-  const triaged = await triageEmail(email, { now: claim.now, timezone }, parsed.known, askJev);
+  const { known, trusted } = parsed;
+  const clock = { now: claim.now, timezone };
+  const triaged = await triageEmail(email, clock, known, trusted, askJev);
   const used: HoldService[] = triaged.answers === null ? ["gmail"] : ["gmail", "jev"];
-  const phone = await findPhone(ctx, itemId, email, triaged, claim.isLastAttempt);
+  const [details, phone] = await Promise.all([
+    trusted ? appointmentDetails(email, triaged.verdict, timezone) : null,
+    findPhone(ctx, itemId, email, triaged, claim.isLastAttempt),
+  ]);
   const applied: Applied = await ctx.runMutation(internal.mailTriage.applyTriage, {
     itemId,
     attempt,
+    trusted,
     ics: email.ics,
+    details,
     triaged,
     phone,
   });
@@ -475,7 +500,7 @@ async function enqueueNextClaim(ctx: MutationCtx): Promise<void> {
     .take(SWEEP_BATCH);
   for (const row of rows) {
     const ready = await readiness(ctx, row);
-    if (ready.kind === "orphan") await failOrphan(ctx, row._id);
+    if (ready.kind === "orphan") await failOrphan(ctx, row);
     if (ready.kind !== "ready") continue;
     if (attemptsUsedUp(row)) {
       await failUnread(ctx, row);
@@ -497,14 +522,17 @@ export const probeAgain = internalMutation({
 
 async function failUnread(ctx: MutationCtx, item: Doc<"mailItems">): Promise<void> {
   const now = Date.now();
-  await ctx.db.patch(item._id, { state: "failed", leaseUntil: undefined, settledAt: now });
   const household = await ctx.db.get(item.householdId);
   if (household) {
     await postMail(ctx, household, item, unreadPost(item), now);
   }
+  await settleUnread(ctx, item, now, { state: "failed", settledAt: now });
 }
 
 function unreadPost(item: Doc<"mailItems">): string {
+  if (wasJudged(item)) {
+    return "Sunny tried to read this email again and could not, so it changed nothing. Please look at it in Gmail.";
+  }
   return recordedHeader(item) === null
     ? "Sunny could not read an email. Please look at the inbox in Gmail."
     : "Sunny could not read an email. Please look at it in Gmail.";
@@ -541,13 +569,12 @@ async function requeueOverdue(
     }
     const ready = await readiness(ctx, row);
     if (ready.kind === "orphan") {
-      await failOrphan(ctx, row._id);
+      await failOrphan(ctx, row);
       continue;
     }
-    await ctx.db.patch(row._id, { state: "queued", leaseUntil: now + TRIAGE_PICKUP_MS });
-    if (queued >= enqueues || ready.kind === "waits") continue;
-    await enqueueTriage(ctx, row._id);
-    queued += 1;
+    const withJob = queued < enqueues && ready.kind === "ready";
+    await requeue(ctx, row, now, { allowance: "spend", withJob });
+    if (withJob) queued += 1;
   }
   return queued;
 }

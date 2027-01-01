@@ -1,7 +1,7 @@
 import ICAL from "ical.js";
 import { MAX_EVENT_MINUTES, MAX_EVENT_PLACE, MAX_EVENT_TITLE } from "./eventLimits";
 import { appointmentIdentity } from "./eventTitles";
-import { timedFetch } from "./http";
+import { plainHttpsUrl, timedFetch } from "./http";
 import type { TimedResponse } from "./http";
 import { clip, oneLine } from "./text";
 import { addDays, dayRange, localDate, localTime, minutes, zonedInstant } from "./time";
@@ -29,19 +29,9 @@ export class FeedUnavailable extends Error {
 }
 
 export function icloudFeedUrl(link: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(link.trim().replace(/^webcal:/i, "https:"));
-  } catch {
-    return null;
-  }
+  const url = plainHttpsUrl(link.trim().replace(/^webcal:/i, "https:"));
   const accepted =
-    url.protocol === "https:" &&
-    ICLOUD_HOST.test(url.hostname) &&
-    url.port === "" &&
-    url.username === "" &&
-    url.password === "" &&
-    url.pathname.startsWith(PUBLISHED_PATH);
+    url !== null && ICLOUD_HOST.test(url.hostname) && url.pathname.startsWith(PUBLISHED_PATH);
   return accepted ? url.href : null;
 }
 

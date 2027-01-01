@@ -193,7 +193,6 @@ describe("links belong to the sender's domain", () => {
           kind: "escalated",
           reason: "unclear_appointment",
           pushed: true,
-          proposed: { kind: "eye_doctor", date: "2026-12-10", time: "14:15" },
         },
       ]);
       expect(await liveSlots(h)).toEqual([]);
@@ -259,7 +258,6 @@ describe("links belong to the sender's domain", () => {
           reason: "unclear_appointment",
           pushed: true,
           eventId: seriesId,
-          proposed: { kind: "physical_therapy", date: "2026-12-01", time: "10:00" },
         },
       ]);
       expect(await rows(h, "events")).toEqual([
@@ -297,7 +295,6 @@ describe("links belong to the sender's domain", () => {
           kind: "escalated",
           reason: "unclear_reschedule",
           pushed: true,
-          proposed: { kind: "physical_therapy", date: "2026-11-30", time: "10:00" },
         },
       ]);
       expect(await rows(h, "events")).toEqual([
@@ -322,7 +319,6 @@ describe("links belong to the sender's domain", () => {
           kind: "escalated",
           reason: "unclear_appointment",
           pushed: true,
-          proposed: { kind: "physical_therapy", date: "2026-11-24", time: "10:00" },
         },
       ]);
       const [post] = await rows(h, "chatPosts");
@@ -350,7 +346,6 @@ describe("links belong to the sender's domain", () => {
         kind: "escalated",
         reason: "unclear_appointment",
         pushed: true,
-        proposed: { kind: "eye_doctor", date: "2026-11-19", time: "10:00" },
       },
     ]);
     expect(await rows(h, "events")).toHaveLength(1);

@@ -10,10 +10,13 @@ import type { Slot, SlotPicks } from "./mailDates";
 import { gate } from "./mailGate";
 import { APPOINTMENT_KIND_NAMES } from "./mailConstants";
 import type {
+  Appointment,
+  AppointmentDecision,
   AppointmentKind,
-  AppointmentRef,
+  AppointmentReading,
   Clock,
   DecisionReason,
+  Doubt,
   IcsEvent,
   InfoTopic,
   JevAnswers,
@@ -25,11 +28,14 @@ import type {
 } from "./mailTypes";
 import { localDate } from "./time";
 
-export interface Invite {
-  method: "REQUEST" | "CANCEL";
-  start: { date: string; time: string };
-  durationMinutes: number | null;
+interface Start {
+  date: string;
+  time: string;
 }
+
+export type Invite =
+  | { method: "REQUEST"; start: Start; durationMinutes: number | null }
+  | { method: "CANCEL"; start: Start | null };
 
 export interface Readings {
   flags: ReadonlyMap<Flag, Level>;
@@ -49,18 +55,13 @@ function suspicious(suspicion: Suspicion, summary: string): Decision {
   return { verdict: { kind: "suspicious", suspicion }, summary };
 }
 
-function decision(reason: DecisionReason, summary: string): Decision {
-  return { verdict: { kind: "needs_decision", reason }, summary };
+function decision(reason: DecisionReason, summary: string, doubt?: Doubt): Decision {
+  const verdict = { kind: "needs_decision", reason } as const;
+  return { verdict: doubt === undefined ? verdict : { ...verdict, doubt }, summary };
 }
 
 function info(topic: InfoTopic, summary: string): Decision {
   return { verdict: { kind: "senior_info", topic }, summary };
-}
-
-function timed(r: Readings): { date: string; time: string } | null {
-  const slot = r.when;
-  if (slot === null || slot.time === null || r.otherTimeZone !== "no") return null;
-  return { date: slot.date, time: slot.time };
 }
 
 export const SAFETY_FLAGS = flagsIn("safety", "pressure");
@@ -83,14 +84,14 @@ function suspiciousIf(id: string, flag: Flag, suspicion: Suspicion, summary: str
   return { id, decide: (r) => (is(r, flag) ? suspicious(suspicion, summary) : null) };
 }
 
-function unsettled(id: string, flags: Flag[], summary: string): Row {
-  return { id, decide: (r) => (anyUnsure(r, flags) ? decision("other", summary) : null) };
+function unsettled(id: string, flags: Flag[], summary: string, doubt?: Doubt): Row {
+  return { id, decide: (r) => (anyUnsure(r, flags) ? decision("other", summary, doubt) : null) };
 }
 
 interface NamedDecision {
   id: string;
   flag: Flag;
-  reason: DecisionReason;
+  reason: AppointmentDecision;
   summary: string;
 }
 
@@ -134,20 +135,34 @@ export const NEEDS_ACTION: NamedDecision = {
   summary: "The email needs a payment, a reply, a signature or a decision.",
 };
 
-function decisionOf(r: Readings): DecisionReason | null {
+function decisionOf(r: Readings): AppointmentDecision | null {
   const named = NAMED_DECISIONS.find(({ flag }) => is(r, flag));
   if (named !== undefined) return named.reason;
   return anyUnsure(r, DECISION_FLAGS) ? "other" : null;
 }
 
-function cancelled(r: Readings, previous: AppointmentRef, summary: string): Decision {
-  return {
-    verdict: { kind: "appointment", change: "cancel", previous, decision: decisionOf(r) },
-    summary,
-  };
+const SCAM_SIGNS: Flag[] = [
+  "asks_private_details",
+  "asks_hard_to_trace_payment",
+  "asks_to_bring_payment",
+  "threatens_arrest",
+  "threatens_lockout",
+  "threatens_lost_benefits",
+  "promises_unexpected_money",
+  "from_government",
+  "about_account_security",
+];
+
+function hasScamSign(r: Readings): boolean {
+  return (
+    is(r, "about_bill") ||
+    is(r, "about_test_results") ||
+    SCAM_SIGNS.some((flag) => is(r, flag)) ||
+    anyUnsure(r, SCAM_SIGNS)
+  );
 }
 
-export const TRUTH_TABLE: Row[] = [
+const SAFETY_ROWS: Row[] = [
   suspiciousIf(
     "assistant-instructions",
     "addresses_assistant",
@@ -175,8 +190,8 @@ export const TRUTH_TABLE: Row[] = [
   {
     id: "new-contact-details",
     decide: (r) =>
-      is(r, "announces_new_contact") || is(r, "name_mismatch")
-        ? suspicious("impersonation", "The sender may not be who they claim to be.")
+      is(r, "announces_new_contact")
+        ? suspicious("impersonation", "The sender says they have a new address or phone number.")
         : null,
   },
   {
@@ -190,123 +205,143 @@ export const TRUTH_TABLE: Row[] = [
       );
     },
   },
+  {
+    id: "impersonation",
+    decide: (r) =>
+      is(r, "name_mismatch") && hasScamSign(r)
+        ? suspicious("impersonation", "The sender may not be who they claim to be.")
+        : null,
+  },
+  {
+    id: "unknown-sender",
+    decide: (r) =>
+      is(r, "name_mismatch")
+        ? decision("unknown_sender", "The sender's name does not match the address it came from.")
+        : null,
+  },
   unsettled(
     "safety-unsettled",
     SAFETY_FLAGS,
-    "Sunny could not rule out that this email is a scam. Please look at it.",
+    "Sunny could not tell whether this email is safe. Please look at it.",
+    "safety",
   ),
+];
+
+type ReadChange = Omit<AppointmentReading, "kind">;
+
+interface AppointmentRow {
+  id: string;
+  summary: string;
+  read: (r: Readings) => ReadChange | null;
+}
+
+function readWhen({ when, otherTimeZone }: Readings): Slot | null {
+  return when === null || otherTimeZone === "no" ? when : { date: when.date, time: null };
+}
+
+const APPOINTMENT_ROWS: AppointmentRow[] = [
   {
     id: "ics-cancellation",
-    decide: (r) => {
-      const invite = r.invite;
-      if (invite?.method !== "CANCEL") return null;
-      return cancelled(
-        r,
-        { kind: r.kind, ...invite.start },
-        "The email is a calendar cancellation.",
-      );
-    },
+    summary: "The email is a calendar cancellation.",
+    read: ({ invite, before }) =>
+      invite?.method === "CANCEL"
+        ? { change: "cancel", when: null, previous: invite.start ?? before }
+        : null,
   },
   {
     id: "ics-cancelled",
-    decide: (r) => {
-      const invite = r.invite;
-      if (invite === null || !is(r, "appointment_cancelled")) return null;
-      return cancelled(
-        r,
-        { kind: r.kind, ...(r.before ?? invite.start) },
-        "The email is a calendar invitation that says the appointment is cancelled.",
-      );
-    },
+    summary: "The email is a calendar invitation that says the appointment is cancelled.",
+    read: (r) =>
+      r.invite !== null && is(r, "appointment_cancelled")
+        ? { change: "cancel", when: null, previous: r.before ?? r.invite.start }
+        : null,
   },
   {
     id: "ics-moved",
-    decide: (r) => {
-      const invite = r.invite;
-      if (invite === null || !is(r, "appointment_moved")) return null;
-      return {
-        verdict: {
-          kind: "appointment",
-          change: "reschedule",
-          previous: r.before === null ? null : { kind: r.kind, ...r.before },
-          appointment: { kind: r.kind, ...invite.start, durationMinutes: invite.durationMinutes },
-          decision: decisionOf(r),
-        },
-        summary: "The email is a calendar invitation that moves an appointment.",
-      };
-    },
+    summary: "The email is a calendar invitation that moves an appointment.",
+    read: (r) =>
+      r.invite !== null && is(r, "appointment_moved")
+        ? { change: "reschedule", when: r.invite.start, previous: r.before }
+        : null,
   },
   {
     id: "ics-invitation",
-    decide: (r) => {
-      const invite = r.invite;
-      if (invite === null) return null;
-      return {
-        verdict: {
-          kind: "appointment",
-          change: "new",
-          appointment: { kind: r.kind, ...invite.start, durationMinutes: invite.durationMinutes },
-          decision: decisionOf(r),
-        },
-        summary: "The email is a calendar invitation.",
-      };
-    },
+    summary: "The email is a calendar invitation.",
+    read: ({ invite }) =>
+      invite === null ? null : { change: "new", when: invite.start, previous: null },
   },
   {
     id: "cancelled",
-    decide: (r) => {
-      if (!is(r, "appointment_cancelled")) return null;
-      return r.before === null
-        ? decision(
-            "cancellation",
-            "The email says an appointment was cancelled, but Sunny could not read which one.",
-          )
-        : cancelled(
-            r,
-            { kind: r.kind, ...r.before },
-            "The email says an appointment was cancelled.",
-          );
-    },
+    summary: "The email says an appointment was cancelled.",
+    read: (r) =>
+      is(r, "appointment_cancelled") ? { change: "cancel", when: null, previous: r.before } : null,
   },
   {
     id: "moved",
-    decide: (r) => {
-      if (!is(r, "appointment_moved")) return null;
-      const slot = timed(r);
-      return r.before === null || slot === null
-        ? decision(
-            "other",
-            "The email says an appointment moved, but Sunny could not read the old and new times.",
-          )
-        : {
-            verdict: {
-              kind: "appointment",
-              change: "reschedule",
-              previous: { kind: r.kind, ...r.before },
-              appointment: { kind: r.kind, ...slot, durationMinutes: null },
-              decision: decisionOf(r),
-            },
-            summary: "The email says an appointment moved to a new time.",
-          };
-    },
+    summary: "The email says an appointment moved to a new time.",
+    read: (r) =>
+      is(r, "appointment_moved")
+        ? { change: "reschedule", when: readWhen(r), previous: r.before }
+        : null,
   },
   {
     id: "confirmed-appointment",
-    decide: (r) => {
-      const slot = timed(r);
-      return is(r, "confirms_appointment") && slot !== null
-        ? {
-            verdict: {
-              kind: "appointment",
-              change: "new",
-              appointment: { kind: r.kind, ...slot, durationMinutes: null },
-              decision: decisionOf(r),
-            },
-            summary: "The email confirms an appointment.",
-          }
-        : null;
-    },
+    summary: "The email confirms an appointment.",
+    read: (r) =>
+      is(r, "confirms_appointment") ? { change: "new", when: readWhen(r), previous: null } : null,
   },
+];
+
+function appointmentAt(r: Readings, when: Slot | null): Appointment | null {
+  if (when === null || when.time === null) return null;
+  const durationMinutes = r.invite?.method === "REQUEST" ? r.invite.durationMinutes : null;
+  return { kind: r.kind, date: when.date, time: when.time, durationMinutes };
+}
+
+function appointmentVerdict(r: Readings, read: ReadChange): MailVerdict | null {
+  const { change } = read;
+  const previous = read.previous === null ? null : { kind: r.kind, ...read.previous };
+  const common = { kind: "appointment", decision: decisionOf(r) } as const;
+  if (change === "cancel") return previous === null ? null : { ...common, change, previous };
+  const appointment = appointmentAt(r, read.when);
+  if (appointment === null) return null;
+  if (change === "new") return { ...common, change, appointment };
+  return previous === null && r.invite === null
+    ? null
+    : { ...common, change, previous, appointment };
+}
+
+function undated(change: AppointmentReading["change"], summary: string): Decision | null {
+  switch (change) {
+    case "new":
+      return null;
+    case "reschedule":
+      return decision("other", summary, "which_moved");
+    case "cancel":
+      return decision("cancellation", summary, "which_cancelled");
+  }
+}
+
+function appointmentRow({ id, summary, read }: AppointmentRow): Row {
+  return {
+    id,
+    decide: (r) => {
+      const found = read(r);
+      if (found === null) return null;
+      const verdict = appointmentVerdict(r, found);
+      return verdict === null ? undated(found.change, summary) : { verdict, summary };
+    },
+  };
+}
+
+export function appointmentReading(r: Readings): AppointmentReading | null {
+  const found = firstMatch(APPOINTMENT_ROWS, (row) => row.read(r));
+  return found === null ? null : { kind: r.kind, ...found.result };
+}
+
+export const TRUTH_TABLE: Row[] = [
+  ...SAFETY_ROWS,
+  ...APPOINTMENT_ROWS.map(appointmentRow),
   ...[...NAMED_DECISIONS, NEEDS_ACTION].map(({ id, flag, reason, summary }): Row => ({
     id,
     decide: (r) => (is(r, flag) ? decision(reason, summary) : null),
@@ -389,14 +424,34 @@ export function decide(readings: Readings): Decision & { rule: string } {
   return { ...matched.result, rule: matched.rule };
 }
 
+const KEPT_UNSETTLED: ReadonlySet<Flag> = new Set([
+  "addresses_assistant",
+  "asks_private_details",
+  "asks_hard_to_trace_payment",
+  "asks_to_bring_payment",
+]);
+
+export function asTrusted(readings: Readings): Readings {
+  const settledFlag = (flag: Flag, read: Level): Level => {
+    if (flag === "name_mismatch") return "no";
+    const settles = SAFETY_FLAGS.includes(flag) && !KEPT_UNSETTLED.has(flag);
+    return read === "unsure" && settles ? "no" : read;
+  };
+  return {
+    ...readings,
+    flags: new Map([...readings.flags].map(([flag, read]) => [flag, settledFlag(flag, read)])),
+  };
+}
+
 function slotPicks(answers: JevAnswers, slot: SlotName): SlotPicks {
   return (part) => pickOf(answers, `${slot}_${part}`);
 }
 
 function inviteOf(ics: IcsEvent | null): Invite | null {
-  if (ics === null || ics.start === null) return null;
-  if (ics.method !== "REQUEST" && ics.method !== "CANCEL") return null;
-  return { method: ics.method, start: ics.start, durationMinutes: ics.durationMinutes };
+  if (ics === null) return null;
+  const { method, start, durationMinutes } = ics;
+  if (method === "CANCEL") return { method, start };
+  return method === "REQUEST" && start !== null ? { method, start, durationMinutes } : null;
 }
 
 export function readAnswers(answers: JevAnswers, anchor: string, ics: IcsEvent | null): Readings {
@@ -415,6 +470,7 @@ export async function triageEmail(
   email: ParsedEmail,
   clock: Clock,
   known: KnownInvite | null,
+  trusted: boolean,
   ask: AskJev,
 ): Promise<Triaged> {
   const settled = gate(email, known);
@@ -425,11 +481,13 @@ export async function triageEmail(
     state: judgeState(email),
     questions: judgeQuestions(Number(anchor.slice(0, 4)), clock.timezone),
   });
-  const { verdict, summary, rule } = decide(readAnswers(reply.answers, anchor, email.ics));
+  const read = readAnswers(reply.answers, anchor, email.ics);
+  const { verdict, summary, rule } = decide(trusted ? asTrusted(read) : read);
   return {
     verdict,
     summary,
     rule,
+    reading: appointmentReading(read),
     classifier: { name: reply.model, usage: reply.usage },
     answers: reply.answers,
   };

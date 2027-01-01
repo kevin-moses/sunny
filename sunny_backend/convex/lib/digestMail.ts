@@ -64,7 +64,9 @@ function postGroup(item: Doc<"mailItems">): MailGroup {
   if (escalated === undefined) return "updates";
   if (item.verdict !== "needs_decision") return "needs";
   if (escalated.reason === "account_or_credentials") return "accounts";
-  const unsure = escalated.reason === "other" && item.judgeRule !== NEEDS_ACTION.id;
+  const unsure =
+    escalated.reason === "unknown_sender" ||
+    (escalated.reason === "other" && item.judgeRule !== NEEDS_ACTION.id);
   return unsure ? "unsure" : "needs";
 }
 

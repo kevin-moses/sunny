@@ -1,13 +1,17 @@
 import type { Infer } from "convex/values";
 import {
+  APPOINTMENT_DECISIONS,
   APPOINTMENT_KIND_NAMES,
   DECISION_REASONS,
+  DOUBTS,
   ESCALATION_REASONS,
   INFO_TOPICS,
   SUSPICIONS,
 } from "./mailConstants";
 import type {
   appointment,
+  appointmentDetails,
+  appointmentReading,
   appointmentRef,
   calendarEventFact,
   displayHeader,
@@ -17,7 +21,6 @@ import type {
   mailHeader,
   mailSender,
   mailVerdict,
-  proposed,
   triaged,
   usage,
 } from "./validators";
@@ -40,7 +43,17 @@ export type JevAnswers = Infer<typeof jevAnswers>;
 
 export type Triaged = Infer<typeof triaged>;
 
-export type Proposed = Infer<typeof proposed>;
+export type AppointmentReading = Infer<typeof appointmentReading>;
+
+export type AppointmentDetails = Infer<typeof appointmentDetails>;
+
+export interface EventDetails extends AppointmentDetails {
+  date: string;
+  time: string;
+}
+
+export type CalendarLink =
+  { kind: "file"; url: string } | { kind: "template"; details: EventDetails };
 
 export interface KnownInvite {
   sequence: number;
@@ -58,6 +71,7 @@ export interface ParsedEmail {
   receivedAt: number;
   text: string;
   ics: IcsEvent | null;
+  calendarLinks: CalendarLink[];
 }
 
 export interface Clock {
@@ -191,6 +205,10 @@ export const SENIOR_SENTENCES: Record<InfoTopic, string> = {
 
 export type DecisionReason = (typeof DECISION_REASONS)[number];
 
+export type Doubt = (typeof DOUBTS)[number];
+
+export type AppointmentDecision = (typeof APPOINTMENT_DECISIONS)[number];
+
 export type Suspicion = (typeof SUSPICIONS)[number];
 
 export const NO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
@@ -201,13 +219,21 @@ export interface PolicyFacts {
   now: number;
   timezone: string;
   sender: MailSender;
+  trusted: boolean;
   subject: string;
   receivedAt: number;
   ics: IcsEvent | null;
+  details: AppointmentDetails | null;
   events: CalendarEventFact[];
   linked: LinkedEvent | null;
+  earlier: EarlierEvent | null;
   calendarChangesToday: number;
   seniorNotesToday: number;
+}
+
+export interface EarlierEvent {
+  title: string;
+  now: { date: string; time: string } | null;
 }
 
 export type LinkMaker = "this_address" | "another_address";
@@ -221,6 +247,7 @@ export type EscalationReason = (typeof ESCALATION_REASONS)[number];
 export interface CaregiverMessage {
   body: string;
   notice: string;
+  summary: string;
 }
 
 export type CaregiverPush = { push: false } | { push: true; title: string };
@@ -232,13 +259,16 @@ export type MailDraft =
       kind: "add_event";
       appointment: Appointment;
       appointmentKey: string;
+      place?: string;
     }
   | {
       kind: "reschedule_event";
       eventId: string;
       appointment: Appointment;
       appointmentKey: string;
+      place?: string;
     }
+  | { kind: "cancel_event"; eventId: string }
   | { kind: "already_on_calendar"; eventId: string; appointmentKey: string }
   | { kind: "senior_note"; text: string; expiresAt: number }
   | ({ kind: "tell_caregivers"; line: string } & CaregiverPush)
@@ -248,7 +278,6 @@ export type MailDraft =
       line: string;
       push: boolean;
       eventId: string | null;
-      proposed: Proposed | null;
     };
 
 export type MailEffect =

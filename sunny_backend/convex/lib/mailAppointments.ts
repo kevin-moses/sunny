@@ -22,6 +22,15 @@ export function checked(appointment: Appointment): CheckedAppointment {
   return appointment as CheckedAppointment;
 }
 
+interface TimedSlot {
+  date: string;
+  time: string;
+}
+
+export function sameSlot(a: TimedSlot, b: TimedSlot): boolean {
+  return a.date === b.date && a.time === b.time;
+}
+
 export function matchEvent(ref: AppointmentRef, events: CalendarEventFact[]): CalendarEventFact[] {
   return events.filter(
     (e) =>
@@ -31,9 +40,18 @@ export function matchEvent(ref: AppointmentRef, events: CalendarEventFact[]): Ca
   );
 }
 
+export function isBeyondFacts(date: string, { now, timezone }: Clock): boolean {
+  return daysBetween(localDate(now, timezone), date) > MAX_DAYS_AHEAD;
+}
+
 export function factsCover(date: string, clock: Clock): boolean {
-  const today = localDate(clock.now, clock.timezone);
-  return date >= today && daysBetween(today, date) <= MAX_DAYS_AHEAD;
+  return date >= localDate(clock.now, clock.timezone) && !isBeyondFacts(date, clock);
+}
+
+export function isPlausibleLength(minutes: number): boolean {
+  return (
+    Number.isInteger(minutes) && minutes >= MIN_DURATION_MINUTES && minutes <= MAX_DURATION_MINUTES
+  );
 }
 
 export function appointmentFields<A extends CheckedAppointment>(
@@ -43,14 +61,7 @@ export function appointmentFields<A extends CheckedAppointment>(
   const { date, time, durationMinutes } = appointment;
   if (zonedInstant(date, time, clock.timezone) < clock.now) return null;
   if (!factsCover(date, clock)) return null;
-  if (
-    durationMinutes !== null &&
-    (!Number.isInteger(durationMinutes) ||
-      durationMinutes < MIN_DURATION_MINUTES ||
-      durationMinutes > MAX_DURATION_MINUTES)
-  ) {
-    return null;
-  }
+  if (durationMinutes !== null && !isPlausibleLength(durationMinutes)) return null;
   return appointment;
 }
 

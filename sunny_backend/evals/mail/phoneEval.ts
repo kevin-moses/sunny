@@ -63,6 +63,7 @@ function emailOf(c: PhoneCase): ParsedEmail {
     receivedAt: 0,
     text: c.text,
     ics: null,
+    calendarLinks: [],
   };
 }
 

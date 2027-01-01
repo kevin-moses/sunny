@@ -339,9 +339,10 @@ export async function cancelEventCore(
   householdId: Id<"households">,
   eventId: Id<"events">,
   now: number,
+  cancelledByMail?: Id<"mailItems">,
 ): Promise<EventJson> {
   await loadLiveEvent(ctx, householdId, eventId);
-  await ctx.db.patch(eventId, { deletedAt: now });
+  await ctx.db.patch(eventId, { deletedAt: now, cancelledByMail });
   const event = (await ctx.db.get(eventId))!;
   await auditEvent(ctx, actor, "cancel", event);
   await queueEventSync(ctx, eventId);

@@ -25,7 +25,7 @@ export const INFO_TOPICS = [
   "personal_note",
 ] as const;
 
-export const DECISION_REASONS = [
+export const APPOINTMENT_DECISIONS = [
   "cancellation",
   "bill_or_payment",
   "account_or_credentials",
@@ -35,6 +35,10 @@ export const DECISION_REASONS = [
   "home_visit",
   "other",
 ] as const;
+
+export const DECISION_REASONS = [...APPOINTMENT_DECISIONS, "unknown_sender"] as const;
+
+export const DOUBTS = ["safety", "which_cancelled", "which_moved"] as const;
 
 export const SUSPICIONS = ["scam", "money_request", "credentials", "impersonation"] as const;
 

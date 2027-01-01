@@ -4,7 +4,7 @@ import { listTasksCore } from "../tasks";
 import { isAsNeededTask } from "./taskDraft";
 import { findMember, householdCaregivers } from "./access";
 import { isAnytimeTask } from "./anytime";
-import { domainOf } from "./mailParse";
+import { shownDomain } from "./mailProse";
 import { escalatedEffect } from "./mailFacts";
 import { MAX_CHARS } from "./digestText";
 import type { Escalated } from "./mailFacts";
@@ -15,6 +15,7 @@ import { DAY_MS, addDays, localDate, localDateTime, localTime, weekdayCodes } fr
 import { targetIsUnchanged } from "./phoneOffers";
 import { entriesInOrder } from "./profileReads";
 import { todayInstances } from "./today";
+import { trustIn } from "./trustedSenders";
 import type { TodayEntry } from "./today";
 
 const MAX_BRIEFING_TASKS = 30;
@@ -25,7 +26,7 @@ const MAIL_LOOKBACK_MS = 3 * DAY_MS;
 const MAX_BRIEFING_MAIL = 10;
 const MAX_BRIEFING_PHONES = 10;
 export const MAIL_HEADING =
-  "- Emails Sunny escalated to the caregivers in the last 3 days, from Sunny's records (received time, reason, mail_item_id, domain of the sender's address, matched event, proposed date and time):";
+  "- Emails Sunny escalated to the caregivers in the last 3 days, from Sunny's records (received time, reason, mail_item_id, domain of the sender's address and whether a caregiver trusts the sender, matched event, proposed date and time):";
 export const PHONE_HEADING =
   "- Phone numbers from emails that wait for a caregiver to press a button in this chat (the contact each one is for):";
 export const DIGEST_HEADING =
@@ -106,13 +107,6 @@ async function digestLines(
   return lines.length ? lines : ["  (none)"];
 }
 
-const SHOWN_DOMAIN = /^[a-z0-9.-]{1,253}$/;
-
-function senderDomain(row: Doc<"mailItems">): string {
-  const domain = domainOf(row.sender?.address ?? "");
-  return SHOWN_DOMAIN.test(domain) ? domain : "unknown";
-}
-
 function receivedStamp(row: Doc<"mailItems">, timezone: string): string {
   const { receivedAt } = row;
   if (receivedAt === undefined) return "unknown time";
@@ -125,15 +119,23 @@ async function mailLine(
   escalated: Escalated,
   timezone: string,
 ): Promise<string> {
-  const parts = [escalated.reason, `mail_item_id ${row._id}`, `sender domain ${senderDomain(row)}`];
+  const trust = row.sender === undefined ? null : await trustIn(ctx, row.householdId, row.sender);
+  const parts = [
+    escalated.reason,
+    `mail_item_id ${row._id}`,
+    `sender domain ${shownDomain(row.sender?.address ?? "")}`,
+    ...(trust === null ? [] : ["trusted sender"]),
+  ];
   const event = escalated.eventId === undefined ? null : await ctx.db.get(escalated.eventId);
   if (event !== null) {
     parts.push(
       `event_id ${event._id} ${JSON.stringify(joinLines(event.title))} on ${event.startsOn} at ${event.startTime}`,
     );
   }
-  if (escalated.proposed !== undefined) {
-    const { kind, date, time } = escalated.proposed;
+  const when = row.reading?.when;
+  if (row.reading && when && when.time !== null) {
+    const { kind } = row.reading;
+    const { date, time } = when;
     parts.push(
       `proposed ${JSON.stringify(appointmentTitle(kind, time))} (kind ${kind}) on ${date} at ${time}`,
     );

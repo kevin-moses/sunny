@@ -6,6 +6,8 @@ import { addEventCore, cancelEventCore, listOccurrencesCore, updateEventCore } f
 import type { AddEventArgs, EventChanges } from "../calendar";
 import { createTaskCore, listTasksCore, updateTaskCore } from "../tasks";
 import type { CreateTaskArgs, TaskChanges } from "../tasks";
+import { MAIL_TOOL_HANDLERS, MAIL_TOOLS } from "./agentMailTools";
+import type { MailToolName } from "./agentMailTools";
 import { SETUP_TOOL_HANDLERS, SETUP_TOOLS } from "./agentSetupTools";
 import type { SetupToolName } from "./agentSetupTools";
 import { isAnytimeTask } from "./anytime";
@@ -20,6 +22,7 @@ import {
   booleanField,
   changesOf,
   idField,
+  numberField,
   objectField,
   rejectUnknownKeys,
   stringField,
@@ -295,6 +298,7 @@ export const AGENT_TOOLS: NonNullable<Anthropic.Beta.Agents.AgentCreateParams["t
     },
   },
   ...SETUP_TOOLS,
+  ...MAIL_TOOLS,
 ];
 
 function stringListField(value: unknown, key: string): string[] {
@@ -302,18 +306,6 @@ function stringListField(value: unknown, key: string): string[] {
     throw appError("invalid", `${key} must be a list of strings`);
   }
   return value as string[];
-}
-
-function numberField(value: unknown, key: string, integer: boolean): number | null {
-  if (value === null) return null;
-  if (
-    typeof value !== "number" ||
-    !Number.isFinite(value) ||
-    (integer && !Number.isInteger(value))
-  ) {
-    throw appError("invalid", `${key} must be ${integer ? "a whole number" : "a number"}`);
-  }
-  return value;
 }
 
 function weekdaysField(value: unknown): number[] | null {
@@ -672,6 +664,7 @@ function leaveCardNote(
 
 type ToolName =
   | SetupToolName
+  | MailToolName
   | "get_tasks"
   | "add_task"
   | "update_task"
@@ -759,6 +752,7 @@ const TOOL_HANDLERS: Record<ToolName, ToolHandler> = {
   cancel_event: async (ctx, { householdId, actor, now }, input) =>
     await cancelEventCore(ctx, actor, householdId, idOf(ctx, "events", input), now),
   ...SETUP_TOOL_HANDLERS,
+  ...MAIL_TOOL_HANDLERS,
 };
 
 const WORDING_TOOLS: ReadonlySet<string> = new Set(["add_task", "update_task"]);
@@ -782,7 +776,7 @@ export async function executeAgentTool(
     const text = JSON.stringify(result);
     if (text.length > MAX_TOOL_RESULT_CHARS) {
       return {
-        text: `Error: The result is too large (${text.length} characters). Ask for something narrower: get_calendar a shorter date range; get_tasks without include_stopped, or with a type; get_knowledge with a kind.`,
+        text: `Error: The result is too large (${text.length} characters). Ask for something narrower: get_calendar a shorter date range; get_tasks without include_stopped, or with a type; get_knowledge with a kind; get_emails with fewer days.`,
         isError: true,
       };
     }
