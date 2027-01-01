@@ -56,9 +56,9 @@ function inviteAt({ date, time }: typeof PT_VISIT, sequence: number, method = "R
   return text.replace("METHOD:REQUEST", `METHOD:${method}`);
 }
 
-async function addVisitByHand(h: MailHousehold): Promise<Id<"events">> {
+async function addByHand(h: MailHousehold, title: string): Promise<Id<"events">> {
   return await h.t.run(async (ctx) => {
-    const fields = { title: "Physical therapy", onDate: PT_VISIT.date, startTime: PT_VISIT.time };
+    const fields = { title, onDate: PT_VISIT.date, startTime: PT_VISIT.time };
     return (await addEventCore(ctx, { kind: "agent" }, h.householdId, fields, NOW)).eventId;
   });
 }
@@ -228,7 +228,7 @@ describe("mail that arrives while the earlier emails are read again", () => {
 describe("a visit a caregiver took off or moved", () => {
   async function confirmedByHand() {
     const inbox = openInbox(await setup());
-    const eventId = await addVisitByHand(inbox.h);
+    const eventId = await addByHand(inbox.h, "Physical therapy");
     const first = await readBefore(inbox, "confirm", confirms(), "needs_decision");
     return { inbox, eventId, first };
   }
@@ -275,6 +275,25 @@ describe("a visit a caregiver took off or moved", () => {
     await readQueueInOrder(inbox);
     expect(await calendar(inbox)).toEqual([]);
     expect((await item(h, reminder._id)).rule).toBe("new-changed-before");
+  });
+
+  test("is not added again from a confirmation older than the sender's cancellation", async () => {
+    const inbox = openInbox(await setup());
+    const { h } = inbox;
+    await trust(inbox, (await read(inbox, "past", confirms(PAST)))._id);
+    await readQueueInOrder(inbox);
+    const lunch = await addByHand(h, "Lunch");
+    const confirmation = await read(inbox, "confirm", confirms());
+    expect(confirmation.rule).toBe("new-conflict");
+    await h.t.run(
+      async (ctx) => await cancelEventCore(ctx, { kind: "agent" }, h.householdId, lunch, NOW),
+    );
+    await addByHand(h, "Physical therapy");
+    expect((await read(inbox, "cancel", cancels())).rule).toBe("cancel-remove");
+    await trust(inbox, confirmation._id);
+    expect(await readQueueInOrder(inbox)).toContain("confirm");
+    expect(await calendar(inbox)).toEqual([]);
+    expect((await item(h, confirmation._id)).rule).toBe("new-changed-before");
   });
 
   test("is added again when the sender itself had cancelled it", async () => {

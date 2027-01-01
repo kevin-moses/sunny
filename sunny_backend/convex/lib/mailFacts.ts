@@ -202,7 +202,9 @@ export async function loadFacts(
       details,
       events: calendar.facts,
       linked: link?.linked ?? null,
-      earlier: isReread ? await earlierEvent(ctx, household._id, verdict, calendar.events) : null,
+      earlier: isReread
+        ? await earlierEvent(ctx, household._id, verdict, calendar.events, header.receivedAt)
+        : null,
       ...(await countsToday(ctx, household._id, clock)),
     },
     events,

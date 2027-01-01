@@ -3,7 +3,7 @@ import type { QueryCtx } from "../_generated/server";
 import { sharesWords } from "./eventTitles";
 import { appointmentTitle } from "./mailTypes";
 import type { EarlierEvent, MailVerdict } from "./mailTypes";
-import { isCancelledByMail, occurrenceDates } from "./occurrences";
+import { occurrenceDates } from "./occurrences";
 
 interface TitledSlot {
   date: string;
@@ -18,10 +18,21 @@ async function auditOf(ctx: QueryCtx, eventId: Id<"events">): Promise<Doc<"audit
     .collect();
 }
 
+async function cancelledBefore(
+  ctx: QueryCtx,
+  { cancelledByMail }: Doc<"events">,
+  receivedAt: number,
+): Promise<boolean> {
+  if (cancelledByMail === undefined) return false;
+  const cancellation = await ctx.db.get(cancelledByMail);
+  return cancellation?.receivedAt !== undefined && cancellation.receivedAt < receivedAt;
+}
+
 async function takenOff(
   ctx: QueryCtx,
   householdId: Id<"households">,
   { date, time, title }: TitledSlot,
+  receivedAt: number,
 ): Promise<EarlierEvent | null> {
   const deleted = await ctx.db
     .query("events")
@@ -29,13 +40,13 @@ async function takenOff(
       q.eq("householdId", householdId).eq("startTime", time).gt("deletedAt", 0),
     )
     .collect();
-  const event = deleted.find(
-    (candidate) =>
-      !isCancelledByMail(candidate) &&
-      occurrenceDates(candidate, date, date).length > 0 &&
-      sharesWords(candidate.title, title),
+  const there = deleted.filter(
+    (event) => occurrenceDates(event, date, date).length > 0 && sharesWords(event.title, title),
   );
-  return event === undefined ? null : { title: event.title, now: null };
+  for (const event of there) {
+    if (!(await cancelledBefore(ctx, event, receivedAt))) return { title: event.title, now: null };
+  }
+  return null;
 }
 
 async function movedAway(
@@ -65,9 +76,10 @@ export async function earlierEvent(
   householdId: Id<"households">,
   verdict: MailVerdict,
   live: Doc<"events">[],
+  receivedAt: number,
 ): Promise<EarlierEvent | null> {
   if (verdict.kind !== "appointment" || verdict.change !== "new") return null;
   const { kind, date, time } = verdict.appointment;
   const slot = { date, time, title: appointmentTitle(kind, time) };
-  return (await takenOff(ctx, householdId, slot)) ?? (await movedAway(ctx, live, slot));
+  return (await takenOff(ctx, householdId, slot, receivedAt)) ?? (await movedAway(ctx, live, slot));
 }

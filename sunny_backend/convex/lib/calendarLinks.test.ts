@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rawEmail } from "../mailMocks.helpers";
+import { invite } from "../mailTriage.helpers";
 import { calendarDataFor, calendarLinks } from "./calendarLinks";
+import { parseIcs } from "./icsFile";
 import { NOW, NY } from "./mailFixtures.helpers";
 import { parseGmailMessage } from "./mailParse";
 import type { CalendarLink } from "./mailTypes";
@@ -81,6 +83,23 @@ describe("calendar links in an email", () => {
     );
     expect(files([utc])).toEqual(files([TEMPLATE]));
   });
+});
+
+describe("impossible dates", () => {
+  test.each(["20261399T000000Z", "20260230T100000Z", "20261210T256100Z", "20260230T100000"])(
+    "in a Google link are ignored and the email is still read: %s",
+    (start) => {
+      const href = TEMPLATE.replace("20261210T141500", start);
+      expect(linksIn(`<a href="${href}">Add</a>`)).toEqual([]);
+    },
+  );
+
+  test.each(["20261399T000000Z", "20260230T100000Z"])(
+    "in a calendar file give an event without a start: %s",
+    (start) => {
+      expect(parseIcs(invite([`DTSTART:${start}`]), NY)).toMatchObject({ start: null });
+    },
+  );
 });
 
 describe("calendarDataFor", () => {

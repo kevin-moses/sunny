@@ -1,6 +1,13 @@
 import type { IcsEvent } from "./mailTypes";
 import { oneLine } from "./text";
-import { MINUTE_MS, canonicalTimezone, localDate, localTime, zonedInstant } from "./time";
+import {
+  MINUTE_MS,
+  canonicalTimezone,
+  localDate,
+  localTime,
+  wallClockMs,
+  zonedInstant,
+} from "./time";
 
 interface IcsLine {
   name: string;
@@ -44,7 +51,7 @@ export function icsInstant(
   const date = `${m[1]}-${m[2]}-${m[3]}`;
   const time = `${m[4]}:${m[5]}`;
   try {
-    if (m[6] === "Z") return Date.parse(`${date}T${time}:00Z`);
+    if (m[6] === "Z") return wallClockMs(date, time);
     const zone = tzid === undefined ? timezone : canonicalTimezone(tzid.replace(/^\//, ""));
     return zone === null ? null : zonedInstant(date, time, zone);
   } catch {
