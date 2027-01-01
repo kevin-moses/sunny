@@ -1,12 +1,13 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { earlierEvent } from "./earlierEvents";
 import { factsCover } from "./mailAppointments";
 import { linkDomain, linkKey } from "./mailLinks";
 import { MAX_CALENDAR_CHANGES_PER_DAY, MAX_NOTES_PER_DAY } from "./mailPolicy";
 import type {
+  AppointmentDetails,
   CalendarEventFact,
   Clock,
-  EventDetails,
   IcsEvent,
   KnownInvite,
   LinkedEvent,
@@ -17,7 +18,6 @@ import type {
 } from "./mailTypes";
 import { canStillOccur, expandOccurrences, liveEvents } from "./occurrences";
 import { addDays, localDate, localMidnight } from "./time";
-import { trustIn } from "./trustedSenders";
 import type { MailEffectRecord } from "./validators";
 
 export interface FactSources {
@@ -26,7 +26,9 @@ export interface FactSources {
   now: number;
   verdict: MailVerdict;
   ics: IcsEvent | null;
-  calendarData: EventDetails | null;
+  details: AppointmentDetails | null;
+  trusted: boolean;
+  isReread: boolean;
 }
 
 export interface LoadedFacts {
@@ -154,16 +156,30 @@ async function countsToday(
   return { calendarChangesToday: changed.length, seniorNotesToday: written.length };
 }
 
+function isBookedAgain(
+  { cancelledSequence }: Doc<"mailEventLinks">,
+  event: Doc<"events">,
+  ics: IcsEvent | null,
+): boolean {
+  return (
+    event.deletedAt !== undefined &&
+    cancelledSequence !== undefined &&
+    ics?.method === "REQUEST" &&
+    ics.sequence > cancelledSequence
+  );
+}
+
 async function linkedFact(
   ctx: QueryCtx,
   household: Doc<"households">,
   header: MailHeader,
   key: string | null,
+  ics: IcsEvent | null,
   today: string,
 ): Promise<{ linked: LinkedEvent; event: Doc<"events"> } | null> {
   const link = key === null ? null : await senderLink(ctx, household._id, header.sender, key);
   const event = link === null ? null : await ctx.db.get(link.eventId);
-  if (link === null || event === null) return null;
+  if (link === null || event === null || isBookedAgain(link, event, ics)) return null;
   const ended = canStillOccur(event, today)
     ? null
     : { date: event.startsOn, time: event.startTime };
@@ -172,24 +188,25 @@ async function linkedFact(
 
 export async function loadFacts(
   ctx: QueryCtx,
-  { household, header, now, verdict, ics, calendarData }: FactSources,
+  { household, header, now, verdict, ics, details, trusted, isReread }: FactSources,
 ): Promise<LoadedFacts> {
   const clock = { now, timezone: household.timezone };
   const calendar = await calendarFacts(ctx, household, clock, verdict);
   const events = new Map<string, Doc<"events">>(calendar.events.map((e) => [e._id, e]));
   const today = localDate(now, household.timezone);
-  const link = await linkedFact(ctx, household, header, linkKey(verdict, ics), today);
+  const link = await linkedFact(ctx, household, header, linkKey(verdict, ics), ics, today);
   if (link !== null) events.set(link.event._id, link.event);
   return {
     facts: {
       now,
       timezone: household.timezone,
       ...header,
-      trusted: (await trustIn(ctx, household._id, header.sender)) !== null,
+      trusted,
       ics,
-      calendarData,
+      details,
       events: calendar.facts,
       linked: link?.linked ?? null,
+      earlier: isReread ? await earlierEvent(ctx, household._id, verdict, calendar.events) : null,
       ...(await countsToday(ctx, household._id, clock)),
     },
     events,

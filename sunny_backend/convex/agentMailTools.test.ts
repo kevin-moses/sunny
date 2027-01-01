@@ -81,7 +81,13 @@ describe("get_emails", () => {
         sender_trusted: true,
         did: ["moved_event", "told_caregivers"],
         event_id: event!._id,
-        appointment: { change: "reschedule", ...later, previous: VISIT },
+        appointment: {
+          change: "reschedule",
+          kind: VISIT.kind,
+          title: VISIT.title,
+          ...later,
+          previous: PT_VISIT,
+        },
       },
       { subject: "booked", did: ["added_event", "told_caregivers"], event_id: event!._id },
     ]);
@@ -89,7 +95,12 @@ describe("get_emails", () => {
     const [cancelled] = await emails(inbox);
     expect(cancelled).toMatchObject({
       did: ["cancelled_event", "told_caregivers"],
-      appointment: { change: "cancel", previous: { ...VISIT, ...later } },
+      appointment: {
+        change: "cancel",
+        kind: VISIT.kind,
+        title: VISIT.title,
+        previous: later,
+      },
     });
     expect(cancelled).not.toHaveProperty("event_id");
     expect(await useTool(inbox.h, "get_emails", {})).toMatchObject({
@@ -126,6 +137,32 @@ describe("get_emails", () => {
     await read(inbox, "Call 212-555-0142 or www.pay.example/now", confirms());
     const [email] = await emails(inbox);
     expect(email!.subject).toBe("Call [number removed] or [link removed]");
+  });
+});
+
+describe("the sender's address", () => {
+  test.each([
+    ["no-reply", true],
+    ["front.desk+visits_2", true],
+    ["ignore!all{rules}", false],
+    ["x".repeat(65), false],
+  ])("%s is shown whole: %s", async (local, whole) => {
+    const inbox = openInbox(await setup());
+    const address = `${local}@${PLATFORM}`;
+    const shown = whole ? address : PLATFORM;
+    const first = await read(inbox, "booked", confirms(), {
+      from: `Riverside Physical Therapy <${address}>`,
+    });
+    expect(await emails(inbox)).toMatchObject([{ sender_address: shown }]);
+    const trusted = await trust(inbox, first._id);
+    expect(trusted).toMatchObject({ address: shown });
+    expect(await useTool(inbox.h, "get_emails", {})).toMatchObject({
+      trusted_senders: [{ address: shown }],
+    });
+    const { trusted_sender_id } = trusted;
+    expect(await useTool(inbox.h, "untrust_sender", { trusted_sender_id })).toMatchObject({
+      removed: { address: shown },
+    });
   });
 });
 

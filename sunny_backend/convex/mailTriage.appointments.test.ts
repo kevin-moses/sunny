@@ -145,7 +145,7 @@ describe("an appointment email", () => {
       },
       summary: "The email confirms an appointment.",
       rule: "confirmed-appointment",
-      mentioned: null,
+      reading: null,
       classifier: {
         name: JEV_MODEL,
         usage: { inputTokens: 1, outputTokens: 0, cacheReadTokens: 0 },
@@ -167,7 +167,7 @@ describe("an appointment email", () => {
         attempt,
         trusted: false,
         ics: null,
-        calendarData: null,
+        details: null,
         triaged,
         phone: null,
       });

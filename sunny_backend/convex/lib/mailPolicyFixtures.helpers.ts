@@ -48,9 +48,10 @@ export function facts(overrides: Partial<PolicyFacts> = {}): PolicyFacts {
     subject: "Your appointment",
     receivedAt: NOW - HOUR_MS,
     ics: null,
-    calendarData: null,
+    details: null,
     events: EVENTS,
     linked: null,
+    earlier: null,
     calendarChangesToday: 0,
     seniorNotesToday: 0,
     ...overrides,
@@ -87,10 +88,9 @@ export function newAppointment(overrides: Partial<Appointment> = {}): MailVerdic
 export function planOf(
   verdict: MailVerdict,
   policyFacts: PolicyFacts,
-  read: Partial<Pick<Triaged, "rule" | "mentioned">> = {},
+  reading: Triaged["reading"] = null,
 ): Plan {
-  const judged = { verdict, summary: "Sunny's sentence.", rule: "a-rule", mentioned: null };
-  return planWithRule({ ...judged, ...read }, policyFacts);
+  return planWithRule({ verdict, summary: "Sunny's sentence.", reading }, policyFacts);
 }
 
 export function kinds(effects: MailEffect[]): string[] {

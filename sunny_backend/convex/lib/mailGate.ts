@@ -16,7 +16,7 @@ function settled(verdict: MailVerdict, summary: string, rule: string): Triaged {
     verdict,
     summary,
     rule: `gate:${rule}`,
-    mentioned: null,
+    reading: null,
     classifier: { name: "gate", usage: NO_USAGE },
     answers: null,
   };

@@ -4,7 +4,7 @@ import { listTasksCore } from "../tasks";
 import { isAsNeededTask } from "./taskDraft";
 import { findMember, householdCaregivers } from "./access";
 import { isAnytimeTask } from "./anytime";
-import { domainOf } from "./mailParse";
+import { shownDomain } from "./mailProse";
 import { escalatedEffect } from "./mailFacts";
 import { MAX_CHARS } from "./digestText";
 import type { Escalated } from "./mailFacts";
@@ -107,13 +107,6 @@ async function digestLines(
   return lines.length ? lines : ["  (none)"];
 }
 
-const SHOWN_DOMAIN = /^[a-z0-9.-]{1,253}$/;
-
-function senderDomain(row: Doc<"mailItems">): string {
-  const domain = domainOf(row.sender?.address ?? "");
-  return SHOWN_DOMAIN.test(domain) ? domain : "unknown";
-}
-
 function receivedStamp(row: Doc<"mailItems">, timezone: string): string {
   const { receivedAt } = row;
   if (receivedAt === undefined) return "unknown time";
@@ -130,7 +123,7 @@ async function mailLine(
   const parts = [
     escalated.reason,
     `mail_item_id ${row._id}`,
-    `sender domain ${senderDomain(row)}`,
+    `sender domain ${shownDomain(row.sender?.address ?? "")}`,
     ...(trust === null ? [] : ["trusted sender"]),
   ];
   const event = escalated.eventId === undefined ? null : await ctx.db.get(escalated.eventId);
@@ -139,8 +132,10 @@ async function mailLine(
       `event_id ${event._id} ${JSON.stringify(joinLines(event.title))} on ${event.startsOn} at ${event.startTime}`,
     );
   }
-  if (escalated.proposed !== undefined) {
-    const { kind, date, time } = escalated.proposed;
+  const when = row.reading?.when;
+  if (row.reading && when && when.time !== null) {
+    const { kind } = row.reading;
+    const { date, time } = when;
     parts.push(
       `proposed ${JSON.stringify(appointmentTitle(kind, time))} (kind ${kind}) on ${date} at ${time}`,
     );

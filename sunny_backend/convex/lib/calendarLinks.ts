@@ -1,4 +1,4 @@
-import { fetchSmallFile } from "./http";
+import { fetchSmallFile, plainHttpsUrl } from "./http";
 import { icsInstant, parseIcs } from "./icsFile";
 import type { CalendarLink, EventDetails, MailVerdict } from "./mailTypes";
 import { MINUTE_MS, localDate, localTime } from "./time";
@@ -8,13 +8,6 @@ const FILE_TIMEOUT_MS = 8_000;
 const MAX_FILE_BYTES = 100 * 1024;
 const TEMPLATE_HOST = "calendar.google.com";
 const TEMPLATE_PATH = /^(?:\/calendar)?\/(?:render|event)$/;
-
-function httpsUrl(href: string): URL | null {
-  if (!URL.canParse(href)) return null;
-  const url = new URL(href);
-  const plain = url.port === "" && url.username === "" && url.password === "";
-  return url.protocol === "https:" && plain ? url : null;
-}
 
 function belongsTo(host: string, domain: string): boolean {
   return host === domain || host.endsWith(`.${domain}`);
@@ -37,7 +30,7 @@ function templateDetails(url: URL, timezone: string): EventDetails | null {
 }
 
 function calendarLink(href: string, senderDomain: string, timezone: string): CalendarLink | null {
-  const url = httpsUrl(href);
+  const url = plainHttpsUrl(href);
   if (url === null) return null;
   if (url.hostname === TEMPLATE_HOST && TEMPLATE_PATH.test(url.pathname)) {
     const details = templateDetails(url, timezone);

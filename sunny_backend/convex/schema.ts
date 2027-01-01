@@ -2,6 +2,7 @@ import { vWorkIdValidator } from "@convex-dev/workpool";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
+  appointmentReading,
   activityContent,
   actorKind,
   calendarConnectionStatus,
@@ -435,8 +436,14 @@ export default defineSchema({
     calendarChangedAt: v.optional(v.number()),
     classifier: v.optional(classifierRecord),
     phoneRule: v.optional(v.string()),
-    caregiverPost: v.optional(v.object({ postId: v.id("chatPosts"), line: v.string() })),
-    rereadFor: v.optional(v.id("trustedSenders")),
+    caregiverPost: v.optional(
+      v.object({
+        postId: v.id("chatPosts"),
+        line: v.string(),
+        summary: v.optional(v.string()),
+      }),
+    ),
+    reading: v.optional(v.union(v.null(), appointmentReading)),
   })
     .index("by_household_account_gmail", ["householdId", "account", "gmailId"])
     .index("by_state_lease", ["state", "leaseUntil"])
@@ -480,6 +487,7 @@ export default defineSchema({
     senderAddress: v.string(),
     mailItemId: v.id("mailItems"),
     sequence: v.optional(v.number()),
+    cancelledSequence: v.optional(v.number()),
   })
     .index("by_household_domain_key", ["householdId", "senderDomain", "appointmentKey"])
     .index("by_event", ["eventId"]),
@@ -516,7 +524,8 @@ export default defineSchema({
     detail: v.record(v.string(), v.any()),
   })
     .index("by_household", ["householdId"])
-    .index("by_household_action", ["householdId", "action"]),
+    .index("by_household_action", ["householdId", "action"])
+    .index("by_entity", ["entity", "entityId"]),
 
   agentFlags: defineTable({
     householdId: v.id("households"),

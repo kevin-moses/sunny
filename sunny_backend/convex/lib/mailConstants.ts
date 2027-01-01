@@ -38,6 +38,8 @@ export const APPOINTMENT_DECISIONS = [
 
 export const DECISION_REASONS = [...APPOINTMENT_DECISIONS, "unknown_sender"] as const;
 
+export const DOUBTS = ["safety", "which_cancelled", "which_moved"] as const;
+
 export const SUSPICIONS = ["scam", "money_request", "credentials", "impersonation"] as const;
 
 export const ESCALATION_REASONS = [

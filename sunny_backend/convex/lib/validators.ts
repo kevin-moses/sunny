@@ -4,6 +4,7 @@ import {
   APPOINTMENT_DECISIONS,
   APPOINTMENT_KIND_NAMES,
   DECISION_REASONS,
+  DOUBTS,
   ESCALATION_REASONS,
   INFO_TOPICS,
   SUSPICIONS,
@@ -291,6 +292,7 @@ export const mailItemState = v.union(
   v.literal("triaging"),
   v.literal("done"),
   v.literal("failed"),
+  v.literal("waiting"),
 );
 export type MailItemState = Infer<typeof mailItemState>;
 
@@ -312,6 +314,15 @@ export const appointmentRef = v.object({
 });
 
 const appointmentDecision = v.union(v.null(), literals(...APPOINTMENT_DECISIONS));
+
+const readSlot = v.object({ date: v.string(), time: v.union(v.null(), v.string()) });
+
+export const appointmentReading = v.object({
+  change: literals("new", "reschedule", "cancel"),
+  kind: appointmentKind,
+  when: v.union(v.null(), readSlot),
+  previous: v.union(v.null(), readSlot),
+});
 
 export const mailVerdict = v.union(
   v.object({ kind: v.literal("ignore") }),
@@ -335,7 +346,11 @@ export const mailVerdict = v.union(
     decision: appointmentDecision,
   }),
   v.object({ kind: v.literal("senior_info"), topic: literals(...INFO_TOPICS) }),
-  v.object({ kind: v.literal("needs_decision"), reason: literals(...DECISION_REASONS) }),
+  v.object({
+    kind: v.literal("needs_decision"),
+    reason: literals(...DECISION_REASONS),
+    doubt: v.optional(literals(...DOUBTS)),
+  }),
   v.object({ kind: v.literal("suspicious"), suspicion: literals(...SUSPICIONS) }),
 );
 
@@ -358,7 +373,7 @@ export const triaged = v.object({
   verdict: mailVerdict,
   summary: v.string(),
   rule: v.string(),
-  mentioned: v.union(v.null(), proposed),
+  reading: v.union(v.null(), appointmentReading),
   classifier: classifierRecord,
   answers: v.union(v.null(), jevAnswers),
 });
@@ -374,9 +389,7 @@ export const icsEvent = v.object({
   sequence: v.number(),
 });
 
-export const eventDetails = v.object({
-  date: v.string(),
-  time: v.string(),
+export const appointmentDetails = v.object({
   durationMinutes: v.union(v.null(), v.number()),
   place: v.union(v.null(), v.string()),
 });

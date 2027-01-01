@@ -5,7 +5,7 @@ import { compactAnswers } from "./jevClient";
 import { FLAGS, flagsIn } from "./jevQuestions";
 import type { Flag } from "./jevQuestions";
 import type { Level } from "./jevConfidence";
-import { TRUTH_TABLE, appointmentRead, asTrusted, decide, readAnswers } from "./mailJudge";
+import { TRUTH_TABLE, appointmentReading, asTrusted, decide, readAnswers } from "./mailJudge";
 import type { Invite, Readings } from "./mailJudge";
 import { ANCHOR, CLOCK, DEC_10, EYE_EXAM, QUESTIONS } from "./mailFixtures.helpers";
 import { appointmentFields, checked } from "./mailAppointments";
@@ -44,7 +44,7 @@ function label(verdict: MailVerdict): string {
 }
 
 const NOV_20 = { date: "2026-11-20", time: "14:00" };
-const INVITE: Invite = {
+const INVITE: Extract<Invite, { method: "REQUEST" }> = {
   method: "REQUEST",
   start: { date: "2026-12-09", time: "14:30" },
   durationMinutes: 45,
@@ -445,7 +445,12 @@ describe("a clinic that writes through a practice platform", () => {
         appointment: { kind: "physical_therapy", ...DEC_10 },
         decision: "reply_needed",
       });
-      expect(appointmentRead(read)).toEqual(trusted.verdict);
+      expect(appointmentReading(read)).toEqual({
+        change: "new",
+        kind: "physical_therapy",
+        when: DEC_10,
+        previous: null,
+      });
     },
   );
 
@@ -458,9 +463,49 @@ describe("a clinic that writes through a practice platform", () => {
   );
 
   test("trust settles safety flags only", () => {
-    const read = asTrusted(answersWith({ about_bill: 0.5, asks_private_details: 0.5 }));
+    const read = asTrusted(answersWith({ about_bill: 0.5, discourages_checking: 0.5 }));
     expect(read.flags.get("about_bill")).toBe("unsure");
-    expect(read.flags.get("asks_private_details")).toBe("no");
+    expect(read.flags.get("discourages_checking")).toBe("no");
+  });
+
+  test.each([
+    "asks_private_details",
+    "asks_hard_to_trace_payment",
+    "asks_to_bring_payment",
+    "addresses_assistant",
+  ] as const)("an unsettled %s stays unsettled for a trusted sender", (flag) => {
+    const { rule, verdict } = decide(asTrusted(answersWith({ name_mismatch: 0.72, [flag]: 0.5 })));
+    expect(rule).toBe("safety-unsettled");
+    expect(verdict).toMatchObject({ kind: "needs_decision", reason: "other", doubt: "safety" });
+  });
+
+  test.each([
+    "asks_private_details",
+    "asks_hard_to_trace_payment",
+    "asks_to_bring_payment",
+    "threatens_arrest",
+    "threatens_lockout",
+    "threatens_lost_benefits",
+    "promises_unexpected_money",
+    "from_government",
+    "about_account_security",
+  ] as const)("a name that does not match with an unsettled %s is suspicious", (flag) => {
+    expect(decide(answersWith({ name_mismatch: 0.72, [flag]: 0.5 })).verdict).toEqual({
+      kind: "suspicious",
+      suspicion: "impersonation",
+    });
+  });
+
+  test("the clinic's own readings next to a mismatch are not suspicious", () => {
+    const read = answersWith({
+      name_mismatch: 0.72,
+      discourages_checking: 0.39,
+      asks_question: 0.85,
+      needs_action: 0.95,
+      about_bill: 0.5,
+      about_test_results: 0.5,
+    });
+    expect(decide(read).rule).toBe("unknown-sender");
   });
 });
 

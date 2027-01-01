@@ -12,11 +12,14 @@ export interface AuditEntry {
   detail: Record<string, unknown>;
 }
 
-function requestIdDetail(entry: AuditEntry): Record<string, unknown> {
-  const { actor, detail } = entry;
-  return actor.kind === "agent" && actor.requestId
-    ? { ...detail, requestId: actor.requestId }
-    : detail;
+function withSource({ actor, detail }: AuditEntry): Record<string, unknown> {
+  if (actor.kind !== "agent") return detail;
+  const { requestId, mailItemId } = actor;
+  return {
+    ...detail,
+    ...(requestId ? { requestId } : {}),
+    ...(mailItemId ? { mailItemId } : {}),
+  };
 }
 
 export async function audit(ctx: MutationCtx, entry: AuditEntry): Promise<void> {
@@ -27,6 +30,6 @@ export async function audit(ctx: MutationCtx, entry: AuditEntry): Promise<void> 
     action: entry.action,
     entity: entry.entity,
     entityId: entry.entityId,
-    detail: requestIdDetail(entry),
+    detail: withSource(entry),
   });
 }

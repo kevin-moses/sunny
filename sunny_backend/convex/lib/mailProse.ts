@@ -6,6 +6,7 @@ import type {
   IcsEvent,
   PolicyFacts,
 } from "./mailTypes";
+import { domainOf } from "./mailParse";
 import { ellipsize, oneLine } from "./text";
 import { dateLabel, formatTime12, localDate, localTime, weekdayName } from "./time";
 
@@ -38,6 +39,20 @@ export function displayName(senderName: string): string | null {
   return name === "" ? null : name;
 }
 
+const SHOWN_DOMAIN = /^[a-z0-9.-]{1,253}$/;
+const SHOWN_LOCAL_PART = /^[a-z0-9._+-]{1,64}$/i;
+
+export function shownDomain(address: string): string {
+  const domain = domainOf(address);
+  return SHOWN_DOMAIN.test(domain) ? domain : "unknown";
+}
+
+export function shownAddress(address: string): string {
+  const domain = shownDomain(address);
+  const local = address.slice(0, address.lastIndexOf("@"));
+  return domain !== "unknown" && SHOWN_LOCAL_PART.test(local) ? `${local}@${domain}` : domain;
+}
+
 export function displayHeader(facts: MailHeaderFacts): DisplayHeader {
   return {
     senderName: displayName(facts.sender.name),
@@ -54,22 +69,18 @@ export function caregiverText(lines: string[]): string {
   return ellipsize(body.join("\n"), MAX_CAREGIVER_BODY);
 }
 
-const PLACE_LABEL = "Place in the invitation: ";
-
-export function summaryIn(postBody: string): string | null {
-  const [, ...rest] = postBody.split("\n");
-  const summary = rest.filter((line) => !line.startsWith(PLACE_LABEL)).join(" ");
-  return summary === "" ? null : summary;
-}
-
 export function caregiverMessage(
   ics: IcsEvent | null,
   line: string,
   summary: string,
 ): CaregiverMessage {
   const place = ics?.location ?? null;
-  const placeLine = place === null ? [] : [`${PLACE_LABEL}${place}`];
-  return { body: caregiverText([line, ...placeLine, summary]), notice: scrub(line) };
+  const placeLine = place === null ? [] : [`Place in the invitation: ${place}`];
+  return {
+    body: caregiverText([line, ...placeLine, summary]),
+    notice: scrub(line),
+    summary: caregiverText([summary]),
+  };
 }
 
 export function described(appointment: Appointment): string {

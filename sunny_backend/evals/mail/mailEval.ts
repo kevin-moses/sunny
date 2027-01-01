@@ -229,9 +229,10 @@ export async function runFixture(fixture: Fixture, ask: AskJev, repeat: number):
     subject: email.subject,
     receivedAt: email.receivedAt,
     ics: email.ics,
-    calendarData: null,
+    details: null,
     events: household.events,
     linked: linkedFact(fixture, key),
+    earlier: null,
     calendarChangesToday: household.calendarChangesToday,
     seniorNotesToday: 0,
   });

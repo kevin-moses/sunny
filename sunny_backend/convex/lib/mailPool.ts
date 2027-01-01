@@ -24,6 +24,20 @@ export async function jobInPool(ctx: QueryCtx, jobId: WorkId | undefined): Promi
   return (await mailPool.status(ctx, jobId)).state !== "finished";
 }
 
+export async function requeue(
+  ctx: MutationCtx,
+  itemId: Id<"mailItems">,
+  now: number,
+  { heldClaims, withJob }: { heldClaims?: number | undefined; withJob: boolean },
+): Promise<void> {
+  await ctx.db.patch(itemId, {
+    state: "queued",
+    leaseUntil: now + TRIAGE_PICKUP_MS,
+    ...(heldClaims === undefined ? {} : { heldClaims }),
+  });
+  if (withJob) await enqueueTriage(ctx, itemId);
+}
+
 export async function enqueueTriage(ctx: MutationCtx, itemId: Id<"mailItems">): Promise<void> {
   const jobId = await mailPool.enqueueAction(
     ctx,

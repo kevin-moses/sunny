@@ -22,6 +22,7 @@ export interface AgentActor {
   kind: "agent";
   onBehalfOf?: string;
   requestId?: Id<"agentRequests">;
+  mailItemId?: Id<"mailItems">;
 }
 
 export type Actor = CaregiverActor | DeviceActor | AgentActor | { kind: "system" };

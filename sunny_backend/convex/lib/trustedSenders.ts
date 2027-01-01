@@ -9,8 +9,10 @@ export function senderKey(sender: Pick<MailSender, "address" | "name">): SenderK
   return { address: sender.address.toLowerCase(), nameKey: textKey(sender.name) };
 }
 
-export function isSameSender(a: SenderKey, b: SenderKey): boolean {
-  return a.address === b.address && a.nameKey === b.nameKey;
+export function isFrom(trust: SenderKey, sender: MailSender | undefined): boolean {
+  if (sender === undefined || !sender.authenticated) return false;
+  const { address, nameKey } = senderKey(sender);
+  return trust.address === address && trust.nameKey === nameKey;
 }
 
 export async function trustIn(

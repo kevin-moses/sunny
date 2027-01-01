@@ -791,8 +791,7 @@ describe("planWithRule decision table", () => {
       {
         verdict: { kind: "needs_decision", reason: "bill_or_payment" },
         summary: "A bill is due.",
-        rule: "bill",
-        mentioned: null,
+        reading: null,
       },
       facts(),
     ).effects;

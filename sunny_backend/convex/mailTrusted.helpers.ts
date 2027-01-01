@@ -36,7 +36,17 @@ export function confirms(when = PT_VISIT, says: JevSays = {}): JevSays {
   };
 }
 
-export function cancels(before = PT_VISIT): JevSays {
+export const UNDATED_CANCELLATION: JevSays = {
+  yes: ["appointment_cancelled"],
+  kind: "physical_therapy",
+  probabilities: PLATFORM_FLAGS,
+};
+
+export function undatedMoveTo(when: typeof PT_VISIT): JevSays {
+  return { ...UNDATED_CANCELLATION, yes: ["appointment_moved"], when };
+}
+
+export function cancels(before: JevSays["before"] = PT_VISIT): JevSays {
   return {
     yes: ["appointment_cancelled"],
     kind: "physical_therapy",
@@ -45,7 +55,7 @@ export function cancels(before = PT_VISIT): JevSays {
   };
 }
 
-export function moves(before: typeof PT_VISIT, when: typeof PT_VISIT): JevSays {
+export function moves(before: JevSays["before"], when: JevSays["when"]): JevSays {
   return {
     yes: ["appointment_moved"],
     kind: "physical_therapy",
@@ -75,7 +85,7 @@ function subjectOf(init: RequestInit | undefined): string {
 
 export function openInbox(
   h: MailHousehold,
-  file: () => Promise<Response> = async () => new Response(null, { status: 404 }),
+  file: (url: string) => Promise<Response> = async () => new Response(null, { status: 404 }),
 ): Inbox {
   const inbox: Inbox = { h, written: new Map(), requested: [] };
   vi.stubEnv("TYPESAFE_API_KEY", "test-key");
@@ -86,7 +96,7 @@ export function openInbox(
       if (url === ANTHROPIC_URL) return await summaryReply(DEFAULT_SUMMARY, init);
       if (url === JEV_URL) return jevReply(inbox.written.get(subjectOf(init))!.says, init);
       inbox.requested.push(url);
-      return await file();
+      return await file(url);
     }),
   );
   return inbox;
@@ -125,6 +135,45 @@ export async function arrive(
   const itemId = await receive(inbox.h, inbox.written.get(id)!.email);
   serveMessages(inbox);
   return itemId;
+}
+
+export async function readBefore(
+  inbox: Inbox,
+  id: string,
+  says: JevSays,
+  verdict: "suspicious" | "needs_decision",
+  email: Partial<RawEmail> = {},
+): Promise<Doc<"mailItems">> {
+  const itemId = await arrive(inbox, id, says, email);
+  const { receivedAt } = inbox.written.get(id)!.email;
+  await inbox.h.t.run(
+    async (ctx) =>
+      await ctx.db.patch(itemId, {
+        state: "done",
+        attempt: 1,
+        leaseUntil: undefined,
+        jobId: undefined,
+        sender: {
+          name: "Riverside Physical Therapy",
+          address: `no-reply@${PLATFORM}`,
+          authenticated: true,
+        },
+        subject: id,
+        receivedAt,
+        verdict,
+        rule: verdict.replace("_", "-"),
+        effects: [
+          {
+            kind: "escalated",
+            reason: verdict === "suspicious" ? "impersonation" : "other",
+            pushed: true,
+          },
+        ],
+        settledAt: receivedAt,
+        escalatedAt: receivedAt,
+      }),
+  );
+  return await item(inbox.h, itemId);
 }
 
 export async function read(

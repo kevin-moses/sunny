@@ -28,7 +28,7 @@ function triaged(fields: Partial<Triaged> = {}): Triaged {
     verdict: { kind: "needs_decision", reason: "other" },
     summary: "",
     rule: "otherwise",
-    mentioned: null,
+    reading: null,
     classifier: { name: "jev", usage: NO_USAGE },
     answers: Object.fromEntries(FLAGS.map((flag) => [flag, 0.02])),
     ...fields,

@@ -31,9 +31,12 @@ export function matchEvent(ref: AppointmentRef, events: CalendarEventFact[]): Ca
   );
 }
 
+export function isBeyondFacts(date: string, { now, timezone }: Clock): boolean {
+  return daysBetween(localDate(now, timezone), date) > MAX_DAYS_AHEAD;
+}
+
 export function factsCover(date: string, clock: Clock): boolean {
-  const today = localDate(clock.now, clock.timezone);
-  return date >= today && daysBetween(today, date) <= MAX_DAYS_AHEAD;
+  return date >= localDate(clock.now, clock.timezone) && !isBeyondFacts(date, clock);
 }
 
 export function isPlausibleLength(minutes: number): boolean {

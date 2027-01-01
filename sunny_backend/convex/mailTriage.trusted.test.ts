@@ -287,11 +287,10 @@ describe("re-reading after a sender is trusted", () => {
     const again = await run(inbox, first._id);
     expect(again).toMatchObject({ state: "done", attempt: 11, judgeRule: "confirmed-appointment" });
     expect(again.escalatedAt).toBeUndefined();
-    expect(again.rereadFor).toBeUndefined();
     expect(again.caregiverPost?.postId).not.toBe(first.caregiverPost?.postId);
   });
 
-  test("leaves out past visits, other names, old emails and emails without an appointment", async () => {
+  test("leaves out visits known to be over, other names and old emails", async () => {
     const inbox = openInbox(await setup());
     await read(inbox, "past", confirms(PAST));
     await read(inbox, "other clinic", confirms(), {
@@ -300,8 +299,8 @@ describe("re-reading after a sender is trusted", () => {
     await read(inbox, "old", confirms(THURSDAY), { receivedAt: NOW - 15 * 24 * 60 * MINUTE_MS });
     await read(inbox, "bill", { yes: ["about_bill"] });
     const last = await read(inbox, "confirm", confirms());
-    expect(await trust(inbox, last._id)).toMatchObject({ rereading_emails: 1 });
-    expect(await readQueueInOrder(inbox)).toEqual(["confirm"]);
+    expect(await trust(inbox, last._id)).toMatchObject({ rereading_emails: 2 });
+    expect(await readQueueInOrder(inbox)).toEqual(["bill", "confirm"]);
   });
 
   test("goes on after an email that fails, and after one that is gone from Gmail", async () => {
@@ -316,7 +315,11 @@ describe("re-reading after a sender is trusted", () => {
       context: { itemId: failing._id },
       result: { kind: "failed", error: "boom" },
     });
-    expect((await item(inbox.h, failing._id)).state).toBe("failed");
+    expect(await item(inbox.h, failing._id)).toMatchObject({
+      state: "done",
+      escalatedAt: failing.escalatedAt,
+      effects: failing.effects,
+    });
     inbox.written.delete("gone");
     expect(await readQueueInOrder(inbox)).toEqual(["gone", "last"]);
     expect(await item(inbox.h, gone._id)).toMatchObject({
@@ -351,13 +354,18 @@ describe("re-reading after a sender is trusted", () => {
     expect(await calendar(inbox)).toEqual([VISIT_LINE]);
   });
 
-  test("withdrawing trust stops it, and the email already waiting is only asked about", async () => {
+  test("withdrawing trust stops it and leaves every email as it was", async () => {
     const inbox = openInbox(await setup());
     const first = await read(inbox, "first", confirms());
     await read(inbox, "second", confirms(THURSDAY));
     const { trusted_sender_id } = await trust(inbox, first._id);
     await useTool(inbox.h, "untrust_sender", { trusted_sender_id });
-    expect(await readQueueInOrder(inbox)).toEqual(["first"]);
+    expect(await queued(inbox)).toEqual([]);
+    expect(await item(inbox.h, first._id)).toMatchObject({
+      state: "done",
+      effects: first.effects,
+      escalatedAt: first.escalatedAt,
+    });
     expect(await calendar(inbox)).toEqual([]);
   });
 

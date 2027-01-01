@@ -8,15 +8,18 @@ import { APPOINTMENT_KIND_NAMES } from "./mailConstants";
 import type {
   Appointment,
   AppointmentDecision,
+  AppointmentDetails,
   AppointmentKind,
+  AppointmentReading,
   AppointmentRef,
   CalendarEventFact,
   CaregiverConfirms,
-  DecisionReason,
+  Doubt,
   EscalationReason,
   IcsEvent,
   MailDraft,
   MailEffect,
+  MailVerdict,
   PolicyFacts,
   Proposed,
   Triaged,
@@ -24,14 +27,12 @@ import type {
 import { firstMatch } from "./firstMatch";
 import { titleWords } from "./eventTitles";
 import type { CheckedAppointment } from "./mailAppointments";
-import { placeFor, withLength } from "./mailEventDetails";
-import { SAFETY_UNSETTLED } from "./mailJudge";
 import { appointmentKey } from "./mailLinks";
-import { sameSlot, situationOf } from "./mailSituation";
+import { situationOf } from "./mailSituation";
 import type { Case, SituationOf } from "./mailSituation";
 import { caregiverMessage, described, when } from "./mailProse";
 import { noteExpiry } from "./seniorNotes";
-import { DAY_MS, dateLabel, formatTime12 } from "./time";
+import { DAY_MS, dateLabel, formatTime12, weekdayName } from "./time";
 
 const STALE_AFTER_MS = DAY_MS;
 export const MAX_CALENDAR_CHANGES_PER_DAY = 5;
@@ -69,7 +70,7 @@ export function isStale(facts: { receivedAt: number; now: number }): boolean {
 
 interface Context {
   facts: PolicyFacts;
-  judgeRule: string;
+  reading: AppointmentReading | null;
   mentioned: Proposed | null;
   stale: boolean;
   atDailyLimit: boolean;
@@ -125,28 +126,63 @@ function notMoved(
   return `Sunny did not move ${match.title}, ${when(match.date, match.time)}, to ${when(appointment.date, appointment.time)}, because ${because}. Tell Sunny in chat to move it${ask}.`;
 }
 
-function placed(appointment: Appointment, facts: PolicyFacts): { place?: string } {
-  const place = placeFor(appointment, facts);
+function placed({ details }: PolicyFacts): { place?: string } {
+  const place = details?.place ?? null;
   return place === null ? {} : { place };
 }
 
-function unsureLine(doubt: string, { facts, mentioned }: Context): string {
-  const mentions =
-    mentioned === null ? "" : ` It mentions ${described({ ...mentioned, durationMinutes: null })}.`;
-  const next = facts.sender.authenticated
-    ? "If you know the sender, tell Sunny in chat to trust them."
-    : "Gmail could not verify the sender, so please look at it in Gmail.";
-  return `${doubt}${mentions} ${next}`;
+function withLength(verdict: MailVerdict, details: AppointmentDetails | null): MailVerdict {
+  if (verdict.kind !== "appointment" || verdict.change === "cancel") return verdict;
+  const { appointment } = verdict;
+  const durationMinutes = appointment.durationMinutes ?? details?.durationMinutes ?? null;
+  return { ...verdict, appointment: { ...appointment, durationMinutes } };
 }
 
-function needsDecisionLine(reason: DecisionReason, c: Context): string {
-  if (reason === "unknown_sender") {
-    return unsureLine("Sunny is not sure who sent this email, so it changed nothing.", c);
+function unsureLine(doubt: string, { facts, mentioned }: Context, next: string): string {
+  const mentions =
+    mentioned === null ? "" : ` It mentions ${described({ ...mentioned, durationMinutes: null })}.`;
+  const unverified = "Gmail could not verify the sender, so please look at it in Gmail.";
+  return `${doubt}${mentions} ${facts.sender.authenticated ? next : unverified}`;
+}
+
+const OFFER_TRUST = "If you know the sender, tell Sunny in chat to trust them.";
+
+function dayAndTime({ date, time }: { date: string; time: string | null }): string {
+  return time === null ? `${weekdayName(date)}, ${dateLabel(date)}` : when(date, time);
+}
+
+function movedDoubt(reading: AppointmentReading | null): string {
+  const from = reading?.previous ?? null;
+  const to = reading?.when ?? null;
+  if (to !== null && to.time !== null && from === null) {
+    return `The email says an appointment moved to ${dayAndTime(to)}, but Sunny could not read which one.`;
   }
-  if (c.judgeRule === SAFETY_UNSETTLED) {
-    return unsureLine("Sunny is not sure about this email, so it changed nothing.", c);
-  }
-  return "This email needs a decision.";
+  const which = from === null ? "" : ` on ${dayAndTime(from)}`;
+  return `The email says an appointment${which} moved, but Sunny could not read the new time.`;
+}
+
+const CHECK_CALENDAR =
+  "Sunny changed nothing for it. Please check the calendar and tell Sunny in chat what to change.";
+
+const DOUBT_LINES: Record<Doubt, (c: Context) => string> = {
+  safety: (c) =>
+    c.facts.trusted
+      ? unsureLine(
+          "A caregiver trusts this sender, but something in the email looks unusual, such as a request for private details or a payment, so Sunny changed nothing.",
+          c,
+          "Please look at it in Gmail, and tell Sunny in chat if the calendar should change.",
+        )
+      : unsureLine("Sunny is not sure about this email, so it changed nothing.", c, OFFER_TRUST),
+  which_cancelled: () =>
+    `The email says an appointment was cancelled, but Sunny could not read which one. ${CHECK_CALENDAR}`,
+  which_moved: (c) => `${movedDoubt(c.reading)} ${CHECK_CALENDAR}`,
+};
+
+function needsDecisionLine({ reason, doubt }: SituationOf<"needs_decision">, c: Context): string {
+  if (doubt !== null) return DOUBT_LINES[doubt](c);
+  return reason === "unknown_sender"
+    ? unsureLine("Sunny is not sure who sent this email, so it changed nothing.", c, OFFER_TRUST)
+    : "This email needs a decision.";
 }
 
 function asked(appointment: Appointment): string {
@@ -159,19 +195,39 @@ function cancelledSlot({ kind, date, time }: AppointmentRef): string {
     : `${appointmentTitle(kind, time)}, ${when(date, time)}`;
 }
 
-function isNowhere({ previous, matches }: SituationOf<"cancel">, facts: PolicyFacts): boolean {
-  const { time } = previous;
-  const slotTaken =
-    time !== null && facts.events.some((e) => sameSlot(e, { date: previous.date, time }));
-  return matches.length === 0 && !slotTaken && facts.linked?.occurs !== true;
+const MAX_NAMED_EVENTS = 3;
+
+function onThatDay(label: string, events: CalendarEventFact[]): string {
+  if (events.length === 0) return "";
+  const named = events
+    .slice(0, MAX_NAMED_EVENTS)
+    .map(({ title, time }) => `${title} at ${formatTime12(time)}`);
+  const more = events.length - named.length;
+  const rest = more === 0 ? "" : `, and ${more} more`;
+  return ` ${label}: ${named.join(", ")}${rest}.`;
 }
 
-function onlyCancelled({ previous, matches }: SituationOf<"cancel">): CalendarEventFact | null {
-  const [match, ...others] = matches;
-  const { kind, date, time } = previous;
-  if (match === undefined || others.length > 0 || match.repeating) return null;
-  if (time === null || !sameSlot(match, { date, time })) return null;
-  return confirmsMove(kind, match.title) === null ? match : null;
+function askToCancel(match: CalendarEventFact, sameDay: CalendarEventFact[]): MailDraft[] {
+  const others = sameDay.filter((event) => event !== match);
+  return [
+    escalate(
+      "cancellation",
+      `The sender cancelled ${match.title}, ${when(match.date, match.time)}. Sunny left it on the calendar; tell Sunny in chat to cancel it.${onThatDay("Also on the calendar that day", others)}`,
+      match.eventId,
+      null,
+    ),
+  ];
+}
+
+function askWhichCancelled(previous: AppointmentRef, sameDay: CalendarEventFact[]): MailDraft[] {
+  return [
+    escalate(
+      "cancellation",
+      `The sender cancelled ${cancelledSlot(previous)}. Sunny found no single matching event and changed nothing.${onThatDay("On the calendar that day", sameDay)}`,
+      null,
+      null,
+    ),
+  ];
 }
 
 const NEW_UNVERIFIED: Row<{ appointment: CheckedAppointment }> = {
@@ -221,6 +277,26 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
             `The email gives ${described(s.appointment)}. Sunny's calendar ${has}, so Sunny changed nothing. Tell Sunny in chat which time is right.`,
             s.eventId,
             s.appointment,
+          ),
+        ];
+      },
+    },
+  ],
+  new_changed_before: [
+    NEW_UNVERIFIED,
+    {
+      id: "new-changed-before",
+      plan: ({ appointment, earlier }) => {
+        const change =
+          earlier.now === null
+            ? "was taken off"
+            : `is now on ${when(earlier.now.date, earlier.now.time)}`;
+        return [
+          escalate(
+            "unclear_appointment",
+            `The email gives ${described(appointment)}. ${earlier.title} was on Sunny's calendar at that time and ${change}, so Sunny has not added it again. Tell Sunny in chat if it should be added.`,
+            null,
+            appointment,
           ),
         ];
       },
@@ -319,7 +395,7 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
           kind: "add_event",
           appointment: s.appointment,
           appointmentKey: appointmentKey(s.appointment, c.facts.ics),
-          ...placed(s.appointment, c.facts),
+          ...placed(c.facts),
         },
         tell(`Sunny added ${described(s.appointment)}, to the calendar.`),
       ],
@@ -422,7 +498,7 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
           eventId: match.eventId,
           appointment,
           appointmentKey: appointmentKey(appointment, c.facts.ics),
-          ...placed(appointment, c.facts),
+          ...placed(c.facts),
         },
         {
           kind: "tell_caregivers",
@@ -433,44 +509,43 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
       ],
     },
   ],
-  cancel: [
+  cancel_nowhere: [
     {
       id: "cancel-not-on-calendar",
       plan: (s, c) =>
-        c.facts.trusted && isNowhere(s, c.facts)
+        c.facts.trusted
           ? [
               tell(
-                `The sender cancelled ${cancelledSlot(s.previous)}. Sunny found no matching event on the calendar and changed nothing.`,
+                `The sender cancelled ${cancelledSlot(s.previous)}. Sunny's calendar has no upcoming event that day, so Sunny changed nothing.`,
               ),
             ]
           : null,
     },
+    { id: "cancel", plan: (s) => askWhichCancelled(s.previous, []) },
+  ],
+  cancel_match: [
     {
       id: "cancel-remove",
-      plan: (s, c) => {
-        const match = c.facts.trusted ? onlyCancelled(s) : null;
-        if (match === null) return null;
-        return [
-          { kind: "cancel_event", eventId: match.eventId },
-          {
-            kind: "tell_caregivers",
-            line: `Sunny took ${match.title}, ${when(match.date, match.time)}, off the calendar, because the sender cancelled it. Tell Sunny in chat to add it back if that is wrong.`,
-            push: true,
-            title: "Sunny took an appointment off the calendar",
-          },
-        ];
-      },
+      plan: ({ match, kind }, c) =>
+        c.facts.trusted && confirmsMove(kind, match.title) === null
+          ? [
+              { kind: "cancel_event", eventId: match.eventId },
+              {
+                kind: "tell_caregivers",
+                line: `Sunny took ${match.title}, ${when(match.date, match.time)}, off the calendar, because the sender cancelled it. Tell Sunny in chat to add it back if that is wrong.`,
+                push: true,
+                title: "Sunny took an appointment off the calendar",
+              },
+            ]
+          : null,
     },
+    { id: "cancel", plan: ({ match }) => askToCancel(match, []) },
+  ],
+  cancel_unclear: [
     {
       id: "cancel",
-      plan: (s) => {
-        const match = s.matches.length === 1 ? s.matches[0] : undefined;
-        const line =
-          match === undefined
-            ? `The sender cancelled an appointment on ${dateLabel(s.previous.date)}. Sunny found no single matching event and changed nothing.`
-            : `The sender cancelled ${match.title}, ${when(match.date, match.time)}. Sunny left it on the calendar; tell Sunny in chat to cancel it.`;
-        return [escalate("cancellation", line, match?.eventId ?? null, null)];
-      },
+      plan: ({ previous, match, sameDay }) =>
+        match === null ? askWhichCancelled(previous, sameDay) : askToCancel(match, sameDay),
     },
   ],
   senior_info: [
@@ -511,7 +586,7 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
   needs_decision: [
     {
       id: "needs-decision",
-      plan: (s, c) => [escalate(s.reason, needsDecisionLine(s.reason, c), null, c.mentioned)],
+      plan: (s, c) => [escalate(s.reason, needsDecisionLine(s, c), null, c.mentioned)],
     },
   ],
   suspicious: [
@@ -590,16 +665,23 @@ function rendered(draft: MailDraft, ics: IcsEvent | null, summary: string): Mail
   }
 }
 
+function mentionedIn(reading: AppointmentReading | null): Proposed | null {
+  const when = reading?.when ?? null;
+  return reading === null || when === null || when.time === null
+    ? null
+    : { kind: reading.kind, date: when.date, time: when.time };
+}
+
 export function planWithRule(
-  triaged: Pick<Triaged, "verdict" | "summary" | "rule" | "mentioned">,
+  triaged: Pick<Triaged, "verdict" | "summary" | "reading">,
   facts: PolicyFacts,
 ): Plan {
   const { summary } = triaged;
-  const verdict = withLength(triaged.verdict, facts);
+  const verdict = withLength(triaged.verdict, facts.details);
   const context: Context = {
     facts,
-    judgeRule: triaged.rule,
-    mentioned: triaged.mentioned,
+    reading: triaged.reading,
+    mentioned: mentionedIn(triaged.reading),
     stale: isStale(facts),
     atDailyLimit: !facts.trusted && facts.calendarChangesToday >= MAX_CALENDAR_CHANGES_PER_DAY,
     atNoteLimit: facts.seniorNotesToday >= MAX_NOTES_PER_DAY,

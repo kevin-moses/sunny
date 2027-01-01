@@ -1,36 +1,16 @@
-import type { Doc } from "../_generated/dataModel";
-import { appointmentRead, readAnswers } from "./mailJudge";
-import type { AppointmentRef } from "./mailTypes";
-import { escalatedEffect } from "./mailFacts";
-import { localDate } from "./time";
+import type { AppointmentReading, Clock } from "./mailTypes";
+import { localDate, zonedInstant } from "./time";
 
-export interface AppointmentReading {
-  change: "new" | "reschedule" | "cancel" | "unknown";
-  slot: AppointmentRef | null;
-  previous: AppointmentRef | null;
+type ReadSlot = NonNullable<AppointmentReading["when"]>;
+
+function isOver({ date, time }: ReadSlot, { now, timezone }: Clock): boolean {
+  return time === null ? date < localDate(now, timezone) : zonedInstant(date, time, timezone) < now;
 }
 
-export function appointmentIn(item: Doc<"mailItems">, timezone: string): AppointmentReading | null {
-  const { judgeAnswers, receivedAt } = item;
-  const verdict =
-    judgeAnswers === undefined || receivedAt === undefined
-      ? null
-      : appointmentRead(readAnswers(judgeAnswers, localDate(receivedAt, timezone), null));
-  if (verdict?.change === "cancel") {
-    return { change: "cancel", slot: null, previous: verdict.previous };
-  }
-  const proposed = escalatedEffect(item)?.proposed;
-  if (verdict === null) {
-    return proposed === undefined ? null : { change: "unknown", slot: proposed, previous: null };
-  }
-  const { kind, date, time } = verdict.appointment;
-  return {
-    change: verdict.change,
-    slot: proposed ?? { kind, date, time },
-    previous: verdict.change === "reschedule" ? verdict.previous : null,
-  };
-}
-
-export function appointmentDate({ slot, previous }: AppointmentReading): string | null {
-  return (slot ?? previous)?.date ?? null;
+export function isPast({ change, when, previous }: AppointmentReading, clock: Clock): boolean {
+  const main = change === "cancel" ? previous : when;
+  return (
+    main !== null &&
+    [when, previous].filter((slot) => slot !== null).every((slot) => isOver(slot, clock))
+  );
 }
