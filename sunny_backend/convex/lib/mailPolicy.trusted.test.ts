@@ -1,5 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { appointmentDetails, cleanPlace } from "./mailEventDetails";
+import { hasLink } from "./mailProse";
 import {
   appointment,
   facts,
@@ -19,7 +20,6 @@ import type {
   PolicyFacts,
 } from "./mailTypes";
 
-const PROPOSED = { kind: "physical_therapy", date: "2026-12-10", time: "14:15" } as const;
 const PLACE = "12 Canal Street, Suite 4, Springfield, NY 10001";
 const DETAILS = { durationMinutes: 50, place: PLACE };
 const READING: AppointmentReading = {
@@ -51,7 +51,6 @@ describe("an email Sunny is not sure about", () => {
       kind: "escalate",
       reason: "unknown_sender",
       push: true,
-      proposed: PROPOSED,
       notice:
         "Sunny is not sure who sent this email, so it changed nothing. It mentions Physical therapy, Thursday, December 10 at 2:15 PM. If you know the sender, tell Sunny in chat to trust them.",
     });
@@ -103,12 +102,6 @@ describe("an email Sunny is not sure about", () => {
       ...reading,
     }).effects;
     expect(asked).toMatchObject({ notice: expect.stringContaining(says) });
-  });
-
-  test("a suspicious email carries the appointment it mentions", () => {
-    const verdict: MailVerdict = { kind: "suspicious", suspicion: "scam" };
-    const [effect] = planOf(verdict, trusted(), READING).effects;
-    expect(effect).toMatchObject({ kind: "escalate", reason: "scam", proposed: PROPOSED });
   });
 });
 
@@ -334,8 +327,26 @@ describe("appointmentDetails", () => {
     });
   });
 
-  test("are not looked for in a cancellation", async () => {
-    expect(await given([linked({})], null, cancel(PT_VISIT))).toBeNull();
+  test.each<[string, MailVerdict]>([
+    ["a cancellation", cancel(PT_VISIT)],
+    ["a suspicious email", { kind: "suspicious", suspicion: "scam" }],
+  ])("are not looked for in %s", async (_, verdict) => {
+    expect(await given([linked({})], null, verdict)).toBeNull();
+  });
+
+  test.each<[string, Partial<IcsEvent>, number]>([
+    ["both a length and a place", { location: PLACE, durationMinutes: 30 }, 0],
+    ["no length", { location: PLACE, durationMinutes: null }, 1],
+    ["no place", { location: null, durationMinutes: 30 }, 1],
+  ])("with an invitation that has %s request the file %s times", async (_, event, times) => {
+    const fetched = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetched);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const file: CalendarLink = { kind: "file", url: "https://clinicplatform.example/v1.ics" };
+    await given([file], invite(event));
+    expect(fetched).toHaveBeenCalledTimes(times);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 });
 
@@ -353,6 +364,14 @@ describe("cleanPlace", () => {
     ["   ", null],
   ])("%j becomes %j", (text, expected) => {
     expect(cleanPlace(text)).toBe(expected);
+  });
+
+  test("drops a place too long to check, without a long search", () => {
+    const started = performance.now();
+    expect(cleanPlace("a.".repeat(50_000))).toBeNull();
+    expect(cleanPlace(`${"Main Street ".repeat(8_000)}call 212-555-0142`)).toBeNull();
+    expect(hasLink("a.".repeat(50_000))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(200);
   });
 
   test("is cut to the length an event place may have", () => {

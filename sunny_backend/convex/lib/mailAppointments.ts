@@ -22,6 +22,15 @@ export function checked(appointment: Appointment): CheckedAppointment {
   return appointment as CheckedAppointment;
 }
 
+interface TimedSlot {
+  date: string;
+  time: string;
+}
+
+export function sameSlot(a: TimedSlot, b: TimedSlot): boolean {
+  return a.date === b.date && a.time === b.time;
+}
+
 export function matchEvent(ref: AppointmentRef, events: CalendarEventFact[]): CalendarEventFact[] {
   return events.filter(
     (e) =>

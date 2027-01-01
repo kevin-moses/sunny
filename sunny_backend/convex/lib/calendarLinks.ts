@@ -1,6 +1,7 @@
 import { fetchSmallFile, plainHttpsUrl } from "./http";
 import { icsInstant, parseIcs } from "./icsFile";
-import type { CalendarLink, EventDetails, MailVerdict } from "./mailTypes";
+import { sameSlot } from "./mailAppointments";
+import type { Appointment, CalendarLink, EventDetails, IcsEvent } from "./mailTypes";
 import { MINUTE_MS, localDate, localTime } from "./time";
 
 const MAX_CALENDAR_LINKS = 4;
@@ -52,6 +53,11 @@ export function calendarLinks(
     .slice(0, MAX_CALENDAR_LINKS);
 }
 
+export function eventDetails(ics: IcsEvent): EventDetails | null {
+  const { start, durationMinutes, location } = ics;
+  return start === null ? null : { ...start, durationMinutes, place: location };
+}
+
 async function detailsInFile(url: string, timezone: string): Promise<EventDetails | null> {
   let text: string | null;
   try {
@@ -60,18 +66,15 @@ async function detailsInFile(url: string, timezone: string): Promise<EventDetail
     return null;
   }
   const file = text === null ? null : parseIcs(text, timezone);
-  if (file === null || file.start === null) return null;
-  return { ...file.start, durationMinutes: file.durationMinutes, place: file.location };
+  return file === null ? null : eventDetails(file);
 }
 
 export async function calendarDataFor(
   links: CalendarLink[],
-  verdict: MailVerdict,
+  slot: Pick<Appointment, "date" | "time">,
   timezone: string,
 ): Promise<EventDetails | null> {
-  if (verdict.kind !== "appointment" || verdict.change === "cancel") return null;
-  const { date, time } = verdict.appointment;
-  const isForIt = (details: EventDetails) => details.date === date && details.time === time;
+  const isForIt = (details: EventDetails) => sameSlot(details, slot);
   const template = links.find((link) => link.kind === "template" && isForIt(link.details));
   if (template?.kind === "template") return template.details;
   const file = links.find((link) => link.kind === "file");

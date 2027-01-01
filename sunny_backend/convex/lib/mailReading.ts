@@ -1,9 +1,8 @@
+import type { Slot } from "./mailDates";
 import type { AppointmentReading, Clock } from "./mailTypes";
 import { localDate, zonedInstant } from "./time";
 
-type ReadSlot = NonNullable<AppointmentReading["when"]>;
-
-function isOver({ date, time }: ReadSlot, { now, timezone }: Clock): boolean {
+function isOver({ date, time }: Slot, { now, timezone }: Clock): boolean {
   return time === null ? date < localDate(now, timezone) : zonedInstant(date, time, timezone) < now;
 }
 

@@ -5,6 +5,7 @@ import {
   isBeyondFacts,
   matchEvent,
   overlaps,
+  sameSlot,
 } from "./mailAppointments";
 import type { CheckedAppointment } from "./mailAppointments";
 import type {
@@ -64,10 +65,6 @@ type LinkPlace =
   | { at: "over"; date: string; time: string; madeBy: LinkMaker };
 
 type AppointmentChange = Extract<MailVerdict, { change: "new" | "reschedule" }>;
-
-function sameSlot(a: { date: string; time: string }, b: { date: string; time: string }): boolean {
-  return a.date === b.date && a.time === b.time;
-}
 
 function linkedFacts(linked: LinkedEvent, facts: PolicyFacts): CalendarEventFact[] {
   return facts.events.filter((e) => e.eventId === linked.eventId);

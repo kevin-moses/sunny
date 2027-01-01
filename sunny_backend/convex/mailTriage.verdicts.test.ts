@@ -155,7 +155,6 @@ describe("other verdicts", () => {
         kind: "escalated",
         reason: "money_request",
         pushed: true,
-        proposed: { kind: "eye_doctor", date: "2026-12-10", time: "14:15" },
       },
     ]);
     expect(await rows(h, "events")).toHaveLength(0);

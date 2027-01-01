@@ -441,9 +441,11 @@ async function triageClaimed(
   const { known, trusted } = parsed;
   const clock = { now: claim.now, timezone };
   const triaged = await triageEmail(email, clock, known, trusted, askJev);
-  const details = trusted ? await appointmentDetails(email, triaged.verdict, timezone) : null;
   const used: HoldService[] = triaged.answers === null ? ["gmail"] : ["gmail", "jev"];
-  const phone = await findPhone(ctx, itemId, email, triaged, claim.isLastAttempt);
+  const [details, phone] = await Promise.all([
+    trusted ? appointmentDetails(email, triaged.verdict, timezone) : null,
+    findPhone(ctx, itemId, email, triaged, claim.isLastAttempt),
+  ]);
   const applied: Applied = await ctx.runMutation(internal.mailTriage.applyTriage, {
     itemId,
     attempt,

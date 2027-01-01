@@ -8,8 +8,11 @@ import { MAILBOX, item, rows } from "./mailMocks.helpers";
 import type { MailHousehold } from "./mailMocks.helpers";
 import { invite, kinds, poolFinishesEveryJob, setup, useTriageClock } from "./mailTriage.helpers";
 import {
+  PAST,
   PLATFORM,
+  PT_SENDER,
   PT_VISIT,
+  THURSDAY,
   UNDATED_CANCELLATION,
   arrive,
   calendar,
@@ -40,8 +43,6 @@ vi.mock("./lib/secretBox", async (original) =>
 
 useTriageClock();
 
-const PAST = { date: "2026-11-10", time: "09:00" };
-const THURSDAY = { date: "2026-12-17", time: "14:15" };
 const FRIDAY = { date: "2026-12-18", time: "09:00" };
 const line = ({ date, time }: typeof PT_VISIT) => `Physical therapy ${date} ${time}`;
 
@@ -49,20 +50,15 @@ async function lastPost({ h }: Inbox): Promise<string> {
   return (await rows(h, "chatPosts")).at(-1)!.body;
 }
 
-function inviteAt(
-  { date, time }: typeof PT_VISIT,
-  sequence: number,
-  method = "REQUEST",
-  uid = "visit-1",
-): string {
+function inviteAt({ date, time }: typeof PT_VISIT, sequence: number, method = "REQUEST"): string {
   const start = `${date.replaceAll("-", "")}T${time.replace(":", "")}00`;
-  const text = invite([`DTSTART;TZID=America/New_York:${start}`, `SEQUENCE:${sequence}`], uid);
+  const text = invite([`DTSTART;TZID=America/New_York:${start}`, `SEQUENCE:${sequence}`]);
   return text.replace("METHOD:REQUEST", `METHOD:${method}`);
 }
 
-async function addByHand(h: MailHousehold, { date, time }: typeof PT_VISIT): Promise<Id<"events">> {
+async function addVisitByHand(h: MailHousehold): Promise<Id<"events">> {
   return await h.t.run(async (ctx) => {
-    const fields = { title: "Physical therapy", onDate: date, startTime: time };
+    const fields = { title: "Physical therapy", onDate: PT_VISIT.date, startTime: PT_VISIT.time };
     return (await addEventCore(ctx, { kind: "agent" }, h.householdId, fields, NOW)).eventId;
   });
 }
@@ -132,6 +128,12 @@ describe("a re-read that finds nothing to do", () => {
   });
 });
 
+async function parse(inbox: Inbox, id: string, itemId: Id<"mailItems">, attempt: number) {
+  const { receivedAt } = inbox.written.get(id)!.email;
+  const header = { sender: PT_SENDER, subject: id, receivedAt, icsKey: null };
+  return await inbox.h.t.mutation(internal.mailTriage.recordParsed, { itemId, attempt, ...header });
+}
+
 describe("mail that arrives while the earlier emails are read again", () => {
   async function confirmedTwice() {
     const inbox = openInbox(await setup());
@@ -164,37 +166,10 @@ describe("mail that arrives while the earlier emails are read again", () => {
       itemId: live,
     })) as { attempt: number };
     await trust(inbox, first._id);
-    const parsed = await inbox.h.t.mutation(internal.mailTriage.recordParsed, {
-      itemId: live,
-      attempt,
-      sender: {
-        name: "Riverside Physical Therapy",
-        address: `no-reply@${PLATFORM}`,
-        authenticated: true,
-      },
-      subject: "cancel B",
-      receivedAt: inbox.written.get("cancel B")!.email.receivedAt,
-      icsKey: null,
-    });
-    expect(parsed).toBeNull();
+    expect(await parse(inbox, "cancel B", live, attempt)).toBeNull();
     expect(await readQueueInOrder(inbox)).toEqual(["confirm A", "confirm B", "cancel B"]);
     expect(await calendar(inbox)).toEqual([line(PT_VISIT)]);
   });
-
-  async function parse(inbox: Inbox, id: string, itemId: Id<"mailItems">, attempt: number) {
-    return await inbox.h.t.mutation(internal.mailTriage.recordParsed, {
-      itemId,
-      attempt,
-      sender: {
-        name: "Riverside Physical Therapy",
-        address: `no-reply@${PLATFORM}`,
-        authenticated: true,
-      },
-      subject: id,
-      receivedAt: inbox.written.get(id)!.email.receivedAt,
-      icsKey: null,
-    });
-  }
 
   test.each([["before its turn starts"], ["while it is being read"]])(
     "an older confirmation still unread goes before the cancellation, %s",
@@ -253,7 +228,7 @@ describe("mail that arrives while the earlier emails are read again", () => {
 describe("a visit a caregiver took off or moved", () => {
   async function confirmedByHand() {
     const inbox = openInbox(await setup());
-    const eventId = await addByHand(inbox.h, PT_VISIT);
+    const eventId = await addVisitByHand(inbox.h);
     const first = await readBefore(inbox, "confirm", confirms(), "needs_decision");
     return { inbox, eventId, first };
   }
@@ -433,19 +408,11 @@ test("nine emails from before this feature: six visits are added, three past one
   const fileFor = (date: string) => `https://app.${PLATFORM}/visits/${date}/v1.ics?token=abc`;
   const inbox = openInbox(await setup(), async (url) => {
     const date = /visits\/([\d-]+)\//.exec(url)![1]!.replaceAll("-", "");
-    return new Response(
-      [
-        "BEGIN:VCALENDAR",
-        "METHOD:PUBLISH",
-        "BEGIN:VEVENT",
-        `UID:${date}`,
-        `DTSTART;TZID=America/New_York:${date}T170000`,
-        `DTEND;TZID=America/New_York:${date}T174500`,
-        "LOCATION:12 Canal Street\\, Suite 4",
-        "END:VEVENT",
-        "END:VCALENDAR",
-      ].join("\r\n"),
-    );
+    const lines = [
+      `DTSTART;TZID=America/New_York:${date}T170000`,
+      "LOCATION:12 Canal Street\\, Suite 4",
+    ];
+    return new Response(invite(lines, date));
   });
   const html = (date: string) => `<p>Booked.</p><a href="${fileFor(date)}">Add to calendar</a>`;
   for (const [i, visit] of visits.entries()) {
@@ -470,7 +437,7 @@ test("nine emails from before this feature: six visits are added, three past one
     expect(event).toMatchObject({
       title: "Physical therapy",
       startTime: "17:00",
-      durationMinutes: 45,
+      durationMinutes: 30,
       place: "12 Canal Street, Suite 4",
     });
   }

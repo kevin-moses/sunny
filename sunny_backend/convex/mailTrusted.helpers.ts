@@ -2,7 +2,8 @@ import { expect, vi } from "vitest";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { gmailMocks } from "./googleMocks.helpers";
-import { isJsonObject } from "./lib/http";
+import { isJsonObject, parseJsonObject } from "./lib/http";
+import { liveEvents } from "./lib/occurrences";
 import { MINUTE_MS } from "./lib/time";
 import { NOW } from "./lib/mailFixtures.helpers";
 import {
@@ -20,8 +21,15 @@ import type { JevSays, MailHousehold, RawEmail } from "./mailMocks.helpers";
 import { runTool } from "./testing.helpers";
 
 export const PLATFORM = "clinicplatform.example";
-export const PT_CLINIC = `Riverside Physical Therapy <no-reply@${PLATFORM}>`;
+export const PT_SENDER = {
+  name: "Riverside Physical Therapy",
+  address: `no-reply@${PLATFORM}`,
+  authenticated: true,
+};
+const PT_CLINIC = `${PT_SENDER.name} <${PT_SENDER.address}>`;
 export const PT_VISIT = { date: "2026-12-10", time: "14:15" };
+export const THURSDAY = { date: "2026-12-17", time: "14:15" };
+export const PAST = { date: "2026-11-10", time: "09:00" };
 export const FILE_URL = `https://app.${PLATFORM}/visits/1/v1.ics?token=abc`;
 
 const PLATFORM_FLAGS = { name_mismatch: 0.72, discourages_checking: 0.35, asks_question: 0.9 };
@@ -77,8 +85,7 @@ export interface Inbox {
 }
 
 function subjectOf(init: RequestInit | undefined): string {
-  const body: unknown = JSON.parse(String(init?.body));
-  const state = isJsonObject(body) ? body.state : null;
+  const state = parseJsonObject(String(init?.body))?.state;
   const email = isJsonObject(state) ? state.email : null;
   return isJsonObject(email) ? String(email.subject) : "";
 }
@@ -153,11 +160,7 @@ export async function readBefore(
         attempt: 1,
         leaseUntil: undefined,
         jobId: undefined,
-        sender: {
-          name: "Riverside Physical Therapy",
-          address: `no-reply@${PLATFORM}`,
-          authenticated: true,
-        },
+        sender: PT_SENDER,
         subject: id,
         receivedAt,
         verdict,
@@ -192,7 +195,7 @@ export async function useTool(
 ): Promise<Record<string, unknown>> {
   const { text, isError } = await runTool(h.t, h.householdId, name, input);
   if (isError) throw new Error(text);
-  return JSON.parse(text) as Record<string, unknown>;
+  return parseJsonObject(text)!;
 }
 
 export async function trust(
@@ -218,8 +221,6 @@ export async function readQueueInOrder(inbox: Inbox): Promise<string[]> {
 }
 
 export async function calendar({ h }: Inbox): Promise<string[]> {
-  return (await rows(h, "events"))
-    .filter(({ deletedAt }) => deletedAt === undefined)
-    .map(({ title, startsOn, startTime }) => `${title} ${startsOn} ${startTime}`)
-    .sort();
+  const live = await h.t.run(async (ctx) => await liveEvents(ctx, h.householdId));
+  return live.map(({ title, startsOn, startTime }) => `${title} ${startsOn} ${startTime}`).sort();
 }

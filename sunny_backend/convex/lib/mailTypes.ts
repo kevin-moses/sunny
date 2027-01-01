@@ -21,7 +21,6 @@ import type {
   mailHeader,
   mailSender,
   mailVerdict,
-  proposed,
   triaged,
   usage,
 } from "./validators";
@@ -43,8 +42,6 @@ export type JevAnswer = Infer<typeof jevAnswer>;
 export type JevAnswers = Infer<typeof jevAnswers>;
 
 export type Triaged = Infer<typeof triaged>;
-
-export type Proposed = Infer<typeof proposed>;
 
 export type AppointmentReading = Infer<typeof appointmentReading>;
 
@@ -281,7 +278,6 @@ export type MailDraft =
       line: string;
       push: boolean;
       eventId: string | null;
-      proposed: Proposed | null;
     };
 
 export type MailEffect =

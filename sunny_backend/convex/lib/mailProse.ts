@@ -16,7 +16,8 @@ const MAX_SCRUBBED = 4 * MAX_CAREGIVER_BODY;
 const LINK_REMOVED = "[link removed]";
 const NUMBER_REMOVED = "[number removed]";
 
-const LINK = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi;
+const LINK =
+  /(?:https?:\/\/|www\.)\S+|(?<![a-z0-9-]|[a-z0-9-]\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi;
 
 export function hasLink(text: string): boolean {
   return text.search(LINK) !== -1;
@@ -83,6 +84,6 @@ export function caregiverMessage(
   };
 }
 
-export function described(appointment: Appointment): string {
+export function described(appointment: Pick<Appointment, "kind" | "date" | "time">): string {
   return `${appointmentTitle(appointment.kind, appointment.time)}, ${when(appointment.date, appointment.time)}`;
 }

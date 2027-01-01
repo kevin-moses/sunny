@@ -204,7 +204,6 @@ const HANDLERS: Handlers = {
       reason: effect.reason,
       pushed,
       ...(effect.eventId === null ? {} : { eventId: eventOf(scope, effect.eventId)._id }),
-      ...(effect.proposed === null ? {} : { proposed: effect.proposed }),
     };
   },
 };

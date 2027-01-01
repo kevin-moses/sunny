@@ -3,11 +3,13 @@ import { internal } from "./_generated/api";
 import { NOW } from "./lib/mailFixtures.helpers";
 import { ANTHROPIC_URL, JEV_URL, item, jevReply, rows, summaryReply } from "./mailMocks.helpers";
 import { MINUTE_MS } from "./lib/time";
-import { kinds, setup, useTriageClock } from "./mailTriage.helpers";
+import { invite, kinds, setup, useTriageClock } from "./mailTriage.helpers";
 import {
   FILE_URL,
+  PAST,
   PLATFORM,
   PT_VISIT,
+  THURSDAY,
   arrive,
   calendar,
   cancels,
@@ -34,7 +36,6 @@ vi.mock("./lib/secretBox", async (original) =>
 
 useTriageClock();
 
-const PAST = { date: "2026-11-10", time: "09:00" };
 const VISIT_LINE = "Physical therapy 2026-12-10 14:15";
 
 async function trustedInbox(file?: () => Promise<Response>) {
@@ -53,13 +54,12 @@ describe("mail from a sender the caregivers trust", () => {
         kind: "escalated",
         reason: "unknown_sender",
         pushed: true,
-        proposed: { kind: "physical_therapy", ...PT_VISIT },
       },
     ]);
     expect(await calendar(inbox)).toEqual([]);
     await trust(inbox, before._id);
     await readQueueInOrder(inbox);
-    const later = await read(inbox, "later", confirms({ date: "2026-12-17", time: "14:15" }));
+    const later = await read(inbox, "later", confirms(THURSDAY));
     expect(kinds(later.effects ?? [])).toEqual(["event_added", "told_caregivers"]);
     expect(await calendar(inbox)).toEqual([VISIT_LINE, "Physical therapy 2026-12-17 14:15"]);
   });
@@ -157,17 +157,10 @@ describe("a cancellation from a trusted sender", () => {
 describe("the calendar link in a trusted email", () => {
   const file = async () =>
     new Response(
-      [
-        "BEGIN:VCALENDAR",
-        "METHOD:PUBLISH",
-        "BEGIN:VEVENT",
-        "UID:visit-1",
+      invite([
         "DTSTART;TZID=America/New_York:20261210T141500",
-        "DTEND;TZID=America/New_York:20261210T150000",
         "LOCATION:12 Canal Street\\, Suite 4",
-        "END:VEVENT",
-        "END:VCALENDAR",
-      ].join("\r\n"),
+      ]),
     );
   const html = [
     "<p>Your visit is booked.</p>",
@@ -182,7 +175,7 @@ describe("the calendar link in a trusted email", () => {
     const done = await read(inbox, "booked", confirms(), { html });
     expect(inbox.requested).toEqual([FILE_URL]);
     const [event] = await rows(inbox.h, "events");
-    expect(event).toMatchObject({ durationMinutes: 45, place: "12 Canal Street, Suite 4" });
+    expect(event).toMatchObject({ durationMinutes: 30, place: "12 Canal Street, Suite 4" });
     const [link] = await rows(inbox.h, "mailEventLinks");
     expect(link!.appointmentKey).toBe("appt:2026-12-10:14:15:physical therapy");
     expect(done.rule).toBe("new-add");
@@ -255,8 +248,6 @@ describe("trust that changes while an email is being judged", () => {
 });
 
 describe("re-reading after a sender is trusted", () => {
-  const THURSDAY = { date: "2026-12-17", time: "14:15" };
-
   test("reads the emails one at a time, oldest first, so a cancellation follows its confirmation", async () => {
     const inbox = openInbox(await setup());
     await read(inbox, "confirm A", confirms());

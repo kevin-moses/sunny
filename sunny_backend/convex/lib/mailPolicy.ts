@@ -21,9 +21,9 @@ import type {
   MailEffect,
   MailVerdict,
   PolicyFacts,
-  Proposed,
   Triaged,
 } from "./mailTypes";
+import type { Slot } from "./mailDates";
 import { firstMatch } from "./firstMatch";
 import { titleWords } from "./eventTitles";
 import type { CheckedAppointment } from "./mailAppointments";
@@ -76,7 +76,6 @@ export function isStale(facts: { receivedAt: number; now: number }): boolean {
 interface Context {
   facts: PolicyFacts;
   reading: AppointmentReading | null;
-  mentioned: Proposed | null;
   stale: boolean;
   atDailyLimit: boolean;
   atNoteLimit: boolean;
@@ -104,19 +103,8 @@ export interface Plan {
   countsTowardDailyLimit: boolean;
 }
 
-function proposal(appointment: Proposed | null): Proposed | null {
-  if (appointment === null) return null;
-  const { kind, date, time } = appointment;
-  return { kind, date, time };
-}
-
-function escalate(
-  reason: EscalationReason,
-  line: string,
-  eventId: string | null,
-  appointment: Proposed | null,
-): MailDraft {
-  return { kind: "escalate", reason, line, push: true, eventId, proposed: proposal(appointment) };
+function escalate(reason: EscalationReason, line: string, eventId: string | null): MailDraft {
+  return { kind: "escalate", reason, line, push: true, eventId };
 }
 
 function tell(line: string): MailDraft {
@@ -144,16 +132,18 @@ function withLength(verdict: MailVerdict, details: AppointmentDetails | null): M
   return { ...verdict, appointment: { ...appointment, durationMinutes } };
 }
 
-function unsureLine(doubt: string, { facts, mentioned }: Context, next: string): string {
+function unsureLine(doubt: string, { facts, reading }: Context, next: string): string {
   const mentions =
-    mentioned === null ? "" : ` It mentions ${described({ ...mentioned, durationMinutes: null })}.`;
+    reading?.when?.time == null
+      ? ""
+      : ` It mentions ${described({ kind: reading.kind, date: reading.when.date, time: reading.when.time })}.`;
   const unverified = "Gmail could not verify the sender, so please look at it in Gmail.";
   return `${doubt}${mentions} ${facts.sender.authenticated ? next : unverified}`;
 }
 
 const OFFER_TRUST = "If you know the sender, tell Sunny in chat to trust them.";
 
-function dayAndTime({ date, time }: { date: string; time: string | null }): string {
+function dayAndTime({ date, time }: Slot): string {
   return time === null ? `${weekdayName(date)}, ${dateLabel(date)}` : when(date, time);
 }
 
@@ -198,7 +188,7 @@ function asked(appointment: Appointment): string {
 function cancelledSlot({ kind, date, time }: AppointmentRef): string {
   return time === null
     ? `${appointmentTitle(kind, time)} on ${dateLabel(date)}`
-    : `${appointmentTitle(kind, time)}, ${when(date, time)}`;
+    : described({ kind, date, time });
 }
 
 const MAX_NAMED_EVENTS = 3;
@@ -220,7 +210,6 @@ function askToCancel(match: CalendarEventFact, sameDay: CalendarEventFact[]): Ma
       "cancellation",
       `The sender cancelled ${match.title}, ${when(match.date, match.time)}. Sunny left it on the calendar; tell Sunny in chat to cancel it.${onThatDay("Also on the calendar that day", others)}`,
       match.eventId,
-      null,
     ),
   ];
 }
@@ -230,7 +219,6 @@ function askWhichCancelled(previous: AppointmentRef, sameDay: CalendarEventFact[
     escalate(
       "cancellation",
       `The sender cancelled ${cancelledSlot(previous)}. Sunny found no single matching event and changed nothing.${onThatDay("On the calendar that day", sameDay)}`,
-      null,
       null,
     ),
   ];
@@ -246,7 +234,6 @@ const NEW_UNVERIFIED: Row<{ appointment: CheckedAppointment }> = {
             "unverified_sender",
             `${described(s.appointment)}. Sunny has not added it because Gmail could not verify the sender. Tell Sunny in chat to add it if the email is genuine.`,
             null,
-            s.appointment,
           ),
         ],
 };
@@ -261,7 +248,6 @@ const RESCHEDULE_UNVERIFIED: Row<{ appointment: CheckedAppointment; match: Calen
             "unclear_reschedule",
             `Sunny did not move ${match.title}, ${when(match.date, match.time)}, because Gmail could not verify the sender. The email asks to move it to ${asked(appointment)}. Tell Sunny in chat to move it if the email is genuine.`,
             match.eventId,
-            appointment,
           ),
         ],
 };
@@ -282,7 +268,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
             "unclear_appointment",
             `The email gives ${described(s.appointment)}. Sunny's calendar ${has}, so Sunny changed nothing. Tell Sunny in chat which time is right.`,
             s.eventId,
-            s.appointment,
           ),
         ];
       },
@@ -302,7 +287,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
             "unclear_appointment",
             `The email gives ${described(appointment)}. ${earlier.title} was on Sunny's calendar at that time and ${change}, so Sunny has not added it again. Tell Sunny in chat if it should be added.`,
             null,
-            appointment,
           ),
         ];
       },
@@ -317,7 +301,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
           "unclear_appointment",
           `Sunny did not add this appointment because its date or time did not pass Sunny's checks: ${described(s.appointment)}.`,
           null,
-          s.appointment,
         ),
       ],
     },
@@ -344,7 +327,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
           "unclear_appointment",
           `The email gives ${described(s.appointment)}. An earlier email from another address at the same mail domain gave this appointment, and it is no longer coming up on Sunny's calendar, so Sunny changed nothing. Tell Sunny in chat if it should be added.`,
           null,
-          s.appointment,
         ),
       ],
     },
@@ -361,7 +343,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
             confirms.reason,
             `${described(s.appointment)}. Sunny has not added it because ${confirms.because}. Tell Sunny in chat to add it once you have checked ${confirms.checked}.`,
             null,
-            s.appointment,
           ),
         ];
       },
@@ -376,7 +357,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
                 "conflict",
                 `Sunny did not add ${described(s.appointment)}, because it overlaps ${s.conflict.title} at ${formatTime12(s.conflict.time)}.`,
                 null,
-                s.appointment,
               ),
             ],
     },
@@ -389,7 +369,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
                 "daily_limit",
                 `Sunny did not add ${described(s.appointment)}, because ${DAILY_LIMIT}. Tell Sunny in chat to add it.`,
                 null,
-                s.appointment,
               ),
             ]
           : null,
@@ -415,7 +394,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
           "unclear_reschedule",
           `Sunny did not move any appointment. The email asks to move one to ${asked(s.appointment)}.`,
           null,
-          s.appointment,
         ),
       ],
     },
@@ -428,7 +406,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
           "unclear_reschedule",
           `Sunny did not move ${match.title}, ${when(match.date, match.time)}, because it is one date of a repeating event. The email asks to move it to ${asked(appointment)}. Tell Sunny in chat what to change.`,
           match.eventId,
-          appointment,
         ),
       ],
     },
@@ -442,7 +419,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
           "unclear_reschedule",
           `Sunny did not move ${match.title}, ${when(match.date, match.time)}. The email asks to move it to ${asked(appointment)}. Tell Sunny in chat to move it.`,
           match.eventId,
-          appointment,
         ),
       ],
     },
@@ -477,7 +453,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
               ` once you have checked ${confirms.checked}`,
             ),
             match.eventId,
-            appointment,
           ),
         ];
       },
@@ -486,14 +461,7 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
       id: "reschedule-daily-limit",
       plan: ({ appointment, match }, c) =>
         c.atDailyLimit
-          ? [
-              escalate(
-                "daily_limit",
-                notMoved(match, appointment, DAILY_LIMIT, ""),
-                match.eventId,
-                appointment,
-              ),
-            ]
+          ? [escalate("daily_limit", notMoved(match, appointment, DAILY_LIMIT, ""), match.eventId)]
           : null,
     },
     {
@@ -592,7 +560,7 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
   needs_decision: [
     {
       id: "needs-decision",
-      plan: (s, c) => [escalate(s.reason, needsDecisionLine(s, c), null, c.mentioned)],
+      plan: (s, c) => [escalate(s.reason, needsDecisionLine(s, c), null)],
     },
   ],
   suspicious: [
@@ -603,7 +571,6 @@ const DECISION_TABLE: { [K in Case]: Row<SituationOf<K>>[] } = {
           s.suspicion,
           "Sunny thinks this email may be a scam and did not tell the senior about it.",
           null,
-          c.mentioned,
         ),
       ],
     },
@@ -638,11 +605,11 @@ function withDecision(
         return [{ ...draft, line: `${draft.line} ${also}` }];
       case "tell_caregivers": {
         const line = `${draft.line} ${also}`;
-        return [onlyTells ? { ...draft, line } : escalate(decision, line, null, null)];
+        return [onlyTells ? { ...draft, line } : escalate(decision, line, null)];
       }
       case "already_on_calendar": {
         const line = `The appointment is already on the calendar. ${also}`;
-        return [draft, onlyTells ? tell(line) : escalate(decision, line, draft.eventId, null)];
+        return [draft, onlyTells ? tell(line) : escalate(decision, line, draft.eventId)];
       }
       default:
         return [draft];
@@ -671,13 +638,6 @@ function rendered(draft: MailDraft, ics: IcsEvent | null, summary: string): Mail
   }
 }
 
-function mentionedIn(reading: AppointmentReading | null): Proposed | null {
-  const when = reading?.when ?? null;
-  return reading === null || when === null || when.time === null
-    ? null
-    : { kind: reading.kind, date: when.date, time: when.time };
-}
-
 export function planWithRule(
   triaged: Pick<Triaged, "verdict" | "summary" | "reading">,
   facts: PolicyFacts,
@@ -687,7 +647,6 @@ export function planWithRule(
   const context: Context = {
     facts,
     reading: triaged.reading,
-    mentioned: mentionedIn(triaged.reading),
     stale: isStale(facts),
     atDailyLimit: !facts.trusted && facts.calendarChangesToday >= MAX_CALENDAR_CHANGES_PER_DAY,
     atNoteLimit: facts.seniorNotesToday >= MAX_NOTES_PER_DAY,

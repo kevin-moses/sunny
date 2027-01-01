@@ -75,7 +75,6 @@ describe("planWithRule decision table", () => {
       expect(kinds(effects)).toEqual(["escalate:unverified_sender:true"]);
       expect(effects[0]).toMatchObject({
         eventId: null,
-        proposed: { kind: "hearing", date: "2026-12-10", time: "14:15" },
         notice:
           "Hearing appointment, Thursday, December 10 at 2:15 PM. Sunny has not added it because Gmail could not verify the sender. Tell Sunny in chat to add it if the email is genuine.",
       });
@@ -98,7 +97,6 @@ describe("planWithRule decision table", () => {
             reason: "unverified_sender",
             push: true,
             eventId: null,
-            proposed: { kind: "eye_doctor", date: "2026-11-24", time: "10:30" },
           },
         ]);
       },
@@ -107,9 +105,7 @@ describe("planWithRule decision table", () => {
     test("with a date in the past escalates as unclear", () => {
       const effects = effectsOf(newAppointment({ date: "2026-11-17" }), facts());
       expect(kinds(effects)).toEqual(["escalate:unclear_appointment:true"]);
-      expect(effects[0]).toMatchObject({
-        proposed: { kind: "hearing", date: "2026-11-17", time: "14:15" },
-      });
+      expect(effects[0]).toMatchObject({});
     });
     test("an appointment without a date and a time Sunny can read is not planned", () => {
       expect(() => effectsOf(newAppointment({ time: "2:15 PM" }), facts(UNVERIFIED))).toThrow(
@@ -132,7 +128,6 @@ describe("planWithRule decision table", () => {
       expect(kinds(effects)).toEqual(["escalate:unclear_appointment:true"]);
       expect(effects[0]).toMatchObject({
         eventId: "evt_eye",
-        proposed: { kind: "hearing", date: "2026-12-10", time: "14:15" },
         notice:
           "The email gives Hearing appointment, Thursday, December 10 at 2:15 PM. Sunny's calendar has this appointment on Tuesday, November 24 at 10:30 AM, so Sunny changed nothing. Tell Sunny in chat which time is right.",
       });
@@ -229,7 +224,6 @@ describe("planWithRule decision table", () => {
       expect(kinds(effects)).toEqual(["escalate:unclear_reschedule:true"]);
       expect(effects[0]).toMatchObject({
         eventId: null,
-        proposed: { kind: "hearing", date: "2026-12-10", time: "14:15" },
       });
       expect(
         effectsOf(
@@ -288,7 +282,6 @@ describe("planWithRule decision table", () => {
           reason: "phone_call",
           push: true,
           eventId: null,
-          proposed: { kind: "phone_call", date: "2026-11-19", time: "10:00" },
           notice:
             "Phone call, Thursday, November 19 at 10:00 AM. Sunny has not added it because someone would phone the senior. Tell Sunny in chat to add it once you have checked the call.",
         },
@@ -390,7 +383,6 @@ describe("planWithRule decision table", () => {
       expect(kinds(effects)).toEqual(["escalate:phone_call:true"]);
       expect(effects[0]).toMatchObject({
         eventId: "evt_call",
-        proposed: { kind: "phone_call", date: "2026-11-24", time: "03:00" },
         notice:
           "Sunny did not move Phone call with Dr. Lee, Friday, November 20 at 10:00 AM, to Tuesday, November 24 at 3:00 AM, because someone would phone the senior. Tell Sunny in chat to move it once you have checked the call.",
       });
@@ -421,7 +413,7 @@ describe("planWithRule decision table", () => {
         );
         expect(rule).toBe("reschedule-caregiver-confirms");
         expect(kinds(effects)).toEqual([escalation]);
-        expect(effects[0]).toMatchObject({ eventId: event.eventId, proposed: to });
+        expect(effects[0]).toMatchObject({ eventId: event.eventId });
       },
     );
 
@@ -534,7 +526,7 @@ describe("planWithRule decision table", () => {
     });
     const matched = effectsOf(cancel("09:00"), facts());
     expect(kinds(matched)).toEqual(["escalate:cancellation:true"]);
-    expect(matched[0]).toMatchObject({ eventId: "evt_dentist", proposed: null });
+    expect(matched[0]).toMatchObject({ eventId: "evt_dentist" });
     expect(effectsOf(cancel("16:00"), facts())[0]).toMatchObject({ eventId: null });
   });
 
@@ -553,7 +545,6 @@ describe("planWithRule decision table", () => {
       expect(kinds(effects)).toEqual(["escalate:daily_limit:true"]);
       expect(effects[0]).toMatchObject({
         eventId: null,
-        proposed: { kind: "hearing", date: "2026-12-10", time: "14:15" },
         notice:
           "Sunny did not add Hearing appointment, Thursday, December 10 at 2:15 PM, because the daily limit of 5 calendar changes from email was reached. Tell Sunny in chat to add it.",
       });
@@ -567,7 +558,6 @@ describe("planWithRule decision table", () => {
       expect(kinds(effects)).toEqual(["escalate:daily_limit:true"]);
       expect(effects[0]).toMatchObject({
         eventId: "evt_pt",
-        proposed: { kind: "physical_therapy", date: "2026-11-23", time: "15:00" },
         notice: expect.stringContaining(
           "the daily limit of 5 calendar changes from email was reached",
         ),
@@ -589,7 +579,6 @@ describe("planWithRule decision table", () => {
       const effects = effectsOf(newAppointment({ kind: "home_service" }), facts());
       expect(kinds(effects)).toEqual(["escalate:home_visit:true"]);
       expect(effects[0]).toMatchObject({
-        proposed: { kind: "home_service", date: "2026-12-10", time: "14:15" },
         notice:
           "Home service visit, Thursday, December 10 at 2:15 PM. Sunny has not added it because someone would come to the home. Tell Sunny in chat to add it once you have checked the visit.",
       });
@@ -600,7 +589,6 @@ describe("planWithRule decision table", () => {
       expect(kinds(effects)).toEqual(["escalate:phone_call:true"]);
       expect(effects[0]).toMatchObject({
         eventId: null,
-        proposed: { kind: "phone_call", date: "2026-12-10", time: "14:15" },
         notice:
           "Phone call, Thursday, December 10 at 2:15 PM. Sunny has not added it because someone would phone the senior. Tell Sunny in chat to add it once you have checked the call.",
       });
@@ -624,7 +612,6 @@ describe("planWithRule decision table", () => {
       expect(kinds(effects)).toEqual(["add_event", "escalate:bill_or_payment:true"]);
       expect(effects[1]).toMatchObject({
         eventId: null,
-        proposed: null,
         notice: `Sunny added Hearing appointment, Thursday, December 10 at 2:15 PM, to the calendar. ${ALSO}`,
       });
     });
@@ -633,7 +620,6 @@ describe("planWithRule decision table", () => {
       const effects = effectsOf({ ...newAppointment(), ...bill }, facts(UNVERIFIED));
       expect(kinds(effects)).toEqual(["escalate:unverified_sender:true"]);
       expect(effects[0]).toMatchObject({
-        proposed: { kind: "hearing", date: "2026-12-10", time: "14:15" },
         notice: expect.stringContaining(ALSO),
       });
     });
@@ -711,7 +697,6 @@ describe("planWithRule decision table", () => {
       expect(kinds(effects)).toEqual(["escalate:unclear_reschedule:true"]);
       expect(effects[0]).toMatchObject({
         eventId: null,
-        proposed: { kind: "physical_therapy", date: "2026-11-23", time: "15:00" },
       });
     });
   });
@@ -763,9 +748,7 @@ describe("planWithRule decision table", () => {
     (reason) => {
       const { rule, effects } = planOf({ kind: "needs_decision", reason }, facts());
       expect(rule).toBe("needs-decision");
-      expect(effects).toMatchObject([
-        { kind: "escalate", reason, push: true, eventId: null, proposed: null },
-      ]);
+      expect(effects).toMatchObject([{ kind: "escalate", reason, push: true, eventId: null }]);
     },
   );
 

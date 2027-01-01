@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import { AGENT_SYSTEM_PROMPT } from "./lib/agentConfig";
 import { buildBriefing } from "./lib/agentBriefing";
 import { gatherDigestMail } from "./lib/digestMail";
+import { parseJsonObject } from "./lib/http";
 import { NOW } from "./lib/mailFixtures.helpers";
 import { DEFAULT_SUMMARY, rows } from "./mailMocks.helpers";
 import { setup, useTriageClock } from "./mailTriage.helpers";
@@ -214,7 +215,7 @@ describe("trust_sender and untrust_sender", () => {
     const other = await createHousehold(inbox.h.t, { subject: "user_b" });
     const asOther = (name: string, input: Record<string, unknown>) =>
       runTool(inbox.h.t, other, name, input, "user_b");
-    expect(JSON.parse((await asOther("get_emails", {})).text)).toEqual({
+    expect(parseJsonObject((await asOther("get_emails", {})).text)).toEqual({
       emails: [],
       more: false,
       trusted_senders: [],

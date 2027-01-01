@@ -73,7 +73,6 @@ describe("an appointment on a weekly series", () => {
         reason: "conflict",
         push: true,
         eventId: null,
-        proposed: { kind: "hearing", date: "2026-12-10", time: "14:30" },
         notice:
           "Sunny did not add Hearing appointment, Thursday, December 10 at 2:30 PM, because it overlaps Eye exam at 2:15 PM.",
       },
@@ -102,7 +101,6 @@ describe("links belong to the sender's domain", () => {
         reason: "phone_call",
         push: true,
         eventId: "evt_eye",
-        proposed: { kind: "phone_call", date: "2026-12-10", time: "22:00" },
       },
     ]);
   });
@@ -147,7 +145,6 @@ describe("links belong to the sender's domain", () => {
         reason: "phone_call",
         push: true,
         eventId: "evt_call",
-        proposed: { kind: "eye_doctor", date: "2026-12-10", time: "22:00" },
       },
     ]);
   });
@@ -167,7 +164,6 @@ describe("links belong to the sender's domain", () => {
         reason: "unclear_appointment",
         push: true,
         eventId: "evt_added",
-        proposed: { kind: "eye_doctor", date: "2026-12-10", time: "14:15" },
         notice:
           "The email gives Eye exam, Thursday, December 10 at 2:15 PM. Sunny's calendar has this appointment on Friday, December 11 at 9:00 AM, so Sunny changed nothing. Tell Sunny in chat which time is right.",
       },
@@ -228,7 +224,6 @@ describe("links belong to the sender's domain", () => {
           reason: "unclear_appointment",
           push: true,
           eventId: null,
-          proposed: { kind: "eye_doctor", date: "2026-12-10", time: "14:15" },
           notice: OVER_ELSEWHERE,
         },
       ],
@@ -313,7 +308,6 @@ describe("links belong to the sender's domain", () => {
           reason: "unclear_appointment",
           push: true,
           eventId: "evt_therapy",
-          proposed: { kind: "physical_therapy", date: "2026-12-01", time: "10:00" },
           notice:
             "The email gives Physical therapy, Tuesday, December 1 at 10:00 AM. Sunny's calendar no longer has this appointment at that time, so Sunny changed nothing. Tell Sunny in chat which time is right.",
         },
@@ -364,7 +358,6 @@ describe("links belong to the sender's domain", () => {
           reason: "unclear_reschedule",
           push: true,
           eventId: "evt_therapy",
-          proposed: { kind: "physical_therapy", date: "2026-12-01", time: "10:00" },
           notice:
             "Sunny did not move Physical therapy, Tuesday, December 1 at 11:00 AM, because it is one date of a repeating event. The email asks to move it to Tuesday, December 1 at 10:00 AM. Tell Sunny in chat what to change.",
         },
@@ -383,7 +376,6 @@ describe("links belong to the sender's domain", () => {
           reason: "unclear_reschedule",
           push: true,
           eventId: null,
-          proposed: { kind: "physical_therapy", date: "2026-11-30", time: "10:00" },
         },
       ]);
     });
@@ -418,7 +410,6 @@ describe("links belong to the sender's domain", () => {
           reason: "unclear_appointment",
           push: true,
           eventId: null,
-          proposed: { kind: "physical_therapy", date: "2026-11-24", time: "10:00" },
           notice:
             "Sunny did not add this appointment because its date or time did not pass Sunny's checks: Physical therapy, Tuesday, November 24 at 10:00 AM.",
         },
@@ -448,7 +439,6 @@ describe("links belong to the sender's domain", () => {
         kind: "escalate",
         reason: "unclear_appointment",
         eventId: null,
-        proposed: { kind: "eye_doctor", date: "2026-11-19", time: "10:00" },
         notice:
           "Sunny did not add this appointment because its date or time did not pass Sunny's checks: Eye exam, Thursday, November 19 at 10:00 AM.",
       },

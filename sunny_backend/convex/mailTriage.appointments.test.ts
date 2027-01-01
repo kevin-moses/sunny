@@ -110,7 +110,6 @@ describe("an appointment email", () => {
         kind: "escalated",
         reason: "daily_limit",
         pushed: true,
-        proposed: { kind: "eye_doctor", date: "2026-12-16", time: "14:15" },
       },
     ]);
     expect(sixth.calendarChangedAt).toBeUndefined();
@@ -287,7 +286,6 @@ describe("an appointment email", () => {
         reason: "unclear_reschedule",
         pushed: true,
         eventId,
-        proposed: { kind: "eye_doctor", date: "2026-12-12", time: "10:00" },
       },
     ]);
     expect((await rows(h, "events"))[0]).toMatchObject({
@@ -337,7 +335,6 @@ describe("an appointment email", () => {
           reason: "unclear_reschedule",
           pushed: true,
           eventId: seriesId,
-          proposed: { kind: "eye_doctor", date: "2026-12-12", time: "10:00" },
         },
       ]);
       expect((await rows(h, "events"))[0]).toMatchObject({

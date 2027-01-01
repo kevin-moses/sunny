@@ -2,9 +2,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rawEmail } from "../mailMocks.helpers";
 import { calendarDataFor, calendarLinks } from "./calendarLinks";
 import { NOW, NY } from "./mailFixtures.helpers";
-import { newAppointment } from "./mailPolicyFixtures.helpers";
 import { parseGmailMessage } from "./mailParse";
-import type { CalendarLink, MailVerdict } from "./mailTypes";
+import type { CalendarLink } from "./mailTypes";
 
 const DOMAIN = "clinicplatform.example";
 const FILE = `https://app.${DOMAIN}/visits/calendar/v1.ics?token=abc`;
@@ -104,7 +103,7 @@ describe("calendarDataFor", () => {
     "END:VEVENT",
     "END:VCALENDAR",
   ].join("\r\n");
-  const verdict = newAppointment();
+  const SLOT = { date: "2026-12-10", time: "14:15" };
   const fetched = vi.fn<typeof fetch>();
   const logged = vi.fn();
 
@@ -121,12 +120,11 @@ describe("calendarDataFor", () => {
     logged.mockReset();
   });
 
-  const fromFile = (given: MailVerdict = verdict, links = files([FILE])) =>
-    calendarDataFor(links, given, NY);
+  const fromLinks = (...hrefs: string[]) => calendarDataFor(files(hrefs), SLOT, NY);
 
   test("reads the length and place from the file, without following redirects", async () => {
     fetched.mockResolvedValue(new Response(ICS));
-    expect(await fromFile()).toEqual({
+    expect(await fromLinks(FILE)).toEqual({
       date: "2026-12-10",
       time: "14:15",
       durationMinutes: 45,
@@ -152,7 +150,7 @@ describe("calendarDataFor", () => {
     ["cannot be reached", async () => Promise.reject(new Error(`fetch failed: ${FILE}`))],
   ])("gives nothing when the file %s, and never logs the address", async (_, reply) => {
     fetched.mockImplementation(reply);
-    expect(await fromFile()).toBeNull();
+    expect(await fromLinks(FILE)).toBeNull();
     expect(fetched).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(logged.mock.calls)).not.toContain(DOMAIN);
   });
@@ -165,35 +163,19 @@ describe("calendarDataFor", () => {
           init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
         }),
     );
-    const details = fromFile();
+    const details = fromLinks(FILE);
     await vi.advanceTimersByTimeAsync(8_000);
     expect(await details).toBeNull();
   });
 
   test("a Google link that matches is used and nothing is fetched", async () => {
-    expect(await fromFile(verdict, files([FILE, TEMPLATE]))).toMatchObject({ durationMinutes: 60 });
+    expect(await fromLinks(FILE, TEMPLATE)).toMatchObject({ durationMinutes: 60 });
     expect(fetched).not.toHaveBeenCalled();
   });
 
   test("only the first of several files is fetched", async () => {
     fetched.mockResolvedValue(new Response(ICS));
-    await fromFile(verdict, files([FILE, `https://${DOMAIN}/2.ics`]));
+    await fromLinks(FILE, `https://${DOMAIN}/2.ics`);
     expect(fetched).toHaveBeenCalledTimes(1);
-  });
-
-  test.each<[string, MailVerdict]>([
-    ["a suspicious email", { kind: "suspicious", suspicion: "scam" }],
-    [
-      "a cancellation",
-      {
-        kind: "appointment",
-        change: "cancel",
-        previous: { kind: "hearing", date: "2026-12-10", time: "14:15" },
-        decision: null,
-      },
-    ],
-  ])("fetches nothing for %s", async (_, given) => {
-    expect(await fromFile(given)).toBeNull();
-    expect(fetched).not.toHaveBeenCalled();
   });
 });
