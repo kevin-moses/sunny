@@ -3,9 +3,9 @@ import type { QueryCtx } from "../_generated/server";
 import { sharesWords } from "./eventTitles";
 import { appointmentTitle } from "./mailTypes";
 import type { EarlierEvent, MailVerdict } from "./mailTypes";
-import { occurrenceDates } from "./occurrences";
+import { isCancelledByMail, occurrenceDates } from "./occurrences";
 
-interface Slot {
+interface TitledSlot {
   date: string;
   time: string;
   title: string;
@@ -21,42 +21,43 @@ async function auditOf(ctx: QueryCtx, eventId: Id<"events">): Promise<Doc<"audit
 async function takenOff(
   ctx: QueryCtx,
   householdId: Id<"households">,
-  { date, time, title }: Slot,
+  { date, time, title }: TitledSlot,
 ): Promise<EarlierEvent | null> {
   const deleted = await ctx.db
     .query("events")
-    .withIndex("by_household_deleted", (q) => q.eq("householdId", householdId).gt("deletedAt", 0))
+    .withIndex("by_household_time_deleted", (q) =>
+      q.eq("householdId", householdId).eq("startTime", time).gt("deletedAt", 0),
+    )
     .collect();
-  const there = deleted.filter(
-    (event) =>
-      event.startTime === time &&
-      occurrenceDates(event, date, date).length > 0 &&
-      sharesWords(event.title, title),
+  const event = deleted.find(
+    (candidate) =>
+      !isCancelledByMail(candidate) &&
+      occurrenceDates(candidate, date, date).length > 0 &&
+      sharesWords(candidate.title, title),
   );
-  for (const event of there) {
-    const cancelled = (await auditOf(ctx, event._id)).findLast(({ action }) => action === "cancel");
-    if (cancelled?.detail.mailItemId === undefined) return { title: event.title, now: null };
-  }
-  return null;
+  return event === undefined ? null : { title: event.title, now: null };
 }
 
 async function movedAway(
   ctx: QueryCtx,
   live: Doc<"events">[],
-  { date, time, title }: Slot,
+  { date, time, title }: TitledSlot,
 ): Promise<EarlierEvent | null> {
-  for (const event of live.filter(({ repeatDays }) => repeatDays === undefined)) {
-    const wasThere = (await auditOf(ctx, event._id)).some(
-      ({ detail }) =>
-        detail.startsOn === date &&
-        detail.startTime === time &&
-        sharesWords(String(detail.title), title),
-    );
-    if (wasThere) {
-      return { title: event.title, now: { date: event.startsOn, time: event.startTime } };
-    }
-  }
-  return null;
+  const singles = live.filter(({ repeatDays }) => repeatDays === undefined);
+  const wasThere = await Promise.all(
+    singles.map(async ({ _id }) =>
+      (await auditOf(ctx, _id)).some(
+        ({ detail }) =>
+          detail.startsOn === date &&
+          detail.startTime === time &&
+          sharesWords(String(detail.title), title),
+      ),
+    ),
+  );
+  const event = singles.find((_, i) => wasThere[i]);
+  return event === undefined
+    ? null
+    : { title: event.title, now: { date: event.startsOn, time: event.startTime } };
 }
 
 export async function earlierEvent(

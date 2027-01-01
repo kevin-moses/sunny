@@ -16,7 +16,7 @@ import type {
   MailVerdict,
   PolicyFacts,
 } from "./mailTypes";
-import { canStillOccur, expandOccurrences, liveEvents } from "./occurrences";
+import { canStillOccur, isCancelledByMail, expandOccurrences, liveEvents } from "./occurrences";
 import { addDays, localDate, localMidnight } from "./time";
 import type { MailEffectRecord } from "./validators";
 
@@ -156,17 +156,13 @@ async function countsToday(
   return { calendarChangesToday: changed.length, seniorNotesToday: written.length };
 }
 
-function isBookedAgain(
-  { cancelledSequence }: Doc<"mailEventLinks">,
+function isReleased(
+  { sequence }: Doc<"mailEventLinks">,
   event: Doc<"events">,
   ics: IcsEvent | null,
 ): boolean {
-  return (
-    event.deletedAt !== undefined &&
-    cancelledSequence !== undefined &&
-    ics?.method === "REQUEST" &&
-    ics.sequence > cancelledSequence
-  );
+  if (!isCancelledByMail(event)) return false;
+  return ics === null || (ics.method === "REQUEST" && ics.sequence > (sequence ?? 0));
 }
 
 async function linkedFact(
@@ -179,7 +175,7 @@ async function linkedFact(
 ): Promise<{ linked: LinkedEvent; event: Doc<"events"> } | null> {
   const link = key === null ? null : await senderLink(ctx, household._id, header.sender, key);
   const event = link === null ? null : await ctx.db.get(link.eventId);
-  if (link === null || event === null || isBookedAgain(link, event, ics)) return null;
+  if (link === null || event === null || isReleased(link, event, ics)) return null;
   const ended = canStillOccur(event, today)
     ? null
     : { date: event.startsOn, time: event.startTime };

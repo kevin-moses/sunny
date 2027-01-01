@@ -3,11 +3,11 @@ import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { addEventCore, cancelEventCore } from "../calendar";
-import type { Actor, AgentActor } from "./access";
+import type { AgentActor } from "./access";
 import { postMail } from "./chatPosts";
 import { insertNotification, pushToCaregivers } from "./delivery";
 import { linkOf } from "./mailFacts";
-import { icsKey, isSlotKey, linkDomain } from "./mailLinks";
+import { icsKey, linkDomain } from "./mailLinks";
 import { appointmentTitle } from "./mailTypes";
 import type { MailEffect, PolicyFacts } from "./mailTypes";
 import { followOutsideChange } from "./movedEvent";
@@ -43,31 +43,23 @@ async function linkEvent(scope: EffectScope, eventId: Id<"events">, key: string)
   }
   const sequence = ics?.sequence;
   const existing = await linkOf(scope.ctx, scope.household._id, senderDomain, key);
+  const written = {
+    eventId,
+    senderAddress: sender.address,
+    mailItemId: scope.item._id,
+    sequence,
+  };
   if (existing === null) {
     await scope.ctx.db.insert("mailEventLinks", {
       householdId: scope.household._id,
-      eventId,
       appointmentKey: key,
       senderDomain,
-      senderAddress: sender.address,
-      mailItemId: scope.item._id,
-      sequence,
+      ...written,
     });
   } else if (existing.eventId !== eventId) {
-    await scope.ctx.db.patch(existing._id, { eventId, sequence, cancelledSequence: undefined });
+    await scope.ctx.db.patch(existing._id, written);
   } else if (existing.sequence !== sequence) {
     await scope.ctx.db.patch(existing._id, { sequence });
-  }
-}
-
-async function markCancelled(ctx: MutationCtx, eventId: Id<"events">): Promise<void> {
-  const links = await ctx.db
-    .query("mailEventLinks")
-    .withIndex("by_event", (q) => q.eq("eventId", eventId))
-    .collect();
-  for (const link of links) {
-    if (isSlotKey(link.appointmentKey)) await ctx.db.delete(link._id);
-    else await ctx.db.patch(link._id, { cancelledSequence: link.sequence ?? 0 });
   }
 }
 
@@ -155,10 +147,8 @@ const HANDLERS: Handlers = {
   cancel_event: async (scope, effect) => {
     const { _id: eventId } = eventOf(scope, effect.eventId);
     const { ctx, household, item, facts } = scope;
-    const actor: Actor = { ...MAIL_AGENT, mailItemId: item._id };
-    await cancelEventCore(ctx, actor, household._id, eventId, facts.now);
+    await cancelEventCore(ctx, MAIL_AGENT, household._id, eventId, facts.now, item._id);
     if (facts.ics !== null) await linkEvent(scope, eventId, icsKey(facts.ics));
-    await markCancelled(ctx, eventId);
     return { kind: "event_cancelled", eventId };
   },
   already_on_calendar: async (scope, effect) => {

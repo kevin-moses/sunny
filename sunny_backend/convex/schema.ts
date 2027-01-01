@@ -487,10 +487,7 @@ export default defineSchema({
     senderAddress: v.string(),
     mailItemId: v.id("mailItems"),
     sequence: v.optional(v.number()),
-    cancelledSequence: v.optional(v.number()),
-  })
-    .index("by_household_domain_key", ["householdId", "senderDomain", "appointmentKey"])
-    .index("by_event", ["eventId"]),
+  }).index("by_household_domain_key", ["householdId", "senderDomain", "appointmentKey"]),
 
   trustedSenders: defineTable({
     householdId: v.id("households"),
@@ -566,9 +563,11 @@ export default defineSchema({
     createdVia: actorKind,
     createdBy: v.optional(v.string()),
     deletedAt: v.optional(v.number()),
+    cancelledByMail: v.optional(v.id("mailItems")),
   })
     .index("by_household", ["householdId"])
-    .index("by_household_deleted", ["householdId", "deletedAt"]),
+    .index("by_household_deleted", ["householdId", "deletedAt"])
+    .index("by_household_time_deleted", ["householdId", "startTime", "deletedAt"]),
 
   eventNotices: defineTable({
     eventId: v.id("events"),

@@ -381,6 +381,38 @@ describe("an invitation the sender cancelled", () => {
     expect(await calendar(inbox)).toEqual([line(THURSDAY)]);
   });
 
+  test("is recorded on the event and its link", async () => {
+    const inbox = await invited();
+    const cancel = await read(inbox, "cancel", cancels(), {
+      ics: inviteAt(PT_VISIT, 3, "CANCEL"),
+    });
+    const [event] = await rows(inbox.h, "events");
+    expect(event).toMatchObject({
+      deletedAt: expect.any(Number),
+      cancelledByMail: cancel._id,
+    });
+    expect(await rows(inbox.h, "mailEventLinks")).toMatchObject([{ sequence: 3 }]);
+    const again = await read(inbox, "again", confirms(), { ics: inviteAt(PT_VISIT, 4) });
+    const [, added] = await rows(inbox.h, "events");
+    expect(added).not.toHaveProperty("cancelledByMail");
+    expect(await rows(inbox.h, "mailEventLinks")).toMatchObject([
+      { eventId: added!._id, mailItemId: again._id, sequence: 4 },
+    ]);
+  });
+
+  test("stays off when a caregiver put it back and then took it off", async () => {
+    const inbox = await invited();
+    const { h } = inbox;
+    await read(inbox, "cancel", cancels(), { ics: inviteAt(PT_VISIT, 1, "CANCEL") });
+    const [event] = await rows(h, "events");
+    await h.t.run(async (ctx) => {
+      await ctx.db.patch(event!._id, { deletedAt: undefined });
+      await cancelEventCore(ctx, { kind: "agent" }, h.householdId, event!._id, NOW);
+    });
+    await read(inbox, "again", confirms(), { ics: inviteAt(PT_VISIT, 2) });
+    expect(await calendar(inbox)).toEqual([]);
+  });
+
   test("stays off when a caregiver took it off", async () => {
     const inbox = await invited();
     const { h } = inbox;
