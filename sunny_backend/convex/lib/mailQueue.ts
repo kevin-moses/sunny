@@ -20,7 +20,7 @@ export async function startQueue(
     const item = await ctx.db.get(itemId);
     if (item?.state === "queued" || item?.state === "triaging") break;
     if (item?.state === "done" || item?.state === "waiting") {
-      await requeue(ctx, itemId, now, { heldClaims: item.attempt, withJob: true });
+      await requeue(ctx, item, now, { allowance: "reset", withJob: true });
       break;
     }
     queue.shift();
@@ -95,9 +95,9 @@ export async function releaseQueue(
     const item = await ctx.db.get(itemId);
     if (item === null || item.state === "done") continue;
     if (wasJudged(item)) {
-      await settleItem(ctx, item, now, { state: "done" });
+      await ctx.db.patch(itemId, { state: "done", leaseUntil: undefined });
     } else if (item.state === "waiting") {
-      await requeue(ctx, itemId, now, { heldClaims: item.attempt, withJob: true });
+      await requeue(ctx, item, now, { allowance: "reset", withJob: true });
     }
   }
 }

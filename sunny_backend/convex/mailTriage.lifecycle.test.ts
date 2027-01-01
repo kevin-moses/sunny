@@ -15,7 +15,7 @@ import {
   rows,
 } from "./mailMocks.helpers";
 import type { JevWireReply, MailHousehold } from "./mailMocks.helpers";
-import { MAX_TRIAGE_ATTEMPTS } from "./mailTriage";
+import { MAX_TRIAGE_ATTEMPTS } from "./lib/mailPool";
 import { EYE_EXAM, NOW } from "./lib/mailFixtures.helpers";
 import { MINUTE_MS } from "./lib/time";
 import {

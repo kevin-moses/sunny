@@ -25,7 +25,7 @@ import {
   reconnectAs,
   useTriageClock,
 } from "./mailTriage.helpers";
-import { MAX_TRIAGE_ATTEMPTS } from "./mailTriage";
+import { MAX_TRIAGE_ATTEMPTS } from "./lib/mailPool";
 import { MAIL_HELD_NOTE } from "./serviceHolds";
 import {
   createHousehold,

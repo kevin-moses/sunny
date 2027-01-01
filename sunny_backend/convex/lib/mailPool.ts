@@ -1,7 +1,7 @@
 import { Workpool } from "@convex-dev/workpool";
 import type { WorkId } from "@convex-dev/workpool";
 import { components, internal } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { MINUTE_MS } from "./time";
 
@@ -24,18 +24,40 @@ export async function jobInPool(ctx: QueryCtx, jobId: WorkId | undefined): Promi
   return (await mailPool.status(ctx, jobId)).state !== "finished";
 }
 
+export const MAX_TRIAGE_ATTEMPTS = 10;
+
+export function attemptsUsedUp(item: Doc<"mailItems">): boolean {
+  return item.attempt - (item.heldClaims ?? 0) >= MAX_TRIAGE_ATTEMPTS;
+}
+
+type Allowance = "spend" | "refund" | "reset";
+
+function heldClaimsAfter(
+  { attempt, heldClaims }: Doc<"mailItems">,
+  allowance: Allowance,
+): number | undefined {
+  switch (allowance) {
+    case "spend":
+      return heldClaims;
+    case "refund":
+      return (heldClaims ?? 0) + 1;
+    case "reset":
+      return attempt;
+  }
+}
+
 export async function requeue(
   ctx: MutationCtx,
-  itemId: Id<"mailItems">,
+  item: Doc<"mailItems">,
   now: number,
-  { heldClaims, withJob }: { heldClaims?: number | undefined; withJob: boolean },
+  { allowance, withJob }: { allowance: Allowance; withJob: boolean },
 ): Promise<void> {
-  await ctx.db.patch(itemId, {
+  await ctx.db.patch(item._id, {
     state: "queued",
     leaseUntil: now + TRIAGE_PICKUP_MS,
-    ...(heldClaims === undefined ? {} : { heldClaims }),
+    heldClaims: heldClaimsAfter(item, allowance),
   });
-  if (withJob) await enqueueTriage(ctx, itemId);
+  if (withJob) await enqueueTriage(ctx, item._id);
 }
 
 export async function enqueueTriage(ctx: MutationCtx, itemId: Id<"mailItems">): Promise<void> {

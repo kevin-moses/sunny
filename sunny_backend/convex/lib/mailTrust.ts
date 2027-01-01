@@ -6,6 +6,7 @@ import { audit } from "./audit";
 import { appError } from "./errors";
 import { changedCalendar, escalatedEffect } from "./mailFacts";
 import { releaseQueue, startQueue } from "./mailQueue";
+import { householdMailbox, isFromMailbox } from "./mailbox";
 import { isPast } from "./mailReading";
 import type { Clock, MailSender } from "./mailTypes";
 import { DAY_MS } from "./time";
@@ -29,10 +30,7 @@ async function emailsToReread(
   clock: Clock,
 ): Promise<Id<"mailItems">[]> {
   const { householdId, address } = trust;
-  const mailbox = await ctx.db
-    .query("mailboxes")
-    .withIndex("by_household", (q) => q.eq("householdId", householdId))
-    .unique();
+  const mailbox = await householdMailbox(ctx, householdId);
   if (mailbox === null) return [];
   const items = await ctx.db
     .query("mailItems")
@@ -44,7 +42,7 @@ async function emailsToReread(
     )
     .collect();
   return items
-    .filter(({ sender, account }) => account === mailbox.accountEmail && isFrom(trust, sender))
+    .filter((item) => isFromMailbox(item, mailbox) && isFrom(trust, item.sender))
     .filter((item) => needsReread(item, clock))
     .map(({ _id }) => _id);
 }

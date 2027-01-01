@@ -37,6 +37,11 @@ import { DAY_MS, dateLabel, formatTime12, weekdayName } from "./time";
 const STALE_AFTER_MS = DAY_MS;
 export const MAX_CALENDAR_CHANGES_PER_DAY = 5;
 export const MAX_NOTES_PER_DAY = 3;
+const CALENDAR_CHANGES: readonly MailEffect["kind"][] = [
+  "add_event",
+  "reschedule_event",
+  "cancel_event",
+];
 const DAILY_LIMIT = `the daily limit of ${MAX_CALENDAR_CHANGES_PER_DAY} calendar changes from email was reached`;
 
 const CONFIRMED = APPOINTMENT_KIND_NAMES.flatMap((kind) => {
@@ -96,6 +101,7 @@ interface Row<S> {
 export interface Plan {
   rule: string;
   effects: MailEffect[];
+  countsTowardDailyLimit: boolean;
 }
 
 function proposal(appointment: Proposed | null): Proposed | null {
@@ -693,5 +699,11 @@ export function planWithRule(
     facts.trusted,
   );
   const pushed = context.stale ? decided.map(withoutPush) : decided;
-  return { rule, effects: pushed.map((draft) => rendered(draft, facts.ics, summary)) };
+  const effects = pushed.map((draft) => rendered(draft, facts.ics, summary));
+  return {
+    rule,
+    effects,
+    countsTowardDailyLimit:
+      !facts.trusted && effects.some(({ kind }) => CALENDAR_CHANGES.includes(kind)),
+  };
 }

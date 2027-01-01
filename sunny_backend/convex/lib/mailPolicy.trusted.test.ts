@@ -118,6 +118,14 @@ describe("appointments from a trusted sender", () => {
     expect(kinds(planOf(newAppointment(), busy).effects)).toEqual(["add_event", "tell_caregivers"]);
   });
 
+  test("only the calendar changes of other senders count toward the daily limit", () => {
+    const counts = (verdict: MailVerdict, given: PolicyFacts) =>
+      planOf(verdict, given).countsTowardDailyLimit;
+    expect(counts(newAppointment(), facts())).toBe(true);
+    expect(counts(newAppointment(), trusted())).toBe(false);
+    expect(counts(newAppointment(), facts({ calendarChangesToday: 5 }))).toBe(false);
+  });
+
   test("a reply that is needed is added to the post without a push", () => {
     const verdict = { ...newAppointment(), decision: "reply_needed" } as MailVerdict;
     const [add, post] = planOf(verdict, trusted()).effects;

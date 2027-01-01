@@ -1,6 +1,5 @@
 import { NonRetryableError, vOnCompleteArgs } from "@convex-dev/workpool";
 import { v } from "convex/values";
-import type { Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation } from "./_generated/server";
@@ -14,14 +13,7 @@ import { getMessage } from "./lib/gmailApi";
 import { storedGrant } from "./lib/googleTokens";
 import type { StoredGrant } from "./lib/googleTokens";
 import { carryOut } from "./lib/mailEffects";
-import {
-  changedCalendar,
-  knownInvite,
-  loadFacts,
-  recordedHeader,
-  senderLink,
-} from "./lib/mailFacts";
-import type { LoadedFacts } from "./lib/mailFacts";
+import { knownInvite, loadFacts, recordedHeader, senderLink } from "./lib/mailFacts";
 import { askJev } from "./lib/jevClient";
 import { triageEmail } from "./lib/mailJudge";
 import { parseGmailMessage } from "./lib/mailParse";
@@ -33,7 +25,14 @@ import { settleItem, settleUnread, waitsItsTurn, wasJudged } from "./lib/mailQue
 import { isPast } from "./lib/mailReading";
 import { appointmentDetails } from "./lib/mailEventDetails";
 import { trustIn } from "./lib/trustedSenders";
-import { TRIAGE_PICKUP_MS, enqueueTriage, jobInPool, requeue } from "./lib/mailPool";
+import {
+  TRIAGE_PICKUP_MS,
+  attemptsUsedUp,
+  enqueueTriage,
+  jobInPool,
+  requeue,
+} from "./lib/mailPool";
+import { householdMailbox, isFromMailbox } from "./lib/mailbox";
 import { appointmentOffice, judgePhones, phonesToJudge } from "./lib/phoneJudge";
 import { offerPhone } from "./lib/phoneOfferEffects";
 import { summarizeForCaregivers } from "./lib/mailSummary";
@@ -57,7 +56,6 @@ import {
 } from "./lib/validators";
 import type { PhoneFinding } from "./lib/validators";
 
-export const MAX_TRIAGE_ATTEMPTS = 10;
 const LEASE_MS = 10 * MINUTE_MS;
 const SWEEP_BATCH = 100;
 const MAX_NAME = 120;
@@ -115,11 +113,8 @@ function storedHeader(header: MailHeader): MailHeader {
 }
 
 async function mailboxOf(ctx: QueryCtx, item: Doc<"mailItems">): Promise<Doc<"mailboxes"> | null> {
-  const mailbox = await ctx.db
-    .query("mailboxes")
-    .withIndex("by_household", (q) => q.eq("householdId", item.householdId))
-    .unique();
-  return mailbox?.accountEmail === item.account ? mailbox : null;
+  const mailbox = await householdMailbox(ctx, item.householdId);
+  return mailbox !== null && isFromMailbox(item, mailbox) ? mailbox : null;
 }
 
 async function readiness(ctx: QueryCtx, item: Doc<"mailItems">): Promise<Readiness> {
@@ -129,10 +124,6 @@ async function readiness(ctx: QueryCtx, item: Doc<"mailItems">): Promise<Readine
   if (!household || !mailbox) return { kind: "orphan" };
   if (mailbox.status !== "active") return { kind: "waits", reason: "mailbox not active" };
   return { kind: "ready", household, mailbox };
-}
-
-function attemptsUsedUp(item: Doc<"mailItems">): boolean {
-  return item.attempt - (item.heldClaims ?? 0) >= MAX_TRIAGE_ATTEMPTS;
 }
 
 async function failOrphan(ctx: MutationCtx, item: Doc<"mailItems">): Promise<void> {
@@ -195,9 +186,8 @@ export const releaseClaim = internalMutation({
     const item = await ctx.db.get(itemId);
     if (!holdsClaim(item, attempt)) return null;
     const now = Date.now();
-    const held = await claimWasHeld(ctx, release);
-    const heldClaims = held ? (item.heldClaims ?? 0) + 1 : undefined;
-    await requeue(ctx, itemId, now, { heldClaims, withJob: false });
+    const allowance = (await claimWasHeld(ctx, release)) ? "refund" : "spend";
+    await requeue(ctx, item, now, { allowance, withJob: false });
     return null;
   },
 });
@@ -246,20 +236,19 @@ const triageInput = v.object({
   phone: v.union(v.null(), phoneFinding),
 });
 
-type TriageInput = Infer<typeof triageInput>;
-
-interface Planned extends LoadedFacts {
-  kind: "planned";
-  trust: Doc<"trustedSenders"> | null;
+interface Applicable {
+  kind: "applicable";
   item: Doc<"mailItems">;
+  header: MailHeader;
   household: Doc<"households">;
+  trust: Doc<"trustedSenders"> | null;
 }
 
-async function planned(
+async function applicable(
   ctx: QueryCtx,
-  { itemId, attempt, ics, details, triaged }: TriageInput,
-  now: number,
-): Promise<Planned | { kind: "lost" } | { kind: "mailbox_gone"; item: Doc<"mailItems"> }> {
+  itemId: Id<"mailItems">,
+  attempt: number,
+): Promise<Applicable | { kind: "lost" } | { kind: "mailbox_gone"; item: Doc<"mailItems"> }> {
   const item = await ctx.db.get(itemId);
   if (!holdsClaim(item, attempt)) return { kind: "lost" };
   const header = recordedHeader(item);
@@ -269,17 +258,7 @@ async function planned(
   const household = await ctx.db.get(item.householdId);
   if (!household || !(await mailboxOf(ctx, item))) return { kind: "mailbox_gone", item };
   const trust = await trustIn(ctx, household._id, header.sender);
-  const loaded = await loadFacts(ctx, {
-    household,
-    header,
-    now,
-    verdict: triaged.verdict,
-    ics,
-    details,
-    trusted: trust !== null,
-    isReread: wasJudged(item),
-  });
-  return { kind: "planned", item, household, trust, ...loaded };
+  return { kind: "applicable", item, header, household, trust };
 }
 
 function keepsFirstReading(item: Doc<"mailItems">, { reading }: Triaged, clock: Clock): boolean {
@@ -290,38 +269,39 @@ export const applyTriage = internalMutation({
   args: triageInput.fields,
   handler: async (ctx, input): Promise<Applied> => {
     const now = Date.now();
-    const ready = await planned(ctx, input, now);
+    const { triaged, phone, ics, details } = input;
+    const ready = await applicable(ctx, input.itemId, input.attempt);
     if (ready.kind === "lost") return "lost";
     if (ready.kind === "mailbox_gone") {
       await failOrphan(ctx, ready.item);
       return "lost";
     }
-    const { item, household, trust, facts, events } = ready;
-    if (await waitsItsTurn(ctx, item, facts.receivedAt, trust)) return "lost";
-    if (facts.trusted !== input.trusted) {
-      const heldClaims = (item.heldClaims ?? 0) + 1;
-      await requeue(ctx, item._id, now, { heldClaims, withJob: true });
+    const { item, header, household, trust } = ready;
+    const trusted = trust !== null;
+    if (await waitsItsTurn(ctx, item, header.receivedAt, trust)) return "lost";
+    if (trusted !== input.trusted) {
+      await requeue(ctx, item, now, { allowance: "refund", withJob: true });
       return "lost";
     }
-    const { triaged, phone } = input;
-    const { reading } = triaged;
-    if (keepsFirstReading(item, triaged, facts)) {
+    const { verdict, reading } = triaged;
+    if (keepsFirstReading(item, triaged, { now, timezone: household.timezone })) {
       await settleItem(ctx, item, now, { state: "done", reading });
       return "applied";
     }
+    const isReread = wasJudged(item);
+    const sources = { household, header, now, verdict, ics, details, trusted, isReread };
+    const { facts, events } = await loadFacts(ctx, sources);
     const plan = planWithRule(triaged, facts);
     await ctx.db.patch(item._id, { caregiverPost: undefined });
     const effects = await carryOut({ ctx, household, item, facts, events }, plan.effects);
     if (phone !== null && phone.offer !== null) {
-      const { sender, subject, receivedAt } = facts;
       const alreadyPushed = effects.some((e) => "pushed" in e && e.pushed);
-      const header = { sender, subject, receivedAt };
       const scope = { ctx, household, item, header, alreadyPushed, now };
       effects.push(...(await offerPhone(scope, phone.offer)));
     }
     await settleItem(ctx, item, now, {
       state: "done",
-      verdict: triaged.verdict.kind,
+      verdict: verdict.kind,
       rule: plan.rule,
       judgeRule: triaged.rule,
       judgeAnswers: triaged.answers ?? undefined,
@@ -330,7 +310,7 @@ export const applyTriage = internalMutation({
       effects,
       settledAt: now,
       escalatedAt: effects.some((e) => e.kind === "escalated") ? now : undefined,
-      calendarChangedAt: !facts.trusted && changedCalendar(effects) ? now : undefined,
+      calendarChangedAt: plan.countsTowardDailyLimit ? now : undefined,
       classifier: triaged.classifier,
     });
     return effects.some((e) => e.kind === "told_caregivers" || e.kind === "escalated")
@@ -591,7 +571,7 @@ async function requeueOverdue(
       continue;
     }
     const withJob = queued < enqueues && ready.kind === "ready";
-    await requeue(ctx, row._id, now, { withJob });
+    await requeue(ctx, row, now, { allowance: "spend", withJob });
     if (withJob) queued += 1;
   }
   return queued;

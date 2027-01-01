@@ -3,7 +3,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { PHONE_HEADING, buildBriefing } from "./lib/agentBriefing";
 import { NOW } from "./lib/mailFixtures.helpers";
-import { MAX_TRIAGE_ATTEMPTS } from "./mailTriage";
+import { MAX_TRIAGE_ATTEMPTS } from "./lib/mailPool";
 import { MAX_OFFERS_PER_DAY } from "./lib/phoneOfferEffects";
 import { DAY_MS, MINUTE_MS } from "./lib/time";
 import type { WallSetting } from "./lib/validators";

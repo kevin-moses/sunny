@@ -54,6 +54,7 @@ describe("an appointment on a weekly series", () => {
   test("a confirmation of one of its dates is already on the calendar", () => {
     expect(planOf(EYE_EXAM, facts({ events: [series] }))).toEqual({
       rule: "new-on-calendar",
+      countsTowardDailyLimit: false,
       effects: [
         { kind: "already_on_calendar", eventId: "evt_series", appointmentKey: EYE_EXAM_KEY },
       ],
@@ -118,6 +119,7 @@ describe("links belong to the sender's domain", () => {
       ),
     ).toEqual({
       rule: "new-on-calendar",
+      countsTowardDailyLimit: false,
       effects: [
         {
           kind: "already_on_calendar",
@@ -177,6 +179,7 @@ describe("links belong to the sender's domain", () => {
       planOf(EYE_EXAM, facts({ events: [], linked: over("evt_added", "2026-12-11", "09:00") })),
     ).toEqual({
       rule: "new-on-calendar",
+      countsTowardDailyLimit: false,
       effects: [
         { kind: "already_on_calendar", eventId: "evt_added", appointmentKey: EYE_EXAM_KEY },
       ],
@@ -244,6 +247,7 @@ describe("links belong to the sender's domain", () => {
         planOf(EYE_EXAM, facts({ ...from(HELPER), events: [], linked: linked(HELPER) })),
       ).toEqual({
         rule: "new-on-calendar",
+        countsTowardDailyLimit: false,
         effects: [
           { kind: "already_on_calendar", eventId: "evt_added", appointmentKey: EYE_EXAM_KEY },
         ],
@@ -295,6 +299,7 @@ describe("links belong to the sender's domain", () => {
     ])("a clinic's %s is already on the calendar", (_, events, ics, appointmentKey) => {
       expect(planOf(THERAPY, facts({ ics, events, linked: live("evt_therapy") }))).toEqual({
         rule: "new-on-calendar",
+        countsTowardDailyLimit: false,
         effects: [{ kind: "already_on_calendar", eventId: "evt_therapy", appointmentKey }],
       });
     });
@@ -319,6 +324,7 @@ describe("links belong to the sender's domain", () => {
       const visit = fact("evt_visit", "Physical therapy", "2026-12-01", "10:00");
       expect(planOf(THERAPY, facts({ events: [visit], linked: live("evt_therapy") }))).toEqual({
         rule: "new-on-calendar",
+        countsTowardDailyLimit: false,
         effects: [
           { kind: "already_on_calendar", eventId: "evt_visit", appointmentKey: THERAPY_KEY },
         ],
@@ -387,6 +393,7 @@ describe("links belong to the sender's domain", () => {
         planOf(THERAPY, facts({ events: [], linked: over("evt_therapy", "2026-10-05", "10:00") })),
       ).toEqual({
         rule: "new-on-calendar",
+        countsTowardDailyLimit: false,
         effects: [
           { kind: "already_on_calendar", eventId: "evt_therapy", appointmentKey: THERAPY_KEY },
         ],
