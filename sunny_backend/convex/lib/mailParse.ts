@@ -394,10 +394,6 @@ export function readHtml(html: string): ShownBody {
   return { text: normalizeText(out), hrefs };
 }
 
-export function htmlToText(html: string): string {
-  return readHtml(html).text;
-}
-
 function leaves(part: MimePart): MimePart[] {
   return part.parts.length === 0 ? [part] : part.parts.flatMap(leaves);
 }
