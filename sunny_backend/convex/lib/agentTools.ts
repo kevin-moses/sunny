@@ -22,6 +22,7 @@ import {
   booleanField,
   changesOf,
   idField,
+  numberField,
   objectField,
   rejectUnknownKeys,
   stringField,
@@ -305,18 +306,6 @@ function stringListField(value: unknown, key: string): string[] {
     throw appError("invalid", `${key} must be a list of strings`);
   }
   return value as string[];
-}
-
-function numberField(value: unknown, key: string, integer: boolean): number | null {
-  if (value === null) return null;
-  if (
-    typeof value !== "number" ||
-    !Number.isFinite(value) ||
-    (integer && !Number.isInteger(value))
-  ) {
-    throw appError("invalid", `${key} must be ${integer ? "a whole number" : "a number"}`);
-  }
-  return value;
 }
 
 function weekdaysField(value: unknown): number[] | null {

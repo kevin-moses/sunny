@@ -38,6 +38,18 @@ export function booleanField(value: unknown, key: string): boolean {
   return value;
 }
 
+export function numberField(value: unknown, key: string, integer: boolean): number | null {
+  if (value === null) return null;
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    (integer && !Number.isInteger(value))
+  ) {
+    throw appError("invalid", `${key} must be ${integer ? "a whole number" : "a number"}`);
+  }
+  return value;
+}
+
 export function objectField(value: unknown, key: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw appError("invalid", `${key} must be an object`);

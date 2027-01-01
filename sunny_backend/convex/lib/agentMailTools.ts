@@ -9,7 +9,7 @@ import { trustSenderCore, untrustSenderCore } from "./mailTrust";
 import { appointmentTitle } from "./mailTypes";
 import type { AppointmentReading } from "./mailTypes";
 import { DAY_MS } from "./time";
-import { idField, rejectUnknownKeys } from "./toolInput";
+import { idField, numberField, rejectUnknownKeys } from "./toolInput";
 import type { ToolHandler } from "./toolInput";
 import { isFrom, trustedSendersOf } from "./trustedSenders";
 import type { MailEffectRecord } from "./validators";
@@ -92,11 +92,11 @@ const STATUS: Record<Doc<"mailItems">["state"], string> = {
 };
 
 function daysField(value: unknown): number {
-  if (value === undefined) return DEFAULT_DAYS;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_DAYS) {
+  const days = value === undefined ? DEFAULT_DAYS : numberField(value, "days", true);
+  if (days === null || days < 1 || days > MAX_DAYS) {
     throw appError("invalid", `days must be a whole number from 1 to ${MAX_DAYS}`);
   }
-  return value;
+  return days;
 }
 
 function appointmentForModel({
@@ -172,28 +172,42 @@ function wasIgnored(item: Doc<"mailItems">): boolean {
   return item.verdict === "ignore" || item.rule === "gone";
 }
 
+async function recentEmails(
+  ctx: QueryCtx,
+  householdId: Id<"households">,
+  since: number,
+): Promise<{ shown: Doc<"mailItems">[]; more: boolean }> {
+  const newestFirst = ctx.db
+    .query("mailItems")
+    .withIndex("by_household_received", (q) =>
+      q.eq("householdId", householdId).gte("receivedAt", since),
+    )
+    .order("desc");
+  const shown: Doc<"mailItems">[] = [];
+  let read = 0;
+  for await (const item of newestFirst) {
+    read += 1;
+    if (!wasIgnored(item)) shown.push(item);
+    if (shown.length > MAX_EMAILS || read === MAX_ITEMS_READ) {
+      return { shown: shown.slice(0, MAX_EMAILS), more: true };
+    }
+  }
+  return { shown, more: false };
+}
+
 export const MAIL_TOOL_HANDLERS: Record<MailToolName, ToolHandler> = {
   get_emails: async (ctx, { householdId, now }, input) => {
     rejectUnknownKeys(input, ["days"]);
     const since = now - daysField(input.days) * DAY_MS;
     const { timezone } = await loadHousehold(ctx, householdId);
-    const [trusted, items] = await Promise.all([
-      trustedSendersOf(ctx, householdId),
-      ctx.db
-        .query("mailItems")
-        .withIndex("by_household_received", (q) =>
-          q.eq("householdId", householdId).gte("receivedAt", since),
-        )
-        .order("desc")
-        .take(MAX_ITEMS_READ),
-    ]);
-    const shown = items.filter((item) => !wasIgnored(item));
+    const trusted = await trustedSendersOf(ctx, householdId);
+    const { shown, more } = await recentEmails(ctx, householdId, since);
     const emails = await Promise.all(
-      shown.slice(0, MAX_EMAILS).map((item) => emailForModel(ctx, item, timezone, trusted)),
+      shown.map((item) => emailForModel(ctx, item, timezone, trusted)),
     );
     return {
       emails: emails.filter((email) => email !== null),
-      more: shown.length > MAX_EMAILS || items.length === MAX_ITEMS_READ,
+      more,
       trusted_senders: trusted.map(trustedForModel),
     };
   },
